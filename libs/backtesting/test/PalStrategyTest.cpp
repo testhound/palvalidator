@@ -2978,3 +2978,225 @@ TEST_CASE("PalShortStrategy::clone_shallow executes same-day exits on cloned str
     REQUIRE(pos->getExitOrderType() == OrderType::COVER_AT_STOP);
   }
 }
+
+// ============================================================================
+// TEST CASES: ASYMMETRIC HOLDING PERIOD CONFIGURATION
+// ============================================================================
+
+TEST_CASE("StrategyOptions asymmetric holding period configuration",
+          "[StrategyOptions][AsymmetricHold]")
+{
+  SECTION("3-arg constructor sets both sides equal (legacy symmetric)")
+  {
+    StrategyOptions opts(false, 0, 8);
+    REQUIRE(opts.getMaxHoldingPeriod()      == 8u);
+    REQUIRE(opts.getMaxHoldingPeriodLong()  == 8u);
+    REQUIRE(opts.getMaxHoldingPeriodShort() == 8u);
+    REQUIRE(opts.isHoldingPeriodSymmetric() == true);
+    REQUIRE(opts.isPyramidingEnabled()      == false);
+    REQUIRE(opts.getMaxPyramidPositions()   == 0u);
+  }
+
+  SECTION("4-arg constructor with equal values is symmetric")
+  {
+    StrategyOptions opts(true, 2, 5, 5);
+    REQUIRE(opts.getMaxHoldingPeriodLong()  == 5u);
+    REQUIRE(opts.getMaxHoldingPeriodShort() == 5u);
+    REQUIRE(opts.getMaxHoldingPeriod()      == 5u);
+    REQUIRE(opts.isHoldingPeriodSymmetric() == true);
+    REQUIRE(opts.isPyramidingEnabled()      == true);
+    REQUIRE(opts.getMaxPyramidPositions()   == 2u);
+  }
+
+  SECTION("4-arg constructor with asymmetric values reports side-specific values")
+  {
+    StrategyOptions opts(false, 0, 5, 10);
+    REQUIRE(opts.getMaxHoldingPeriodLong()  == 5u);
+    REQUIRE(opts.getMaxHoldingPeriodShort() == 10u);
+    REQUIRE(opts.isHoldingPeriodSymmetric() == false);
+    // Backward-compat accessor returns long-side value by design
+    REQUIRE(opts.getMaxHoldingPeriod()      == 5u);
+  }
+
+  SECTION("Side-specific 0 means unlimited on that side only")
+  {
+    StrategyOptions opts(false, 0, 0u, 7u);
+    REQUIRE(opts.getMaxHoldingPeriodLong()  == 0u);   // unlimited long
+    REQUIRE(opts.getMaxHoldingPeriodShort() == 7u);   // 7-bar short cap
+    REQUIRE(opts.isHoldingPeriodSymmetric() == false);
+  }
+
+  SECTION("Both sides 0 is symmetric and unlimited")
+  {
+    StrategyOptions opts(false, 0, 0u, 0u);
+    REQUIRE(opts.getMaxHoldingPeriodLong()  == 0u);
+    REQUIRE(opts.getMaxHoldingPeriodShort() == 0u);
+    REQUIRE(opts.getMaxHoldingPeriod()      == 0u);
+    REQUIRE(opts.isHoldingPeriodSymmetric() == true);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// PalLongStrategy / PalShortStrategy: side-correct selection
+// ----------------------------------------------------------------------------
+
+TEST_CASE("PalLongStrategy honors long-side max holding in asymmetric config",
+          "[PalStrategy][MaxHold][Asymmetric]")
+{
+  // Long-side = 5 (active), short-side = 99 (irrelevant; this strategy never opens shorts).
+  // Expected behavior is identical to the existing symmetric maxHold=5 test.
+  StrategyOptions asym(false, 0, /*long*/5, /*short*/99);
+  auto pattern = createLongPattern_WideTargets();
+
+  auto ts = createFlatPriceSeriesForMaxHoldTest();
+  DecimalType tick(createDecimal("0.25"));
+  auto security = std::make_shared<FuturesSecurity<DecimalType>>(
+    "@C", "Test Corn", createDecimal("50.0"), tick, ts);
+
+  auto portfolio = std::make_shared<Portfolio<DecimalType>>("Test Portfolio");
+  portfolio->addSecurity(security);
+
+  PalLongStrategy<DecimalType> strategy("Asym Long Uses Long Cap", pattern, portfolio, asym);
+
+  TimeSeriesDate start(createDate("20200102"));
+  TimeSeriesDate end(createDate("20200122"));
+  backTestLoop(security, strategy, start, end);
+
+  auto& broker = strategy.getStrategyBroker();
+  REQUIRE(broker.getTotalTrades()  == 1);
+  REQUIRE(broker.getClosedTrades() == 1);
+  REQUIRE(broker.getOpenTrades()   == 0);
+
+  auto pos = broker.beginStrategyTransactions()->second->getTradingPosition();
+  REQUIRE(pos->getEntryDate() == createDate("20200113"));
+  REQUIRE(pos->getExitDate()  == createDate("20200121"));
+
+  unsigned int numBars = pos->getNumBarsInPosition();
+  REQUIRE(numBars >= 5);
+  REQUIRE(numBars <= 7);
+
+  // Confirm market exit (open price), not target/stop fill
+  auto exitBar = ts->getTimeSeriesEntry(pos->getExitDate());
+  REQUIRE(pos->getExitPrice() == exitBar.getOpenValue());
+}
+
+TEST_CASE("PalLongStrategy ignores short-side cap in asymmetric config",
+          "[PalStrategy][MaxHold][Asymmetric]")
+{
+  // Long-side = 99 (effectively unbounded over the test horizon).
+  // Short-side = 2 (would force exit very quickly IF incorrectly applied to longs).
+  // Expected: long position stays OPEN through end of horizon.
+  StrategyOptions asym(false, 0, /*long*/99, /*short*/2);
+  auto pattern = createLongPattern_WideTargets();
+
+  auto ts = createFlatPriceSeriesForMaxHoldTest();
+  DecimalType tick(createDecimal("0.25"));
+  auto security = std::make_shared<FuturesSecurity<DecimalType>>(
+    "@C", "Test Corn", createDecimal("50.0"), tick, ts);
+
+  auto portfolio = std::make_shared<Portfolio<DecimalType>>("Test Portfolio");
+  portfolio->addSecurity(security);
+
+  PalLongStrategy<DecimalType> strategy("Long Ignores Short Cap", pattern, portfolio, asym);
+
+  TimeSeriesDate start(createDate("20200102"));
+  TimeSeriesDate end(createDate("20200122"));
+  backTestLoop(security, strategy, start, end);
+
+  auto& broker = strategy.getStrategyBroker();
+  REQUIRE(broker.getTotalTrades()  == 1);
+  REQUIRE(broker.getOpenTrades()   == 1);   // still open
+  REQUIRE(broker.getClosedTrades() == 0);
+}
+
+TEST_CASE("PalShortStrategy honors short-side max holding in asymmetric config",
+          "[PalStrategy][MaxHold][Asymmetric]")
+{
+  // Short-side = 5 (active), long-side = 99 (irrelevant).
+  StrategyOptions asym(false, 0, /*long*/99, /*short*/5);
+  auto pattern = createShortPattern_WideTargets();
+
+  auto ts = createFlatPriceSeriesForShortMaxHoldTest();
+  DecimalType tick(createDecimal("0.25"));
+  auto security = std::make_shared<FuturesSecurity<DecimalType>>(
+    "@C", "Test Corn", createDecimal("50.0"), tick, ts);
+
+  auto portfolio = std::make_shared<Portfolio<DecimalType>>("Test Portfolio");
+  portfolio->addSecurity(security);
+
+  PalShortStrategy<DecimalType> strategy("Asym Short Uses Short Cap", pattern, portfolio, asym);
+
+  TimeSeriesDate start(createDate("20200102"));
+  TimeSeriesDate end(createDate("20200122"));
+  backTestLoop(security, strategy, start, end);
+
+  auto& broker = strategy.getStrategyBroker();
+  REQUIRE(broker.getTotalTrades()  == 1);
+  REQUIRE(broker.getClosedTrades() == 1);
+  REQUIRE(broker.getOpenTrades()   == 0);
+
+  auto pos = broker.beginStrategyTransactions()->second->getTradingPosition();
+  unsigned int numBars = pos->getNumBarsInPosition();
+  REQUIRE(numBars >= 5);
+  REQUIRE(numBars <= 7);
+}
+
+TEST_CASE("PalShortStrategy ignores long-side cap in asymmetric config",
+          "[PalStrategy][MaxHold][Asymmetric]")
+{
+  // Short-side = 99 (effectively unbounded). Long-side = 2 (would force early
+  // exit IF incorrectly applied to shorts).
+  StrategyOptions asym(false, 0, /*long*/2, /*short*/99);
+  auto pattern = createShortPattern_WideTargets();
+
+  auto ts = createFlatPriceSeriesForShortMaxHoldTest();
+  DecimalType tick(createDecimal("0.25"));
+  auto security = std::make_shared<FuturesSecurity<DecimalType>>(
+    "@C", "Test Corn", createDecimal("50.0"), tick, ts);
+
+  auto portfolio = std::make_shared<Portfolio<DecimalType>>("Test Portfolio");
+  portfolio->addSecurity(security);
+
+  PalShortStrategy<DecimalType> strategy("Short Ignores Long Cap", pattern, portfolio, asym);
+
+  TimeSeriesDate start(createDate("20200102"));
+  TimeSeriesDate end(createDate("20200122"));
+  backTestLoop(security, strategy, start, end);
+
+  auto& broker = strategy.getStrategyBroker();
+  REQUIRE(broker.getTotalTrades()  == 1);
+  REQUIRE(broker.getOpenTrades()   == 1);   // still open
+  REQUIRE(broker.getClosedTrades() == 0);
+}
+
+TEST_CASE("PalLongStrategy 4-arg StrategyOptions with equal sides matches 3-arg behavior",
+          "[PalStrategy][MaxHold][Asymmetric][Regression]")
+{
+  // Construct an "explicitly symmetric" options via the 4-arg constructor.
+  // Should produce identical behavior to the existing symmetric maxHold=5 test.
+  StrategyOptions sym4arg(false, 0, /*long*/5, /*short*/5);
+  auto pattern = createLongPattern_WideTargets();
+
+  auto ts = createFlatPriceSeriesForMaxHoldTest();
+  DecimalType tick(createDecimal("0.25"));
+  auto security = std::make_shared<FuturesSecurity<DecimalType>>(
+    "@C", "Test Corn", createDecimal("50.0"), tick, ts);
+
+  auto portfolio = std::make_shared<Portfolio<DecimalType>>("Test Portfolio");
+  portfolio->addSecurity(security);
+
+  PalLongStrategy<DecimalType> strategy("Sym 4-arg", pattern, portfolio, sym4arg);
+
+  TimeSeriesDate start(createDate("20200102"));
+  TimeSeriesDate end(createDate("20200122"));
+  backTestLoop(security, strategy, start, end);
+
+  auto& broker = strategy.getStrategyBroker();
+  REQUIRE(broker.getTotalTrades()  == 1);
+  REQUIRE(broker.getClosedTrades() == 1);
+
+  auto pos = broker.beginStrategyTransactions()->second->getTradingPosition();
+  REQUIRE(pos->getEntryDate() == createDate("20200113"));
+  REQUIRE(pos->getExitDate()  == createDate("20200121"));
+}
+
