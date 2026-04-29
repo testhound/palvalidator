@@ -427,144 +427,188 @@ namespace mkc_timeseries
 	}
     }
 
-    void eventExitOrders(Security<Decimal>* aSecurity,
-			 const InstrumentPosition<Decimal>& instrPos,
-			 const ptime& processingDateTime) override
+   /**
+ * @brief Evaluate and submit exit orders for the open position on this bar.
+ *
+ * @details
+ * Iterates each open unit (newest-to-oldest, since closing a unit can
+ * shift indexing) and applies, in priority order:
+ *   1. Time-based exit if the unit has reached the side-correct max
+ *      holding period (long vs. short, configurable independently via
+ *      StrategyOptions).
+ *   2. Optional breakeven stop, armed once the unit's bars-since-entry
+ *      reaches the activation threshold AND the unit is currently
+ *      profitable; in that case the original percent stop is replaced
+ *      by a stop at the entry price while the profit target remains.
+ *   3. Otherwise, the pattern's original percent profit target and
+ *      percent stop, with R-multiple bookkeeping preserved.
+ *
+ * Side-aware max holding: for long positions the limit comes from
+ * @c StrategyOptions::getMaxHoldingPeriodLong(); for short positions
+ * from @c getMaxHoldingPeriodShort(). When constructed via the
+ * symmetric (3-argument) StrategyOptions constructor the two values
+ * are equal, so behavior is identical to the prior implementation.
+ *
+ * The position direction (long/short) is resolved once at the top of
+ * the method: all units of a given symbol share the same direction,
+ * and exit orders submitted here don't fill until the broker
+ * processes them on the next bar, so the side cannot flip mid-loop.
+ *
+ * @param aSecurity          Security being evaluated.
+ * @param instrPos           Multi-unit InstrumentPosition for that security.
+ * @param processingDateTime Date/time of this bar.
+ */
+void eventExitOrders(Security<Decimal>* aSecurity,
+                     const InstrumentPosition<Decimal>& instrPos,
+                     const ptime& processingDateTime) override
+{
+  uint32_t numUnits = instrPos.getNumPositionUnits();
+  if (numUnits == 0) {
+    return;
+  }
+
+  // Resolve side once for the duration of this call. All units of a single
+  // symbol share the same direction, and exit orders submitted below are
+  // queued for next-bar fill, so the side is stable through the loop.
+  const auto sym       = aSecurity->getSymbol();
+  const bool sideLong  = this->isLongPosition(sym);
+  const bool sideShort = this->isShortPosition(sym);
+
+  // Side-correct max holding period. 0 on the relevant side preserves the
+  // long-standing meaning of "no time-based exit on this side".
+  const unsigned int maxHold =
+      sideLong  ? this->getStrategyOptions().getMaxHoldingPeriodLong()
+    : sideShort ? this->getStrategyOptions().getMaxHoldingPeriodShort()
+                : 0u;
+
+  // Iterate newest-to-oldest to avoid invalidation when units close intraloop
+  for (uint32_t unitNum = numUnits; unitNum >= 1; --unitNum)
+  {
+    auto it  = instrPos.getInstrumentPosition(unitNum);
+    auto pos = *it;
+
+    // 1) Max holding period (side-correct) — unconditional time exit
+    if (maxHold > 0 && pos->getNumBarsSinceEntry() >= maxHold)
     {
-      uint32_t numUnits = instrPos.getNumPositionUnits();
-      if (numUnits == 0) {
-	return;
+      if (sideLong)
+      {
+        this->ExitLongUnitOnOpen(sym, processingDateTime, unitNum);
+      }
+      else if (sideShort)
+      {
+        this->ExitShortUnitOnOpen(sym, processingDateTime, unitNum);
+      }
+      continue; // Skip other exits for this unit
+    }
+
+    // 2) Profit target / stop inputs for THIS unit (pattern-defined)
+    const Decimal target    = pos->getProfitTarget();   // percent (e.g., +X%)
+    const Decimal stop      = pos->getStopLoss();       // percent (e.g., -Y%)
+    const Decimal entryPx   = pos->getEntryPrice();
+    const Decimal lastClose = pos->getLastClose();      // last completed bar
+
+    // Percent-based orders (original behavior)
+    PercentNumber<Decimal> targetAsPercent = PercentNumber<Decimal>::createPercentNumber(target);
+    PercentNumber<Decimal> stopAsPercent   = PercentNumber<Decimal>::createPercentNumber(stop);
+
+    // 3) Breakeven logic (active starting at t = N and only if currently profitable)
+    if (mBreakevenEnabled && pos->getNumBarsSinceEntry() >= mBreakevenActivationBars)
+    {
+      const bool currentlyProfitable =
+          (sideLong  && lastClose > entryPx) ||
+          (sideShort && lastClose < entryPx);
+
+      if (currentlyProfitable)
+      {
+        // Replace original percent stop with a BE stop at entry price
+        if (sideLong)
+        {
+          this->ExitLongUnitAtStop(sym,
+                                   processingDateTime,
+                                   entryPx, // be stop
+                                   unitNum);
+        }
+        else
+        {
+          this->ExitShortUnitAtStop(sym,
+                                    processingDateTime,
+                                    entryPx, // be stop
+                                    unitNum);
+        }
+
+        // Keep profit target active
+        if (sideLong)
+        {
+          this->ExitLongUnitAtLimit(sym,
+                                    processingDateTime,
+                                    entryPx,
+                                    targetAsPercent,
+                                    unitNum);
+        }
+        else
+        {
+          this->ExitShortUnitAtLimit(sym,
+                                     processingDateTime,
+                                     entryPx,
+                                     targetAsPercent,
+                                     unitNum);
+        }
+
+        // Maintain R-multiple bookkeeping based on BE level if desired (kept original)
+        instrPos.setRMultipleStop(entryPx, unitNum);
+        continue; // finished exits for this unit
+      }
+    }
+
+    // 4) Original stop/target exits (no BE armed, or not profitable)
+    if (sideLong)
+    {
+      // Original percent target (above entry)
+      this->ExitLongUnitAtLimit(sym,
+                                processingDateTime,
+                                entryPx,
+                                targetAsPercent,
+                                unitNum);
+
+      if (stopAsPercent.getAsPercent() > DecimalConstants<Decimal>::DecimalZero) {
+        // Original percent stop (below entry for longs)
+        this->ExitLongUnitAtStop(sym,
+                                 processingDateTime,
+                                 entryPx,
+                                 stopAsPercent,
+                                 unitNum);
       }
 
-      // Iterate newest-to-oldest to avoid invalidation when units close intraloop
-      for (uint32_t unitNum = numUnits; unitNum >= 1; --unitNum)
-	{
-	  auto it  = instrPos.getInstrumentPosition(unitNum);
-	  auto pos = *it;
-
-	  // 1) Max holding period (if any) — unconditional time exit
-	  unsigned int maxHold = this->getStrategyOptions().getMaxHoldingPeriod();
-	  if (maxHold > 0 && pos->getNumBarsSinceEntry() >= maxHold)
-	    {
-	      if (this->isLongPosition(aSecurity->getSymbol()))
-		{
-		  this->ExitLongUnitOnOpen(aSecurity->getSymbol(), processingDateTime, unitNum);
-		}
-	      else if (this->isShortPosition(aSecurity->getSymbol()))
-		{
-		  this->ExitShortUnitOnOpen(aSecurity->getSymbol(), processingDateTime, unitNum);
-		}
-	      continue; // Skip other exits for this unit
-	    }
-
-	  // 2) Profit target / stop inputs for THIS unit (pattern-defined)
-	  const Decimal target    = pos->getProfitTarget();   // percent (e.g., +X%)
-	  const Decimal stop      = pos->getStopLoss();       // percent (e.g., -Y%)
-	  const Decimal entryPx   = pos->getEntryPrice();
-	  const Decimal lastClose = pos->getLastClose();      // last completed bar
-
-	  // Percent-based orders (original behavior)
-	  PercentNumber<Decimal> targetAsPercent = PercentNumber<Decimal>::createPercentNumber(target);
-	  PercentNumber<Decimal> stopAsPercent   = PercentNumber<Decimal>::createPercentNumber(stop);
-
-	  // 3) Breakeven logic (active starting at t = N and only if currently profitable)
-	  if (mBreakevenEnabled && pos->getNumBarsSinceEntry() >= mBreakevenActivationBars)
-	    {
-	      bool currentlyProfitable =
-		(this->isLongPosition(aSecurity->getSymbol())  && lastClose > entryPx) ||
-		(this->isShortPosition(aSecurity->getSymbol()) && lastClose < entryPx);
-
-	      if (currentlyProfitable)
-		{
-		  // Replace original percent stop with a BE stop at entry price
-		  if (this->isLongPosition(aSecurity->getSymbol()))
-		    {
-		      this->ExitLongUnitAtStop(aSecurity->getSymbol(),
-		          processingDateTime,
-		          entryPx, // be stop
-		          unitNum);
-		    }
-		  else
-		    {
-		      this->ExitShortUnitAtStop(aSecurity->getSymbol(),
-		    processingDateTime,
-		    entryPx, // be stop
-		    unitNum);
-		    }
-
-		  // Keep profit target active
-		  if (this->isLongPosition(aSecurity->getSymbol()))
-		    {
-		      this->ExitLongUnitAtLimit(aSecurity->getSymbol(),
-						processingDateTime,
-						entryPx,
-						targetAsPercent,
-						unitNum);
-		    }
-		  else
-		    {
-		      this->ExitShortUnitAtLimit(aSecurity->getSymbol(),
-						 processingDateTime,
-						 entryPx,
-						 targetAsPercent,
-						 unitNum);
-		    }
-
-		  // Maintain R-multiple bookkeeping based on BE level if desired (kept original)
-		  instrPos.setRMultipleStop(entryPx, unitNum);
-		  continue; // finished exits for this unit
-		}
-	    }
-
-	  // 4) Original stop/target exits (no BE armed, or not profitable)
-	  if (this->isLongPosition(aSecurity->getSymbol()))
-	    {
-	      // Original percent target (above entry)
-	      this->ExitLongUnitAtLimit(aSecurity->getSymbol(),
-					processingDateTime,
-					entryPx,
-					targetAsPercent,
-					unitNum);
-
-	      if (stopAsPercent.getAsPercent() > DecimalConstants<Decimal>::DecimalZero) {
-		// Original percent stop (below entry for longs)
-		this->ExitLongUnitAtStop(aSecurity->getSymbol(),
-					 processingDateTime,
-					 entryPx,
-					 stopAsPercent,
-					 unitNum);
-	      }
-
-	      // Maintain R-multiple bookkeeping as before
-	      instrPos.setRMultipleStop(LongStopLoss<Decimal>(entryPx, stopAsPercent).getStopLoss(), unitNum);
-	    }
-	  else if (this->isShortPosition(aSecurity->getSymbol()))
-	    {
-	      // Original percent target (below entry)
-	      this->ExitShortUnitAtLimit(aSecurity->getSymbol(),
-					 processingDateTime,
-					 entryPx,
-					 targetAsPercent,
-					 unitNum);
-
-	      if (stopAsPercent.getAsPercent() > DecimalConstants<Decimal>::DecimalZero) {
-		// Original percent stop (above entry for shorts)
-		this->ExitShortUnitAtStop(aSecurity->getSymbol(),
-					  processingDateTime,
-					  entryPx,
-					  stopAsPercent,
-					  unitNum);
-	      }
-
-	      // Maintain R-multiple bookkeeping as before
-	      instrPos.setRMultipleStop(ShortStopLoss<Decimal>(entryPx, stopAsPercent).getStopLoss(), unitNum);
-	    }
-	  else
-	    {
-	      throw PalStrategyException("PalMetaStrategy::eventExitOrders - expecting long or short position but found none or error state");
-	    }
-	} // end for each unit
+      // Maintain R-multiple bookkeeping as before
+      instrPos.setRMultipleStop(LongStopLoss<Decimal>(entryPx, stopAsPercent).getStopLoss(), unitNum);
     }
+    else if (sideShort)
+    {
+      // Original percent target (below entry)
+      this->ExitShortUnitAtLimit(sym,
+                                 processingDateTime,
+                                 entryPx,
+                                 targetAsPercent,
+                                 unitNum);
+
+      if (stopAsPercent.getAsPercent() > DecimalConstants<Decimal>::DecimalZero) {
+        // Original percent stop (above entry for shorts)
+        this->ExitShortUnitAtStop(sym,
+                                  processingDateTime,
+                                  entryPx,
+                                  stopAsPercent,
+                                  unitNum);
+      }
+
+      // Maintain R-multiple bookkeeping as before
+      instrPos.setRMultipleStop(ShortStopLoss<Decimal>(entryPx, stopAsPercent).getStopLoss(), unitNum);
+    }
+    else
+    {
+      throw PalStrategyException("PalMetaStrategy::eventExitOrders - expecting long or short position but found none or error state");
+    }
+  } // end for each unit
+}
 
   private:
     // Helper method to create portfolio filter from portfolio's first security
@@ -991,7 +1035,8 @@ namespace mkc_timeseries
 	  uint32_t numUnits = instrPos.getNumPositionUnits();
     
 	  // Check each unit for max holding period (iterate newest to oldest for safety)
-	  unsigned int maxHold = this->getStrategyOptions().getMaxHoldingPeriod();
+
+    unsigned int maxHold = this->getStrategyOptions().getMaxHoldingPeriodLong();
     
 	  if (maxHold > 0)
 	    {
@@ -1206,8 +1251,7 @@ namespace mkc_timeseries
 	  uint32_t numUnits = instrPos.getNumPositionUnits();
     
 	  // Check each unit for max holding period (iterate newest to oldest for safety)
-	  unsigned int maxHold = this->getStrategyOptions().getMaxHoldingPeriod();
-    
+    unsigned int maxHold = this->getStrategyOptions().getMaxHoldingPeriodShort();
 	  if (maxHold > 0)
 	    {
 	      // Check each unit individually

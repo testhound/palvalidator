@@ -26,35 +26,129 @@ namespace mkc_timeseries
   using boost::posix_time::ptime;
 
   class StrategyOptions
+{
+public:
+  /**
+   * @brief Construct StrategyOptions with a symmetric maximum holding period.
+   *
+   * Both the long-side and short-side maximum holding periods are set to the
+   * same value. This is the historical constructor; existing callers and the
+   * @c defaultStrategyOptions instance continue to work unchanged.
+   *
+   * @param pyramidingEnabled    True if multiple units may be stacked.
+   * @param maxPyramidPositions  Maximum number of additional units beyond the
+   *                             initial entry (used only when pyramiding is
+   *                             enabled).
+   * @param maxHoldingPeriod     Maximum number of bars a position may be held
+   *                             on either side. A value of 0 means "no time
+   *                             limit".
+   */
+  StrategyOptions(bool pyramidingEnabled,
+                  unsigned int maxPyramidPositions,
+                  unsigned int maxHoldingPeriod)
+    : mPyramidPositions(pyramidingEnabled),
+      mMaxPyramidPositions(maxPyramidPositions),
+      mMaxHoldingPeriodLong(maxHoldingPeriod),
+      mMaxHoldingPeriodShort(maxHoldingPeriod)
+  {}
+
+  /**
+   * @brief Construct StrategyOptions with asymmetric long/short holding periods.
+   *
+   * Use this constructor when empirical analysis shows that the optimal
+   * holding period differs between long and short trades. Each side may also
+   * independently be set to 0 to disable the time-based exit on that side
+   * while leaving the other side bounded.
+   *
+   * @param pyramidingEnabled         True if multiple units may be stacked.
+   * @param maxPyramidPositions       Maximum number of additional units beyond
+   *                                  the initial entry.
+   * @param maxHoldingPeriodLong      Maximum bars to hold a long position.
+   *                                  0 means "no time limit on the long side".
+   * @param maxHoldingPeriodShort     Maximum bars to hold a short position.
+   *                                  0 means "no time limit on the short side".
+   */
+  StrategyOptions(bool pyramidingEnabled,
+                  unsigned int maxPyramidPositions,
+                  unsigned int maxHoldingPeriodLong,
+                  unsigned int maxHoldingPeriodShort)
+    : mPyramidPositions(pyramidingEnabled),
+      mMaxPyramidPositions(maxPyramidPositions),
+      mMaxHoldingPeriodLong(maxHoldingPeriodLong),
+      mMaxHoldingPeriodShort(maxHoldingPeriodShort)
+  {}
+
+  /**
+   * @brief Whether pyramiding (stacking multiple units in one direction) is on.
+   */
+  bool isPyramidingEnabled() const
   {
-  public:
-    StrategyOptions (bool pyramidingEnabled, unsigned int maxPyramidPositions, unsigned int maxHoldingPeriod)
-      : mPyramidPositions (pyramidingEnabled),
-	mMaxPyramidPositions(maxPyramidPositions),
-	mMaxHoldingPeriod(maxHoldingPeriod)
-    {}
+    return mPyramidPositions;
+  }
 
-    bool isPyramidingEnabled() const
-      {
-	return mPyramidPositions;
-      }
+  /**
+   * @brief Maximum number of additional units beyond the initial entry.
+   *
+   * The total number of units allowed is @c (1 + getMaxPyramidPositions())
+   * when pyramiding is enabled.
+   */
+  unsigned int getMaxPyramidPositions() const
+  {
+    return mMaxPyramidPositions;
+  }
 
-    unsigned int getMaxPyramidPositions() const
-      {
-	return mMaxPyramidPositions;
-      }
+  /**
+   * @brief Backward-compatible accessor returning the long-side holding period.
+   *
+   * Returns the long-side value, which equals the short-side value whenever
+   * the symmetric (3-argument) constructor was used — so every existing
+   * caller observes the same value it did before. Code that needs to be
+   * side-correct under asymmetric configurations should call
+   * @c getMaxHoldingPeriodLong() or @c getMaxHoldingPeriodShort() directly.
+   *
+   * @return Maximum bars to hold a long position. 0 means unlimited.
+   */
+  unsigned int getMaxHoldingPeriod() const
+  {
+    return mMaxHoldingPeriodLong;
+  }
 
-    unsigned int getMaxHoldingPeriod() const
-    {
-      return mMaxHoldingPeriod;
-    }
-    
+  /**
+   * @brief Maximum number of bars a long position may be held.
+   * @return Bar count, or 0 if the long side is uncapped.
+   */
+  unsigned int getMaxHoldingPeriodLong() const
+  {
+    return mMaxHoldingPeriodLong;
+  }
 
-  private:
-    bool mPyramidPositions;
-    unsigned int mMaxPyramidPositions;
-    unsigned int mMaxHoldingPeriod;
-  };
+  /**
+   * @brief Maximum number of bars a short position may be held.
+   * @return Bar count, or 0 if the short side is uncapped.
+   */
+  unsigned int getMaxHoldingPeriodShort() const
+  {
+    return mMaxHoldingPeriodShort;
+  }
+
+  /**
+   * @brief True if the long and short maximum holding periods are equal.
+   *
+   * Useful for code paths (and tests) that want to assert the legacy
+   * symmetric configuration or detect that an asymmetric configuration
+   * is in effect.
+   */
+  bool isHoldingPeriodSymmetric() const
+  {
+    return mMaxHoldingPeriodLong == mMaxHoldingPeriodShort;
+  }
+
+private:
+  bool         mPyramidPositions;
+  unsigned int mMaxPyramidPositions;
+  unsigned int mMaxHoldingPeriodLong;
+  unsigned int mMaxHoldingPeriodShort;
+};
 
   extern StrategyOptions defaultStrategyOptions;
 
@@ -276,6 +370,8 @@ namespace mkc_timeseries
       {
         return mStrategyOptions.getMaxHoldingPeriod();
       }
+
+      unsigned int getMaxHoldingPeriodLong()  const { return mStrategyOptions.getMaxHoldingPeriodLong();  }
 
       /**
        * @brief Whether this strategy allows pyramiding (multiple units) by configuration.

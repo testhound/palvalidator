@@ -684,6 +684,53 @@ makeSeriesForMaxHoldTest()
   return ts;
 }
 
+// Helper: short pattern using O(1) > C(1) — pairs with makeSeriesForShortMaxHoldTest
+static std::shared_ptr<PriceActionLabPattern>
+createShortPattern_O1gtC1_ShortTarget()
+{
+    auto pLong  = std::make_shared<DecimalType>(createDecimal("10.00"));
+    auto pShort = std::make_shared<DecimalType>(createDecimal("90.00"));
+    auto desc   = std::make_shared<PatternDescription>("SHORT_O1gtC1", 1, 20200101,
+                                                       pLong, pShort, 1, 1);
+
+    auto o1 = std::make_shared<PriceBarOpen>(1);
+    auto c1 = std::make_shared<PriceBarClose>(1);
+    auto expr = std::make_shared<GreaterThanExpr>(o1, c1);
+
+    auto entry  = createShortOnOpen();
+    auto target = createShortProfitTarget("2.00"); // 2% target — won't hit on flat data
+    auto stop   = createShortStopLoss("50.00");    // very wide
+    return std::make_shared<PriceActionLabPattern>(desc, expr, entry, target, stop);
+}
+
+// Helper: short-triggering time series (bearish bar on 2020-01-08)
+// Mirrors makeSeriesForMaxHoldTest, but flipped to fire O(1) > C(1).
+// Entry fills 2020-01-10 @ open=100; flat bars follow until exit @ 2020-01-16.
+static std::shared_ptr<mkc_timeseries::OHLCTimeSeries<DecimalType>>
+makeSeriesForShortMaxHoldTest()
+{
+  using namespace mkc_timeseries;
+  auto ts = std::make_shared<OHLCTimeSeries<DecimalType>>(TimeFrame::DAILY, TradingVolume::CONTRACTS);
+
+  // 2020-01-07 (bar 2 from 2020-01-09 eval point)
+  ts->addEntry(*createTimeSeriesEntry("20200107", "100", "101", "99", "100", "1000"));
+  // 2020-01-08 (bar 1: O > C, BEARISH) -> Signal
+  ts->addEntry(*createTimeSeriesEntry("20200108", "110", "112", "99", "100", "1000"));
+  // 2020-01-09 (bar 0: Eval) -> Short order placed
+  ts->addEntry(*createTimeSeriesEntry("20200109", "100", "102", "98", "100", "1000"));
+  // 2020-01-10 (Fill date) -> Short entry @ 100. (t=0)
+  ts->addEntry(*createTimeSeriesEntry("20200110", "100", "101", "99", "100", "1000"));
+  // 2020-01-13 (t=1)
+  ts->addEntry(*createTimeSeriesEntry("20200113", "100", "101", "99", "100", "1000"));
+  // 2020-01-14 (t=2)
+  ts->addEntry(*createTimeSeriesEntry("20200114", "100", "101", "99", "100", "1000"));
+  // 2020-01-15 (t=3) -> short maxHold=3 reached, exit order placed
+  ts->addEntry(*createTimeSeriesEntry("20200115", "100", "101", "99", "100", "1000"));
+  // 2020-01-16 (Exit fill) -> Exit @ 99.5
+  ts->addEntry(*createTimeSeriesEntry("20200116", "99.5", "101", "99", "100", "1000"));
+
+  return ts;
+}
 
 TEST_CASE("PalMetaStrategy::clone_shallow copies state flags", "[PalMetaStrategy][clone_shallow]")
 {
@@ -1489,3 +1536,112 @@ TEST_CASE("PalMetaStrategy::clone_shallow executes same-day exits (short)",
     REQUIRE(pos->getExitOrderType() == OrderType::COVER_AT_STOP);
   }
 }
+
+// ============================================================================
+// PalMetaStrategy: Asymmetric maximum holding period
+// ============================================================================
+
+TEST_CASE("PalMetaStrategy: asymmetric maxHold uses long-side cap on long positions",
+          "[PalMetaStrategy][MaxHold][Asymmetric]")
+{
+    using namespace mkc_timeseries;
+    auto ts = makeSeriesForMaxHoldTest();
+    DecimalType tick(createDecimal("0.25"));
+    auto sec = std::make_shared<FuturesSecurity<DecimalType>>("@C", "Test", createDecimal("50.0"), tick, ts);
+    auto portfolio = std::make_shared<Portfolio<DecimalType>>("Corn portfolio");
+    portfolio->addSecurity(sec);
+
+    // Long-side = 3 (active), short-side = 99 (irrelevant; no short pattern).
+    StrategyOptions asym(false, 0, /*long*/3, /*short*/99);
+    PalMetaStrategy<DecimalType> meta("AsymLong_Test", portfolio, asym);
+    meta.addPricePattern(createLongPattern_ShortTarget());
+
+    TimeSeriesDate start(createDate("20200107"));
+    TimeSeriesDate end(createDate("20200117"));
+    backTestLoop(sec, meta, start, end);
+
+    auto& broker = meta.getStrategyBroker();
+    REQUIRE(broker.getClosedTrades() == 1);
+
+    auto pos = broker.beginClosedPositions()->second;
+
+    // Same expected dates as the existing symmetric maxHold=3 test
+    REQUIRE(pos->getEntryDate() == createDate("20200110"));
+    REQUIRE(pos->getExitDate()  == createDate("20200116"));
+    REQUIRE(pos->getNumBarsSinceEntry() == 4);
+
+    auto exitBar = ts->getTimeSeriesEntry(createDate("20200116"));
+    REQUIRE(pos->getExitPrice() == exitBar.getOpenValue());
+}
+
+TEST_CASE("PalMetaStrategy: asymmetric maxHold uses short-side cap on short positions",
+          "[PalMetaStrategy][MaxHold][Asymmetric][Keystone]")
+{
+    // KEYSTONE TEST FOR THE ASYMMETRIC FIX.
+    //
+    // long-side = 99 is the value the legacy getMaxHoldingPeriod() now returns.
+    // If PalMetaStrategy::eventExitOrders were still side-blind and called
+    // the legacy accessor, it would never fire a time-based exit on this
+    // 11-day horizon (cap = 99). With the side-aware fix, the short position
+    // correctly uses short-side = 3 and exits on 2020-01-16.
+    using namespace mkc_timeseries;
+    auto ts = makeSeriesForShortMaxHoldTest();
+    DecimalType tick(createDecimal("0.25"));
+    auto sec = std::make_shared<FuturesSecurity<DecimalType>>("@C", "Test", createDecimal("50.0"), tick, ts);
+    auto portfolio = std::make_shared<Portfolio<DecimalType>>("Corn portfolio");
+    portfolio->addSecurity(sec);
+
+    // long-side = 99 (irrelevant), short-side = 3 (active for the short position)
+    StrategyOptions asym(false, 0, /*long*/99, /*short*/3);
+    PalMetaStrategy<DecimalType> meta("AsymShort_Test", portfolio, asym);
+    meta.addPricePattern(createShortPattern_O1gtC1_ShortTarget());
+
+    TimeSeriesDate start(createDate("20200107"));
+    TimeSeriesDate end(createDate("20200117"));
+    backTestLoop(sec, meta, start, end);
+
+    auto& broker = meta.getStrategyBroker();
+    REQUIRE(broker.getClosedTrades() == 1);
+
+    auto pos = broker.beginClosedPositions()->second;
+
+    // Mirror of the long-side test: short entry 2020-01-10, time-based exit fills 2020-01-16
+    REQUIRE(pos->getEntryDate() == createDate("20200110"));
+    REQUIRE(pos->getExitDate()  == createDate("20200116"));
+    REQUIRE(pos->getNumBarsSinceEntry() == 4);
+
+    // Verify market-on-open exit (vs. profit/stop)
+    auto exitBar = ts->getTimeSeriesEntry(createDate("20200116"));
+    REQUIRE(pos->getExitPrice() == exitBar.getOpenValue());
+}
+
+TEST_CASE("PalMetaStrategy: long-side cap of 0 leaves long position uncapped",
+          "[PalMetaStrategy][MaxHold][Asymmetric]")
+{
+    // Verifies side-specific 0 = unlimited semantics:
+    //   long-side  = 0  -> long position has NO time-based exit
+    //   short-side = 3  -> would force exit IF incorrectly applied to longs
+    // Pattern's profit target (2%) and stop (50%) are wide enough not to fire
+    // on the flat series, so only a (correctly side-aware) max-hold could close
+    // the position. Expected: position remains OPEN at end of horizon.
+    using namespace mkc_timeseries;
+    auto ts = makeSeriesForMaxHoldTest();
+    DecimalType tick(createDecimal("0.25"));
+    auto sec = std::make_shared<FuturesSecurity<DecimalType>>("@C", "Test", createDecimal("50.0"), tick, ts);
+    auto portfolio = std::make_shared<Portfolio<DecimalType>>("Corn portfolio");
+    portfolio->addSecurity(sec);
+
+    StrategyOptions asym(false, 0, /*long*/0, /*short*/3);
+    PalMetaStrategy<DecimalType> meta("LongUnbounded_Test", portfolio, asym);
+    meta.addPricePattern(createLongPattern_ShortTarget());
+
+    TimeSeriesDate start(createDate("20200107"));
+    TimeSeriesDate end(createDate("20200117"));
+    backTestLoop(sec, meta, start, end);
+
+    auto& broker = meta.getStrategyBroker();
+    REQUIRE(broker.getTotalTrades()  == 1);
+    REQUIRE(broker.getOpenTrades()   == 1);
+    REQUIRE(broker.getClosedTrades() == 0);
+}
+
