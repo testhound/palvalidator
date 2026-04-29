@@ -135,6 +135,7 @@ add_subdirectory(src/palfilecompare)
 add_subdirectory(src/pattern_universe_generator)
 add_subdirectory(src/palanalyzer)
 add_subdirectory(src/paltradehistory)
+add_subdirectory(src/palholdinganalysis)
 
 
 # Note: PalValidator executable is now created in src/palvalidator/CMakeLists.txt
@@ -149,7 +150,7 @@ add_library(Catch INTERFACE)
 
 add_custom_target(tests
     COMMAND ${CMAKE_CTEST_COMMAND}
-    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests patterndiscovery_unit_tests palvalidator_unit_tests pattern_generator_unit_tests palanalyzer_unit_tests concurrency_unit_tests
+    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests patterndiscovery_unit_tests palvalidator_unit_tests pattern_generator_unit_tests palanalyzer_unit_tests concurrency_unit_tests palholdinganalysis_unit_tests
 )
 
 install(TARGETS PalValidator DESTINATION bin)
@@ -159,5 +160,6 @@ install(TARGETS palfilecompare DESTINATION bin)
 install(TARGETS pattern_generator DESTINATION bin)
 install(TARGETS palanalyzer DESTINATION bin)
 install(TARGETS paltradehistory DESTINATION bin)
+install(TARGETS palholdinganalysis DESTINATION bin)
 install(TARGETS bcastats DESTINATION bin)
 install(FILES "${CMAKE_SOURCE_DIR}/policies.json" DESTINATION bin)
