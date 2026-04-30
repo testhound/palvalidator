@@ -71,6 +71,53 @@ string getUserInput(const string& prompt, const string& defaultValue = "")
 }
 
 /**
+ * @brief Prompts user for an integer input with a default value
+ * @param prompt The prompt message to display
+ * @param defaultValue The default value if user presses enter
+ * @return User input as integer, or default value
+ *
+ * Re-prompts on non-integer input or non-positive values.
+ */
+int getUserInputInt(const string& prompt, int defaultValue)
+{
+    while (true)
+    {
+        cout << prompt << " [" << defaultValue << "]: ";
+
+        string input;
+        getline(cin, input);
+        input = trim(input);
+
+        if (input.empty())
+        {
+            return defaultValue;
+        }
+
+        try
+        {
+            size_t pos = 0;
+            int value = stoi(input, &pos);
+            if (pos != input.length())
+            {
+                cerr << "Invalid input. Please enter a whole number." << endl;
+                continue;
+            }
+            if (value <= 0)
+            {
+                cerr << "Value must be a positive integer." << endl;
+                continue;
+            }
+            return value;
+        }
+        catch (const exception&)
+        {
+            cerr << "Invalid input. Please enter a whole number." << endl;
+            continue;
+        }
+    }
+}
+
+/**
  * @brief Gets the current year as a string
  * @return String representing the current year (e.g., "2025")
  */
@@ -252,7 +299,9 @@ void processTradeStation(const std::shared_ptr<PriceActionLabSystem>& system,
  */
 void processWealthLab(const std::shared_ptr<PriceActionLabSystem>& system, 
                       const string& outputFileName,
-                      const string& ticker)
+                      const string& ticker,
+                      int longMaxHoldingPeriod,
+                      int shortMaxHoldingPeriod)
 {
     // Class name strategy: Diversity_<Ticker>_<Year>
     string currentYear = getCurrentYear();
@@ -295,11 +344,16 @@ void processWealthLab(const std::shared_ptr<PriceActionLabSystem>& system,
         cerr << "Warning: No patterns found with stop loss values, using default 2.0%" << endl;
     }
 
+    cout << "Long max holding period:  " << longMaxHoldingPeriod  << " bars" << endl;
+    cout << "Short max holding period: " << shortMaxHoldingPeriod << " bars" << endl;
+
     cout << "Generating WealthLab8 code..." << endl;
     
     WealthLab8CodeGenVisitor codeGen(system, outputFileName, className,
                                      num::to_double(longStopPercent),
-                                     num::to_double(shortStopPercent));
+                                     num::to_double(shortStopPercent),
+                                     longMaxHoldingPeriod,
+                                     shortMaxHoldingPeriod);
     codeGen.generateCode();
 }
 
@@ -456,6 +510,15 @@ int main(int argc, char* argv[])
             }
         }
 
+        // Get max holding periods (WealthLab8 only)
+        int longMaxHoldingPeriod = 8;
+        int shortMaxHoldingPeriod = 8;
+        if (platform == "WealthLab8")
+        {
+            longMaxHoldingPeriod  = getUserInputInt("Enter long side max holding period (bars)",  8);
+            shortMaxHoldingPeriod = getUserInputInt("Enter short side max holding period (bars)", 8);
+        }
+
         // Generate Output Filename
         // Format: Diversity_<Ticker>_<WL/TS>_<Date>.txt
         // Example: Diversity_MSFT_WL_December_19_2025.txt
@@ -499,7 +562,8 @@ int main(int argc, char* argv[])
         }
         else if (platform == "WealthLab8")
         {
-            processWealthLab(system, outputFileName, tickerSymbol);
+            processWealthLab(system, outputFileName, tickerSymbol,
+                             longMaxHoldingPeriod, shortMaxHoldingPeriod);
         }
 
         cout << "Code generation completed successfully!" << endl;

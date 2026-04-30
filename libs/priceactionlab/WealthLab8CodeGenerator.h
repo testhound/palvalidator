@@ -37,13 +37,17 @@ public:
                              std::string outputFileName,
                              std::string className,
                              double longStopPercent = 2.0,
-                             double shortStopPercent = 2.0)
+                             double shortStopPercent = 2.0,
+                             int longMaxHoldingPeriod = 8,
+                             int shortMaxHoldingPeriod = 8)
         : mSystem(std::move(system))
         , mOutputFileName(std::move(outputFileName))
         , mClassName(std::move(className))
         , mCurrentPatternIndex(0)
         , mLongStopPercent(longStopPercent)
         , mShortStopPercent(shortStopPercent)
+        , mLongMaxHoldingPeriod(longMaxHoldingPeriod)
+        , mShortMaxHoldingPeriod(shortMaxHoldingPeriod)
     {}
 
     void generateCode()
@@ -154,7 +158,8 @@ private:
         mOut << "        {\n";
         mOut << "            paramEnablePyramiding = AddParameter(\"Enable Pyramiding\", ParameterType.Int32, 0, 0, 1, 1);\n";
         mOut << "            paramMaxPyramids     = AddParameter(\"Max Pyramids (adds)\", ParameterType.Int32, 3, 0, 10, 1);\n";
-        mOut << "            paramMaxHold        = AddParameter(\"Max Hold Period\", ParameterType.Int32, 8, 5, 50, 5);\n";
+        mOut << "            paramLongMaxHold    = AddParameter(\"Long Max Hold Period\", ParameterType.Int32, " << mLongMaxHoldingPeriod << ", 5, 50, 5);\n";
+        mOut << "            paramShortMaxHold   = AddParameter(\"Short Max Hold Period\", ParameterType.Int32, " << mShortMaxHoldingPeriod << ", 5, 50, 5);\n";
         mOut << "            paramSkipIfBothSides = AddParameter(\"Skip if Long & Short fire (flat)\", ParameterType.Int32, 1, 0, 1, 1);\n";
         mOut << "        }\n";
     }
@@ -243,7 +248,10 @@ private:
         mOut << "            //issue exits for existing positions\n";
         mOut << "            foreach (Position position in OpenPositions)\n";
         mOut << "            {\n";
-        mOut << "                if (idx - position.EntryBar >= paramMaxHold.AsInt)\n";
+        mOut << "                int maxHoldForPosition = (position.PositionType == PositionType.Long)\n";
+        mOut << "                    ? paramLongMaxHold.AsInt\n";
+        mOut << "                    : paramShortMaxHold.AsInt;\n";
+        mOut << "                if (idx - position.EntryBar >= maxHoldForPosition)\n";
         mOut << "                    ClosePosition(position, OrderType.Market, 0, \"Max Hold\");\n";
         mOut << "                else\n";
         mOut << "                {\n";
@@ -339,7 +347,8 @@ private:
     {
         mOut << "        private Parameter paramEnablePyramiding;\n";
         mOut << "        private Parameter paramMaxPyramids;\n";
-        mOut << "        private Parameter paramMaxHold;\n";
+        mOut << "        private Parameter paramLongMaxHold;\n";
+        mOut << "        private Parameter paramShortMaxHold;\n";
         mOut << "        private Parameter paramSkipIfBothSides;\n";
         mOut << "        private double stop;\n";
         mOut << "        private double profit;\n";
@@ -449,4 +458,6 @@ private:
 
     double mLongStopPercent;
     double mShortStopPercent;
+    int mLongMaxHoldingPeriod;
+    int mShortMaxHoldingPeriod;
 };
