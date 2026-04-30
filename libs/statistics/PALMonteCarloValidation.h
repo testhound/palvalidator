@@ -248,12 +248,38 @@ namespace mkc_timeseries
      */
     explicit PALMonteCarloValidation(unsigned long numPermutations, bool sameDayExits = false)
       : Base(numPermutations),
-	mSameDayExits(sameDayExits)
+	mSameDayExits(sameDayExits),
+	mStrategyOptions(defaultStrategyOptions)
     {
       // Only initialize statistics collector if MCPT supports observer pattern
       if constexpr (supports_observer_pattern) {
         mStatisticsCollector = std::make_unique<PermutationStatisticsCollector<Decimal>>();
       }
+    }
+
+    /*!
+     * @brief Constructs the PALMonteCarloValidation object with explicit strategy options.
+     *
+     * Use this overload to specify asymmetric long/short maximum holding periods, or any
+     * other StrategyOptions configuration that differs from defaultStrategyOptions.
+     *
+     * @param numPermutations The number of permutations to be performed in the Monte Carlo tests.
+     *                        Must be a positive value.
+     * @param sameDayExits    Whether to enable same-day stop/limit evaluation on the entry bar.
+     * @param strategyOptions Strategy-construction options applied to every PalStrategy
+     *                        created during permutation testing (max holding period, etc.).
+     * @throw std::invalid_argument if numPermutations is zero (via base class constructor).
+     */
+    explicit PALMonteCarloValidation(unsigned long numPermutations,
+                                     bool sameDayExits,
+                                     const StrategyOptions& strategyOptions)
+      : Base(numPermutations),
+        mSameDayExits(sameDayExits),
+        mStrategyOptions(strategyOptions)
+    {
+        if constexpr (supports_observer_pattern) {
+            mStatisticsCollector = std::make_unique<PermutationStatisticsCollector<Decimal>>();
+        }
     }
 
     /*!
@@ -266,7 +292,8 @@ namespace mkc_timeseries
     template<typename... Args>
     explicit PALMonteCarloValidation(unsigned long numPermutations, Args&&... args)
       : Base(numPermutations, std::forward<Args>(args)...),
-	mSameDayExits(false)
+	mSameDayExits(false),
+	mStrategyOptions(defaultStrategyOptions)
     {
       // Only initialize statistics collector if MCPT supports observer pattern
       if constexpr (supports_observer_pattern) {
@@ -409,7 +436,8 @@ namespace mkc_timeseries
           std::string name = (pattern->isLongPattern() ? longPrefix : shortPrefix)
             + std::to_string(idx + 1);
 
-	  auto strategy = makePalStrategy<Decimal>(name, pattern, portfolio, defaultStrategyOptions, mSameDayExits);
+	  auto strategy = makePalStrategy<Decimal>(name, pattern, portfolio,
+						   mStrategyOptions, mSameDayExits);
 
           // Use factory to get a backtester for this date range
           auto bt = BackTesterFactory<Decimal>::getBackTester(
@@ -462,6 +490,7 @@ namespace mkc_timeseries
     // Observer for collecting granular permutation statistics (only if MCPT supports observer pattern)
     std::unique_ptr<PermutationStatisticsCollector<Decimal>> mStatisticsCollector;
     bool mSameDayExits;
+    StrategyOptions mStrategyOptions;
 
     static std::shared_ptr<PalStrategy<Decimal>> makeStrategy(
       size_t                              idx,

@@ -159,50 +159,74 @@ namespace palvalidator
      * inSampleDates:       Required for the Regime Mix "Long Run" baseline calculation.
      */
     void MetaStrategyAnalyzer::analyzeMetaStrategy(
-    		   const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
-    		   std::shared_ptr<Security<Num>> baseSecurity,
-    		   const DateRange& oosBacktestingDates,
-    		   TimeFrame::Duration timeFrame,
-    		   std::ostream& outputStream,
-    		   ValidationMethod validationMethod,
-     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
-     const DateRange& inSampleDates,
-     bool sameDayExits)
+						   const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+						   std::shared_ptr<Security<Num>> baseSecurity,
+						   const DateRange& oosBacktestingDates,
+						   TimeFrame::Duration timeFrame,
+						   std::ostream& outputStream,
+						   ValidationMethod validationMethod,
+						   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+						   const DateRange& inSampleDates,
+						   bool sameDayExits,
+						   const StrategyOptions& metaStrategyOptions)
     {
       // CRITICAL VALIDATION: Ensure oosBacktestingDates occur after inSampleDates
       // This is a fundamental requirement for proper out-of-sample validation
       if (oosBacktestingDates.getFirstDateTime() <= inSampleDates.getLastDateTime())
-      {
-        std::ostringstream errorMsg;
-        errorMsg << "MetaStrategyAnalyzer::analyzeMetaStrategy - FATAL: OOS dates must occur AFTER in-sample dates.\n"
-                 << "  In-Sample: " << inSampleDates.getFirstDateTime() << " to "
-                 << inSampleDates.getLastDateTime() << "\n"
-                 << "  Out-of-Sample: " << oosBacktestingDates.getFirstDateTime() << " to "
-                 << oosBacktestingDates.getLastDateTime() << "\n"
-                 << "  This validation ensures the meta-strategy analysis uses only out-of-sample data.";
-        throw std::invalid_argument(errorMsg.str());
-      }
-      
+	{
+	  std::ostringstream errorMsg;
+	  errorMsg << "MetaStrategyAnalyzer::analyzeMetaStrategy - FATAL: OOS dates must occur AFTER in-sample dates.\n"
+		   << "  In-Sample: " << inSampleDates.getFirstDateTime() << " to "
+		   << inSampleDates.getLastDateTime() << "\n"
+		   << "  Out-of-Sample: " << oosBacktestingDates.getFirstDateTime() << " to "
+		   << oosBacktestingDates.getLastDateTime() << "\n"
+		   << "  This validation ensures the meta-strategy analysis uses only out-of-sample data.";
+	  throw std::invalid_argument(errorMsg.str());
+	}
+ 
       if (survivingStrategies.empty())
 	{
 	  outputStream << "\n[Meta] No surviving strategies to aggregate.\n";
 	  mMetaStrategyPassed = false;
 	  return;
 	}
-
-      outputStream << "\n[Meta] Building unified PalMetaStrategy from " << survivingStrategies.size() << " survivors...\n";
+ 
+      outputStream << "\n[Meta] Building unified PalMetaStrategy from "
+		   << survivingStrategies.size() << " survivors...\n";
+ 
       if (performTradeLevelBootstrapping())
-	outputStream << "Performing trade level bootstrapping\n";
+        outputStream << "Performing trade level bootstrapping\n";
       else
-	outputStream << "Performing bar level bootstrapping\n";
-
+        outputStream << "Performing bar level bootstrapping\n";
+ 
       if (sameDayExits)
-	outputStream << "Same day exits enabled\n";
+        outputStream << "Same day exits enabled\n";
       else
-	outputStream << "Same day exits disable\n";
+        outputStream << "Same day exits disabled\n";
+ 
+      // Echo the holding-period configuration that will be applied to every
+      // per-level meta-strategy. When long==short, this is the legacy symmetric
+      // value and the message reads as a single number.
+      if (metaStrategyOptions.isHoldingPeriodSymmetric())
+	{
+	  outputStream << "Meta max holding period: "
+		       << metaStrategyOptions.getMaxHoldingPeriodLong()
+		       << " bars (symmetric)\n";
+	}
+      else
+	{
+	  outputStream << "Meta max holding period: long="
+		       << metaStrategyOptions.getMaxHoldingPeriodLong()
+		       << " bars, short="
+		       << metaStrategyOptions.getMaxHoldingPeriodShort()
+		       << " bars (asymmetric)\n";
+	}
+ 
       analyzeMetaStrategyUnified(survivingStrategies, baseSecurity, oosBacktestingDates,
-     timeFrame, outputStream, validationMethod, oosSpreadStats, inSampleDates, sameDayExits);
+				 timeFrame, outputStream, validationMethod, oosSpreadStats,
+				 inSampleDates, sameDayExits, metaStrategyOptions);
     }
+
 
     /**
      * @brief Executes the Unified Meta-Strategy analysis across all pyramid levels.
@@ -220,15 +244,17 @@ namespace palvalidator
      * Arguments:
      * (Same as analyzeMetaStrategy)
      */
-    void MetaStrategyAnalyzer::analyzeMetaStrategyUnified(const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
-    			  std::shared_ptr<Security<Num>> baseSecurity,
-    			  const DateRange& oosBacktestingDates,
-    			  TimeFrame::Duration timeFrame,
-    			  std::ostream& outputStream,
-    			  ValidationMethod validationMethod,
-    			  std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
-    			  const DateRange& inSampleDates,
-    			  bool sameDayExits)
+    void MetaStrategyAnalyzer::analyzeMetaStrategyUnified(
+							  const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+							  std::shared_ptr<Security<Num>> baseSecurity,
+							  const DateRange& oosBacktestingDates,
+							  TimeFrame::Duration timeFrame,
+							  std::ostream& outputStream,
+							  ValidationMethod validationMethod,
+							  std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+							  const DateRange& inSampleDates,
+							  bool sameDayExits,
+							  const StrategyOptions& metaStrategyOptions)
     {
       if (survivingStrategies.empty())
 	{
@@ -236,47 +262,49 @@ namespace palvalidator
 	  mMetaStrategyPassed = false;
 	  return;
 	}
-
+ 
       outputStream << "\n[Meta] Building unified PalMetaStrategy from "
 		   << survivingStrategies.size() << " survivors...\n";
-
+ 
       // We determine the policy for the entire session before running any levels.
       mEffectiveSlippageFloor = determineEffectiveSlippageFloor(survivingStrategies,
 								mHurdleCalculator.getSlippagePerSide(),
 								oosSpreadStats,
 								outputStream);
-
+ 
       try
 	{
-	  // 1) Create all pyramid configurations and collect results
-	  std::vector<PyramidConfiguration> pyramidConfigs = createPyramidConfigurations();
+	  // 1) Create all pyramid configurations (parameterized by the user's
+	  //    holding-period settings) and collect results. When metaStrategyOptions
+	  //    is the default, this produces the legacy symmetric 8-bar configurations.
+	  std::vector<PyramidConfiguration> pyramidConfigs =
+            createPyramidConfigurations(metaStrategyOptions);
 	  std::vector<PyramidResults> allResults;
 	  allResults.reserve(pyramidConfigs.size());
-
+ 
 	  for (const auto& config : pyramidConfigs)
 	    {
 	      auto result = analyzeSinglePyramidLevel(
-	           config,
-	           survivingStrategies,
-	           baseSecurity,
-	           oosBacktestingDates,
-	           timeFrame,
-	           outputStream,
-	           oosSpreadStats,
-	           inSampleDates,
-	           sameDayExits);
+						      config,
+						      survivingStrategies,
+						      baseSecurity,
+						      oosBacktestingDates,
+						      timeFrame,
+						      outputStream,
+						      oosSpreadStats,
+						      inSampleDates,
+						      sameDayExits);
 	      allResults.push_back(std::move(result));
 	    }
-
+ 
 	  // 2) Persist reports (unchanged)
 	  const std::string performanceFileName =
-	    palvalidator::utils::createUnifiedMetaStrategyPerformanceFileName(baseSecurity->getSymbol(),
-									      validationMethod,
-									      sameDayExits);
-
+            palvalidator::utils::createUnifiedMetaStrategyPerformanceFileName(
+									      baseSecurity->getSymbol(), validationMethod, sameDayExits);
+ 
 	  writeComprehensivePerformanceReport(allResults, performanceFileName, outputStream);
 	  outputPyramidComparison(allResults, baseSecurity, outputStream);
-
+ 
 	  // 3) Choose the canonical "best" passing configuration
 	  //
 	  //    Primary key  : conservative MAR = (annualized LB GeoMean) / (drawdown UB)
@@ -284,18 +312,17 @@ namespace palvalidator
 	  //    Tiebreaker   : larger (LB - requiredReturn)
 	  //
 	  //    This aligns the stored state with what you recommend in the printed summary.
-
 	  const PyramidResults* best = selectBestPassingConfiguration(allResults, outputStream);
-
+ 
 	  mMetaStrategyPassed = (best != nullptr);
-
+ 
 	  if (!mMetaStrategyPassed)
 	    {
 	      // No passer → keep legacy zeros for members
 	      // (writeComprehensivePerformanceReport already reflects per-level outcomes)
 	      return;
 	    }
-
+ 
 	  // 4) Update canonical members so downstream reads match the recommendation
 	  mAnnualizedLowerBound = best->getAnnualizedLowerBound();
 	  mRequiredReturn       = best->getRequiredReturn();
@@ -452,34 +479,46 @@ namespace palvalidator
      * backtest scenario.
      */
     std::vector<MetaStrategyAnalyzer::PyramidConfiguration>
-    MetaStrategyAnalyzer::createPyramidConfigurations() const
+    MetaStrategyAnalyzer::createPyramidConfigurations(
+						      const StrategyOptions& metaStrategyOptions) const
     {
       std::vector<PyramidConfiguration> configs;
-      
+ 
+      // Extract the user's long/short max-holding-period values once. When
+      // metaStrategyOptions is the default (or any symmetric explicit value),
+      // these are equal and the resulting StrategyOptions are byte-for-byte
+      // equivalent to the legacy symmetric construction StrategyOptions(false, 0, 8).
+      const unsigned int longHold  = metaStrategyOptions.getMaxHoldingPeriodLong();
+      const unsigned int shortHold = metaStrategyOptions.getMaxHoldingPeriodShort();
+ 
       // Pyramid Level 0: No pyramiding (current behavior)
-      configs.emplace_back(0, "No Pyramiding", StrategyOptions(false, 0, 8));
-      
+      configs.emplace_back(0, "No Pyramiding",
+			   StrategyOptions(false, 0, longHold, shortHold));
+ 
       // Pyramid Level 1: 1 additional position
-      configs.emplace_back(1, "1 Additional Position", StrategyOptions(true, 1, 8));
-      
+      configs.emplace_back(1, "1 Additional Position",
+			   StrategyOptions(true, 1, longHold, shortHold));
+ 
       // Pyramid Level 2: 2 additional positions
-      configs.emplace_back(2, "2 Additional Positions", StrategyOptions(true, 2, 8));
-      
+      configs.emplace_back(2, "2 Additional Positions",
+			   StrategyOptions(true, 2, longHold, shortHold));
+ 
       // Pyramid Level 3: 3 additional positions
-      configs.emplace_back(3, "3 Additional Positions", StrategyOptions(true, 3, 8));
-
+      configs.emplace_back(3, "3 Additional Positions",
+			   StrategyOptions(true, 3, longHold, shortHold));
+ 
 #ifdef ADDITIONAL_METASTRATEGIES
       // Pyramid Level 4: Adaptive Volatility Filter (no pyramiding)
       configs.emplace_back(4, "Volatility Filter",
-                          StrategyOptions(false, 0, 8),
-                          PyramidConfiguration::ADAPTIVE_VOLATILITY_FILTER);
-      
+			   StrategyOptions(false, 0, longHold, shortHold),
+			   PyramidConfiguration::ADAPTIVE_VOLATILITY_FILTER);
+ 
       // Pyramid Level 5: Breakeven Stop (no pyramiding)
       configs.emplace_back(5, "Breakeven Stop",
-                          StrategyOptions(false, 0, 8),
-                          PyramidConfiguration::BREAKEVEN_STOP);
+			   StrategyOptions(false, 0, longHold, shortHold),
+			   PyramidConfiguration::BREAKEVEN_STOP);
 #endif
-      
+ 
       return configs;
     }
 

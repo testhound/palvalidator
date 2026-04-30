@@ -3,6 +3,7 @@
 #include "TemplateRegistry.h"
 #include "PolicyRegistry.h"
 #include "ValidationInterface.h"
+#include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include <memory>
 #include <functional>
 #include <stdexcept>
@@ -67,15 +68,21 @@ public:
     /**
      * @brief Create a validation object for Unadjusted validation
      *
-     * @param policyName The name of the policy to use
-     * @param permutations Number of permutations for the validation
+     * @param policyName       The name of the policy to use
+     * @param permutations     Number of permutations for the validation
+     * @param sameDayExits     Whether to enable same-day stop/limit evaluation on the entry bar
+     * @param strategyOptions  Strategy-construction options applied to every PalStrategy
+     *                         created during permutation testing. Defaults to
+     *                         mkc_timeseries::defaultStrategyOptions, which preserves the
+     *                         legacy symmetric 8-bar holding period configuration.
      * @return Unique pointer to ValidationInterface
      * @throws std::invalid_argument if policy not found or not registered
      */
     static std::unique_ptr<ValidationInterface> createUnadjustedValidation(
         const std::string& policyName,
         unsigned long permutations,
-        bool sameDayExits = false);
+        bool sameDayExits = false,
+        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions);
     
     /**
      * @brief Register a policy for Masters validation
@@ -119,13 +126,21 @@ public:
     /**
      * @brief Register a policy for Unadjusted validation
      *
+     * The lambda signature carries the StrategyOptions reference so callers of
+     * createUnadjustedValidation can flow asymmetric long/short max-holding-period
+     * configuration all the way down to PALMonteCarloValidation, which forwards it
+     * to every PalStrategy construction site.
+     *
      * @tparam PolicyType The policy class type
      * @param policyName The name of the policy
      */
     template<template<typename> class PolicyType>
     static void registerUnadjustedPolicy(const std::string& policyName) {
-        unadjustedFactories_[policyName] = [](unsigned long permutations, bool sameDayExits) -> std::unique_ptr<ValidationInterface> {
-            return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits);
+        unadjustedFactories_[policyName] = [](unsigned long permutations,
+                                              bool sameDayExits,
+                                              const mkc_timeseries::StrategyOptions& strategyOptions)
+            -> std::unique_ptr<ValidationInterface> {
+            return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits, strategyOptions);
         };
     }
     
@@ -183,10 +198,18 @@ public:
 
 private:
     // Factory function types for each validation method
+    //
+    // The Unadjusted alias now carries StrategyOptions so the factory map
+    // dispatch can forward asymmetric long/short max-holding-period
+    // configuration. Masters, Romano-Wolf, and Benjamini-Hochberg are
+    // unchanged.
     using MastersFactoryFunction = std::function<std::unique_ptr<ValidationInterface>(unsigned long)>;
     using RomanoWolfFactoryFunction = std::function<std::unique_ptr<ValidationInterface>(unsigned long)>;
     using BenjaminiHochbergFactoryFunction = std::function<std::unique_ptr<ValidationInterface>(unsigned long, double)>;
-    using UnadjustedFactoryFunction = std::function<std::unique_ptr<ValidationInterface>(unsigned long, bool)>;
+    using UnadjustedFactoryFunction = std::function<
+        std::unique_ptr<ValidationInterface>(unsigned long,
+                                             bool,
+                                             const mkc_timeseries::StrategyOptions&)>;
     
     // Static factory registries for each validation method
     static std::unordered_map<std::string, MastersFactoryFunction> mastersFactories_;
@@ -206,7 +229,10 @@ private:
         unsigned long permutations, double falseDiscoveryRate);
     
     template<template<typename> class PolicyType>
-    static std::unique_ptr<ValidationInterface> createUnadjustedValidationWrapper(unsigned long permutations, bool sameDayExits);
+    static std::unique_ptr<ValidationInterface> createUnadjustedValidationWrapper(
+        unsigned long permutations,
+        bool sameDayExits,
+        const mkc_timeseries::StrategyOptions& strategyOptions);
 };
 
 /**
