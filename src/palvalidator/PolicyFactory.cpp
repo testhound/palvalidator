@@ -7,6 +7,7 @@
 #include "MultipleTestingCorrection.h"
 #include "MonteCarloTestPolicy.h"
 #include "PermutationStatisticsCollector.h"
+#include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include "number.h"
 
 using namespace mkc_timeseries;
@@ -31,33 +32,33 @@ namespace statistics
     explicit MastersValidationWrapper(unsigned long p) : validation(p) {}
 
     void runPermutationTests(std::shared_ptr<Security<Num>> baseSecurity,
-			     std::shared_ptr<PriceActionLabSystem> patterns,
-			     const DateRange& dateRange,
-			     const Num& pvalThreshold,
-			     bool verbose = false,
-			     bool partitionByFamily = false) override
+                             std::shared_ptr<PriceActionLabSystem> patterns,
+                             const DateRange& dateRange,
+                             const Num& pvalThreshold,
+                             bool verbose = false,
+                             bool partitionByFamily = false) override
     {
       validation.runPermutationTests(baseSecurity, patterns, dateRange, pvalThreshold, verbose, partitionByFamily);
     }
-    
+
     std::vector<std::shared_ptr<PalStrategy<Num>>> getSurvivingStrategies() const override
     {
       std::vector<std::shared_ptr<PalStrategy<Num>>> s;
       for (auto it = validation.beginSurvivingStrategies(); it != validation.endSurvivingStrategies(); ++it)
-	s.push_back(*it);
+        s.push_back(*it);
       return s;
     }
-    
+
     int getNumSurvivingStrategies() const override
     {
       return validation.getNumSurvivingStrategies();
     }
-    
+
     const PermutationStatisticsCollector<Num>& getStatisticsCollector() const override
     {
       return validation.getStatisticsCollector();
     }
-    
+
     std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, Num>> getAllTestedStrategies() const override
     {
       return validation.getAllTestedStrategies();
@@ -77,40 +78,40 @@ namespace statistics
     PALRomanoWolfMonteCarloValidation<Num, PolicyType<Num>> validation;
   public:
     explicit RomanoWolfValidationWrapper(unsigned long p) : validation(p) {}
-    
+
     void runPermutationTests(std::shared_ptr<Security<Num>> baseSecurity,
-			     std::shared_ptr<PriceActionLabSystem> patterns,
-			     const DateRange& dateRange,
-			     const Num& pvalThreshold,
-			     bool verbose = false,
-			     bool partitionByFamily = false) override
+                             std::shared_ptr<PriceActionLabSystem> patterns,
+                             const DateRange& dateRange,
+                             const Num& pvalThreshold,
+                             bool verbose = false,
+                             bool partitionByFamily = false) override
     {
       validation.runPermutationTests(baseSecurity, patterns, dateRange, pvalThreshold, verbose, partitionByFamily);
     }
-    
+
     std::vector<std::shared_ptr<PalStrategy<Num>>> getSurvivingStrategies() const override
     {
       std::vector<std::shared_ptr<PalStrategy<Num>>> s;
       for (auto it = validation.beginSurvivingStrategies(); it != validation.endSurvivingStrategies(); ++it)
-	s.push_back(*it);
+        s.push_back(*it);
       return s;
     }
-    
+
     int getNumSurvivingStrategies() const override
     {
       return validation.getNumSurvivingStrategies();
     }
-    
+
     const PermutationStatisticsCollector<Num>& getStatisticsCollector() const override
     {
       throw std::runtime_error("Not supported for RomanoWolf");
     }
-    
+
     std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, Num>> getAllTestedStrategies() const override
     {
       return validation.getAllTestedStrategies();
     }
-    
+
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
@@ -128,44 +129,44 @@ namespace statistics
     DefaultPermuteMarketChangesPolicy<Num, PolicyType<Num>>
     >;
     PALMonteCarloValidation<Num, BenjaminiMcpt, AdaptiveBenjaminiHochbergYr2000> validation;
-    
+
   public:
     explicit BenjaminiHochbergValidationWrapper(unsigned long p, const Num& fdr)
       : validation(p, fdr) {}
-    
+
     void runPermutationTests(std::shared_ptr<Security<Num>> baseSecurity,
-			     std::shared_ptr<PriceActionLabSystem> patterns,
-			     const DateRange& dateRange,
-			     const Num& pvalThreshold,
-			     bool verbose = false,
-			     bool partitionByFamily = false) override
+                             std::shared_ptr<PriceActionLabSystem> patterns,
+                             const DateRange& dateRange,
+                             const Num& pvalThreshold,
+                             bool verbose = false,
+                             bool partitionByFamily = false) override
     {
       validation.runPermutationTests(baseSecurity, patterns, dateRange, pvalThreshold, verbose, partitionByFamily);
     }
-    
+
     std::vector<std::shared_ptr<PalStrategy<Num>>> getSurvivingStrategies() const override
     {
       std::vector<std::shared_ptr<PalStrategy<Num>>> s;
       for (auto it = validation.beginSurvivingStrategies(); it != validation.endSurvivingStrategies(); ++it)
-	s.push_back(*it);
+        s.push_back(*it);
       return s;
     }
-    
+
     int getNumSurvivingStrategies() const override
     {
       return validation.getNumSurvivingStrategies();
     }
-    
+
     const PermutationStatisticsCollector<Num>& getStatisticsCollector() const override
     {
       return validation.getStatisticsCollector();
     }
-    
+
     std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, Num>> getAllTestedStrategies() const override
     {
       return validation.getAllTestedStrategies();
     }
-    
+
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
@@ -173,6 +174,13 @@ namespace statistics
   };
 
   // Unadjusted Validation Wrapper Template
+  //
+  // Now accepts a mkc_timeseries::StrategyOptions so the user-configured
+  // long/short max-holding-period values flow into PALMonteCarloValidation
+  // and ultimately into every PalStrategy constructed during permutation
+  // testing. Defaults to mkc_timeseries::defaultStrategyOptions, preserving
+  // the legacy symmetric 8-bar configuration for any caller that doesn't
+  // pass a value.
   template<template<typename> class PolicyType>
   class UnadjustedValidationWrapper : public ValidationInterface
   {
@@ -181,52 +189,55 @@ namespace statistics
     Num,
     PolicyType,
     DefaultPermuteMarketChangesPolicy<Num, PolicyType<Num>,
-				      PValueReturnPolicy<Num>,
-				      PermutationTestingNullTestStatisticPolicy<Num>,
-				      concurrency::SingleThreadExecutor,
-				      WilsonPValueComputationPolicy<Num>,
-				      SyntheticNullModel::N0_PairedDay,
+                                      PValueReturnPolicy<Num>,
+                                      PermutationTestingNullTestStatisticPolicy<Num>,
+                                      concurrency::SingleThreadExecutor,
+                                      WilsonPValueComputationPolicy<Num>,
+                                      SyntheticNullModel::N0_PairedDay,
               ThresholdEarlyStoppingPolicy<Num>>
     >;
     PALMonteCarloValidation<Num, UnadjustedMcpt, UnadjustedPValueStrategySelection, concurrency::ThreadPoolExecutor<>> validation;
-    
+
   public:
-    explicit UnadjustedValidationWrapper(unsigned long p, bool sameDayExits = false)
-      : validation(p, sameDayExits) {}
-    
+    explicit UnadjustedValidationWrapper(unsigned long p,
+                                         bool sameDayExits = false,
+                                         const mkc_timeseries::StrategyOptions& strategyOptions
+                                             = mkc_timeseries::defaultStrategyOptions)
+      : validation(p, sameDayExits, strategyOptions) {}
+
     void runPermutationTests(std::shared_ptr<Security<Num>> baseSecurity,
-			     std::shared_ptr<PriceActionLabSystem> patterns,
-			     const DateRange& dateRange,
-			     const Num& pvalThreshold,
-			     bool verbose = false,
-			     bool partitionByFamily = false) override
+                             std::shared_ptr<PriceActionLabSystem> patterns,
+                             const DateRange& dateRange,
+                             const Num& pvalThreshold,
+                             bool verbose = false,
+                             bool partitionByFamily = false) override
     {
       validation.runPermutationTests(baseSecurity, patterns, dateRange, pvalThreshold, verbose, partitionByFamily);
     }
-    
+
     std::vector<std::shared_ptr<PalStrategy<Num>>> getSurvivingStrategies() const override
     {
       std::vector<std::shared_ptr<PalStrategy<Num>>> s;
       for (auto it = validation.beginSurvivingStrategies(); it != validation.endSurvivingStrategies(); ++it)
-	s.push_back(*it);
+        s.push_back(*it);
       return s;
     }
-    
+
     int getNumSurvivingStrategies() const override
     {
       return validation.getNumSurvivingStrategies();
     }
-    
+
     const PermutationStatisticsCollector<Num>& getStatisticsCollector() const override
     {
       return validation.getStatisticsCollector();
     }
-    
+
     std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, Num>> getAllTestedStrategies() const override
     {
       return validation.getAllTestedStrategies();
     }
-    
+
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
@@ -472,250 +483,273 @@ namespace statistics
   // Benjamini-Hochberg specializations for all policies
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(
-																      unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                      unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(
-																	 unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                         unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(
-																	      unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                              unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(
-																       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                       unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(
-																       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                       unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(
-																	     unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                             unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(
-																       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                       unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(
-																		unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                                unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(
-																	    unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                            unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(
-																       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                       unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(
-																	       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                               unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(
-																	     unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                             unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(
-																       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                       unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(
-																	     unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                             unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(
-																	       unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                               unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
-																		  unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                                  unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(
-																		  unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                                  unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(
-																		     unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                                     unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
-																	      unsigned long permutations, double falseDiscoveryRate)
+                                                                                                                                              unsigned long permutations, double falseDiscoveryRate)
   {
     return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   // Unadjusted specializations for all policies
+  //
+  // Each specialization now forwards a mkc_timeseries::StrategyOptions to the
+  // UnadjustedValidationWrapper constructor, in addition to the existing
+  // permutations count and sameDayExits flag.
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(unsigned long permutations, bool sameDayExits)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations, sameDayExits);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   // GeoMeanPolicy
@@ -732,20 +766,21 @@ namespace statistics
   template<>
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::GeoMeanPolicy>(unsigned long permutations,
-											 double falseDiscoveryRate)
+                                                                                         double falseDiscoveryRate)
   { return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::GeoMeanPolicy>>(permutations, Num(falseDiscoveryRate)); }
 
   template<>
   std::unique_ptr<ValidationInterface>
-  PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>(unsigned long permutations, bool sameDayExits)
-  { return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>>(permutations, sameDayExits); }
+  PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
+  { return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>>(permutations, sameDayExits, strategyOptions); }
 
   // MeanLogReturnPolicy
   template<>
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createMastersValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(unsigned long permutations)
   { return std::make_unique<MastersValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>>(permutations); }
-  
+
   template<>
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createRomanoWolfValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(unsigned long permutations)
@@ -754,21 +789,23 @@ namespace statistics
   template<>
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(
-											       unsigned long permutations, double falseDiscoveryRate)
+                                                                                               unsigned long permutations, double falseDiscoveryRate)
   { return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>>(permutations, Num(falseDiscoveryRate)); }
 
   template<>
   std::unique_ptr<ValidationInterface>
-  PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(unsigned long permutations, bool sameDayExits)
+  PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(
+      unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
     return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>>(permutations,
-											      sameDayExits);
+                                                                                              sameDayExits,
+                                                                                              strategyOptions);
   }
 
   // Public factory methods
   std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidation(
-									      const std::string& policyName,
-									      unsigned long permutations)
+                                                                              const std::string& policyName,
+                                                                              unsigned long permutations)
   {
     auto it = mastersFactories_.find(policyName);
     if (it == mastersFactories_.end()) {
@@ -778,8 +815,8 @@ namespace statistics
   }
 
   std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidation(
-										 const std::string& policyName,
-										 unsigned long permutations)
+                                                                                 const std::string& policyName,
+                                                                                 unsigned long permutations)
   {
     auto it = romanoWolfFactories_.find(policyName);
     if (it == romanoWolfFactories_.end()) {
@@ -789,9 +826,9 @@ namespace statistics
   }
 
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidation(
-											const std::string& policyName,
-											unsigned long permutations,
-											double falseDiscoveryRate)
+                                                                                        const std::string& policyName,
+                                                                                        unsigned long permutations,
+                                                                                        double falseDiscoveryRate)
   {
     auto it = benjaminiHochbergFactories_.find(policyName);
     if (it == benjaminiHochbergFactories_.end()) {
@@ -800,15 +837,22 @@ namespace statistics
     return it->second(permutations, falseDiscoveryRate);
   }
 
+  // Unadjusted validation factory.
+  //
+  // Now accepts a mkc_timeseries::StrategyOptions for asymmetric long/short
+  // max-holding-period configuration. The default value
+  // (mkc_timeseries::defaultStrategyOptions) preserves the legacy symmetric
+  // 8-bar configuration for any caller that doesn't pass a value.
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidation(
-										 const std::string& policyName,
-										 unsigned long permutations,
-										 bool sameDayExits)
+                                                                                 const std::string& policyName,
+                                                                                 unsigned long permutations,
+                                                                                 bool sameDayExits,
+                                                                                 const mkc_timeseries::StrategyOptions& strategyOptions)
   {
     auto it = unadjustedFactories_.find(policyName);
     if (it == unadjustedFactories_.end()) {
       throw std::invalid_argument("Policy not registered for Unadjusted validation: " + policyName);
     }
-    return it->second(permutations, sameDayExits);
+    return it->second(permutations, sameDayExits, strategyOptions);
   }
 } // namespace statistics

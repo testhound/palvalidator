@@ -11,6 +11,7 @@
 #include "PortfolioFilter.h"
 #include "BackTester.h"
 #include "TimeFrame.h"
+#include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include "filtering/FilteringTypes.h"
 #include "filtering/MetaTradingHurdleCalculator.h"
 #include "filtering/CostStressUtils.h"
@@ -159,6 +160,15 @@ namespace palvalidator
        * @param validationMethod Validation method for reporting purposes
        * @param oosSpreadStats Optional OOS spread statistics for cost calibration
        * @param inSampleDates In-sample date range (for reference and regime mix baseline)
+       * @param sameDayExits Whether same-day stop/limit exits are enabled
+       * @param metaStrategyOptions Strategy options carrying the user's max-holding-period
+       *                            configuration (long and short). These values are folded
+       *                            into every PyramidConfiguration's StrategyOptions, so
+       *                            every PalMetaStrategy constructed during the analysis
+       *                            honors the user's asymmetric holding-period settings.
+       *                            Defaults to mkc_timeseries::defaultStrategyOptions, which
+       *                            preserves the legacy symmetric 8-bar configuration for
+       *                            callers that don't explicitly pass a value.
        * @throws std::invalid_argument if oosBacktestingDates does not occur after inSampleDates
        */
       void analyzeMetaStrategy(
@@ -170,7 +180,8 @@ namespace palvalidator
           ValidationMethod validationMethod,
           std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
-          bool sameDayExits = false);
+          bool sameDayExits = false,
+          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions);
 
       /**
        * @brief Check if the last analyzed meta-strategy passed performance criteria
@@ -240,6 +251,10 @@ namespace palvalidator
        * @param validationMethod Validation method for reporting purposes
        * @param oosSpreadStats Optional OOS spread statistics
        * @param inSampleDates In-sample date range for regime mix baseline
+       * @param sameDayExits Whether same-day stop/limit exits are enabled
+       * @param metaStrategyOptions Strategy options carrying max-holding-period configuration;
+       *                            forwarded to createPyramidConfigurations so every per-level
+       *                            PyramidConfiguration honors the user's settings.
        */
       void analyzeMetaStrategyUnified(
           const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
@@ -250,7 +265,8 @@ namespace palvalidator
           ValidationMethod validationMethod,
           std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
-          bool sameDayExits = false);
+          bool sameDayExits = false,
+          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions);
 
     private:
       // Pyramiding configuration class
@@ -474,7 +490,15 @@ namespace palvalidator
           std::ostream& outputStream) const;
 
       // Pyramiding-specific helper methods
-      std::vector<PyramidConfiguration> createPyramidConfigurations() const;
+      //
+      // The metaStrategyOptions parameter carries the user's long/short max-holding-period
+      // configuration. Each per-level PyramidConfiguration is constructed with a
+      // StrategyOptions that combines the level-specific pyramiding settings (whether
+      // pyramiding is enabled and how many additional positions are allowed) with these
+      // holding-period values. Defaults to defaultStrategyOptions, which preserves
+      // legacy symmetric 8-bar behavior.
+      std::vector<PyramidConfiguration> createPyramidConfigurations(
+          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions) const;
 
       // Choose an initial number of slices K for multi-split OOS gating.
       // Policy:

@@ -34,6 +34,7 @@
 #include "BidAskSpread.h"
 #include "StatUtils.h"
 #include "TimeSeriesIndicators.h"
+#include "utils/StrategyRunOptions.h"
 #include <cstdlib>
 #include "version.h"
 
@@ -238,27 +239,30 @@ void filterMetaStrategy(
     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
     const DateRange& inSampleDates,
     bool performTradeLevelBootstrapping = false,
-    bool sameDayExits = false)
+    bool sameDayExits = false,
+    const mkc_timeseries::StrategyOptions& metaStrategyOptions =
+        mkc_timeseries::defaultStrategyOptions)
 {
     const Num confidenceLevel = Num("0.95");
-    
+ 
     os << "\n" << std::string(80, '=') << std::endl;
     os << "META-STRATEGY ANALYSIS" << std::endl;
     os << std::string(80, '=') << std::endl;
-    
+ 
     // The MetaStrategyAnalyzer might need to be updated as well, but for now,
     // we will pass a default-constructed RiskParameters object.
-    MetaStrategyAnalyzer analyzer(getRiskParameters(), confidenceLevel, numResamples, performTradeLevelBootstrapping);
+    MetaStrategyAnalyzer analyzer(getRiskParameters(), confidenceLevel, numResamples,
+                                  performTradeLevelBootstrapping);
     analyzer.analyzeMetaStrategy(survivingStrategies, baseSecurity,
-     backtestingDates, theTimeFrame,
-     os, validationMethod,
-     oosSpreadStats,
-     inSampleDates,
-     sameDayExits);
-    
+                                 backtestingDates, theTimeFrame,
+                                 os, validationMethod,
+                                 oosSpreadStats,
+                                 inSampleDates,
+                                 sameDayExits,
+                                 metaStrategyOptions);
+ 
     os << std::string(80, '=') << std::endl;
 }
-
 
 // Legacy function - now delegated to PatternReporter
 void writeDetailedSurvivingPatternsFile(std::shared_ptr<Security<Num>> baseSecurity,
@@ -374,21 +378,22 @@ std::tuple<Num, Num> computeBidAskSpreadAnalysis(std::shared_ptr<ValidatorConfig
 }
 
 // Helper function for bootstrap analysis
-template<typename Num>
 void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
-                         std::shared_ptr<ValidatorConfiguration<Num>> config,
-                         ValidationMethod validationMethod,
-                         const std::string& policyName,
-                         const ValidationParameters& params,
-                         unsigned int numBootstrapSamples,
-                         ValidationInterface* validation,
-                         bool tradeLevelBootstrapping = false,
-                         bool sameDayExits = false)
+                          std::shared_ptr<ValidatorConfiguration<Num>> config,
+                          ValidationMethod validationMethod,
+                          const std::string& policyName,
+                          const ValidationParameters& params,
+                          unsigned int numBootstrapSamples,
+                          ValidationInterface* validation,
+                          bool tradeLevelBootstrapping = false,
+                          bool sameDayExits = false,
+                          const mkc_timeseries::StrategyOptions& metaStrategyOptions =
+                              mkc_timeseries::defaultStrategyOptions)
 {
     // CRITICAL VALIDATION: Ensure OOS dates occur after in-sample dates
     const auto& inSampleRange = config->getInsampleDateRange();
     const auto& oosRange = config->getOosDateRange();
-    
+ 
     if (oosRange.getFirstDateTime() <= inSampleRange.getLastDateTime())
     {
         std::ostringstream errorMsg;
@@ -399,39 +404,39 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                  << inSampleRange.getLastDateTime() << ")";
         throw std::invalid_argument(errorMsg.str());
     }
-    
+ 
     // Create bootstrap log file and tee to both cout and file
     const std::string bootstrapPath = createBootstrapFileName(
         config->getSecurity()->getSymbol(), validationMethod, sameDayExits);
     std::ofstream bootstrapFile(bootstrapPath);
     TeeStream bootlog(std::cout, bootstrapFile);
-
+ 
     bootlog << "\nApplying performance-based filtering to Monte Carlo surviving strategies..." << std::endl;
     bootlog << "Date Range Validation: OOS period (" << oosRange.getFirstDateTime() << " to "
             << oosRange.getLastDateTime() << ") occurs after in-sample period ("
             << inSampleRange.getFirstDateTime() << " to " << inSampleRange.getLastDateTime() << ")" << std::endl;
-
+ 
     // Perform bid/ask spread analysis on out-of-sample data
     [[maybe_unused]] auto [spreadMedian, spreadQn] = computeBidAskSpreadAnalysis<Num>(config, numBootstrapSamples, bootlog);
-
+ 
     // Bundle as optional stats to pass down the pipeline
     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats;
     oosSpreadStats.emplace(palvalidator::filtering::OOSSpreadStats{ spreadMedian, spreadQn });
-    
+ 
     // Apply performance-based filtering to Monte Carlo surviving strategies
     auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
     auto filteredStrategies = filterSurvivingStrategiesByPerformance<Num>(
         survivingStrategies,
         config->getSecurity(),
- config->getInsampleDateRange(),
+        config->getInsampleDateRange(),
         config->getOosDateRange(),
         timeFrame,
         bootlog,
         numBootstrapSamples,
- oosSpreadStats,
+        oosSpreadStats,
         tradeLevelBootstrapping
     );
-    
+ 
     // Identify strategies that were filtered out due to performance criteria
     std::vector<std::shared_ptr<PalStrategy<Num>>> performanceFilteredStrategies;
     std::set<std::shared_ptr<PalStrategy<Num>>> filteredSet(filteredStrategies.begin(), filteredStrategies.end());
@@ -440,38 +445,39 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
             performanceFilteredStrategies.push_back(strategy);
         }
     }
-
+ 
     if (!filteredStrategies.empty())
     {
         filterMetaStrategy<Num>(filteredStrategies,
-    config->getSecurity(),
-    config->getOosDateRange(),
-    timeFrame,
-    bootlog,
-    numBootstrapSamples,
-    validationMethod,
-    oosSpreadStats,
-    config->getInsampleDateRange(),
-    tradeLevelBootstrapping,
-    sameDayExits);
+                                config->getSecurity(),
+                                config->getOosDateRange(),
+                                timeFrame,
+                                bootlog,
+                                numBootstrapSamples,
+                                validationMethod,
+                                oosSpreadStats,
+                                config->getInsampleDateRange(),
+                                tradeLevelBootstrapping,
+                                sameDayExits,
+                                metaStrategyOptions);   // NEW: forwarded
     }
-    
+ 
     bootlog << "Performance filtering results: " << filteredStrategies.size() << " passed, "
-              << performanceFilteredStrategies.size() << " filtered out" << std::endl;
+            << performanceFilteredStrategies.size() << " filtered out" << std::endl;
     bootlog << "Bootstrap details written to: " << bootstrapPath << std::endl;
-    
+ 
     // Write the performance-filtered surviving patterns to the basic file
     if (!filteredStrategies.empty()) {
         std::string fn = createSurvivingPatternsFileName(config->getSecurity()->getSymbol(), validationMethod, sameDayExits);
         std::ofstream survivingPatternsFile(fn);
         std::cout << "Writing surviving patterns to file: " << fn << std::endl;
-        
+ 
         for (const auto& strategy : filteredStrategies)
         {
             LogPalPattern::LogPattern(strategy->getPalPattern(), survivingPatternsFile);
         }
     }
-
+ 
     // Write detailed report using filtered strategies
     if (!filteredStrategies.empty()) {
         std::cout << "Writing detailed surviving patterns report for " << filteredStrategies.size()
@@ -504,34 +510,36 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
                          unsigned int numBootstrapSamples,
                          bool partitionByFamily = false,
                          bool tradeLevelBootstrapping = false,
-                         bool sameDayExits = false)
+                         bool sameDayExits = false,
+                         const mkc_timeseries::StrategyOptions& metaStrategyOptions =
+                             mkc_timeseries::defaultStrategyOptions)
 {
     std::vector<std::shared_ptr<PalStrategy<Num>>> survivingStrategies;
     std::string survivorFileName;
-    
+ 
     // Phase 1: Permutation Testing (if required)
     if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
         params.pipelineMode == PipelineMode::PermutationOnly)
     {
         std::cout << "Starting Monte Carlo validation...\n" << std::endl;
-        
+ 
         validation->runPermutationTests(config->getSecurity(),
             config->getPricePatterns(),
             config->getOosDateRange(),
             params.pValueThreshold,
             true, // Enable verbose logging by default
             partitionByFamily);
-            
+ 
         std::cout << "\nMonte Carlo validation completed." << std::endl;
         std::cout << "Number of surviving strategies = " << validation->getNumSurvivingStrategies() << std::endl;
-        
+ 
         if (validation->getNumSurvivingStrategies() > 0)
         {
             survivingStrategies = validation->getSurvivingStrategies();
-            
+ 
             // Write Monte Carlo permutation survivors to file for potential future use
             survivorFileName = createPermutationTestSurvivorsFileName(config->getSecurity()->getSymbol(),
-								      validationMethod, sameDayExits);
+                                                                      validationMethod, sameDayExits);
             writePermutationTestSurvivors(survivingStrategies, survivorFileName);
             std::cout << "Monte Carlo permutation survivors written to: " << survivorFileName << std::endl;
             std::cout << "These can be used later for bootstrap-only analysis." << std::endl;
@@ -541,7 +549,7 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
             std::cout << "No strategies survived Monte Carlo permutation testing." << std::endl;
         }
     }
-    
+ 
     // Phase 2: Load survivors (if bootstrap-only mode)
     else if (params.pipelineMode == PipelineMode::BootstrapOnly)
     {
@@ -549,17 +557,17 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
         {
             throw std::invalid_argument("Bootstrap-only mode requires survivor input file");
         }
-        
+ 
         if (!validateSurvivorFile(params.survivorInputFile))
         {
             throw std::invalid_argument("Invalid or missing survivor file: " + params.survivorInputFile);
         }
-        
+ 
         std::cout << "Loading Monte Carlo permutation survivors from: " << params.survivorInputFile << std::endl;
         survivingStrategies = loadPermutationTestSurvivors<Num>(params.survivorInputFile, config->getSecurity(), sameDayExits);
         std::cout << "Loaded " << survivingStrategies.size() << " Monte Carlo surviving strategies" << std::endl;
     }
-    
+ 
     // Phase 3: Bootstrap Analysis (if required)
     if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
         params.pipelineMode == PipelineMode::BootstrapOnly)
@@ -567,20 +575,21 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
         if (!survivingStrategies.empty())
         {
             runBootstrapAnalysis(survivingStrategies, config, validationMethod,
-                               policyName, params, numBootstrapSamples, validation.get(), tradeLevelBootstrapping, sameDayExits);
+                                 policyName, params, numBootstrapSamples, validation.get(),
+                                 tradeLevelBootstrapping, sameDayExits,
+                                 metaStrategyOptions);   // NEW: forwarded
         }
         else
         {
             std::cout << "No Monte Carlo surviving strategies available for bootstrap analysis." << std::endl;
         }
     }
-    
+ 
     // Generate reports based on available data
     generateReports(survivingStrategies, validation.get(), config, validationMethod, params);
-    
+ 
     std::cout << "Validation run finished." << std::endl;
 }
-
 // ---- Validation Method Specific Orchestrators ----
 
 // Orchestrator for Masters Validation
@@ -668,32 +677,74 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
 }
 
 // Orchestrator for Unadjusted Validation
+// Orchestrator for Unadjusted Validation
+//
+// Accepts a StrategyRunOptions bundle so the user-configured asymmetric
+// max-holding-period settings (and same-day exits) propagate down to the
+// PalStrategy construction site inside PALMonteCarloValidation. The default
+// argument reproduces the legacy symmetric 8-bar configuration so any caller
+// that doesn't pass a bundle continues to behave as before.
 void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> config,
-                               const ValidationParameters& params,
-                               const std::string& policyName,
-                               unsigned int numBootstrapSamples,
-                               bool partitionByFamily = false,
-                               bool tradeLevelBootstrapping = false,
-                               bool sameDayExits = false)
+                                const ValidationParameters& params,
+                                const std::string& policyName,
+                                unsigned int numBootstrapSamples,
+                                bool partitionByFamily = false,
+                                bool tradeLevelBootstrapping = false,
+                                const palvalidator::utils::StrategyRunOptions& strategyRunOptions =
+                                    palvalidator::utils::StrategyRunOptions{})
 {
     std::cout << "\nUsing Unadjusted validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
-    
+ 
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
-    } else {
-        std::cout << "Pattern partitioning: By direction only (Long vs Short)" << std::endl;
     }
-    
+ 
+    // Echo the strategy-construction settings actually being used for this run,
+    // so the run log unambiguously records the holding-period configuration.
+    std::cout << "Same day exits: "
+              << (strategyRunOptions.getSameDayExits() ? "enabled" : "disabled") << std::endl;
+    if (strategyRunOptions.isHoldingPeriodSymmetric()) {
+        std::cout << "Max holding period: "
+                  << strategyRunOptions.getMaxHoldingPeriodLong() << " bars (symmetric)" << std::endl;
+    } else {
+        std::cout << "Max holding period: long="
+                  << strategyRunOptions.getMaxHoldingPeriodLong()
+                  << " bars, short="
+                  << strategyRunOptions.getMaxHoldingPeriodShort()
+                  << " bars (asymmetric)" << std::endl;
+    }
+ 
     try {
-        auto validation = statistics::PolicyFactory::createUnadjustedValidation(policyName, params.permutations, sameDayExits);
-        runValidationWorker(std::move(validation), config, params, ValidationMethod::Unadjusted, policyName, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+        // Convert once: the same StrategyOptions value is used both for
+        // individual-strategy permutation construction (createUnadjustedValidation)
+        // and for the meta-strategy construction downstream (runValidationWorker).
+        const mkc_timeseries::StrategyOptions strategyOpts = strategyRunOptions.toStrategyOptions();
+ 
+        auto validation = statistics::PolicyFactory::createUnadjustedValidation(
+            policyName,
+            params.permutations,
+            strategyRunOptions.getSameDayExits(),
+            strategyOpts);
+ 
+        // runValidationWorker takes the legacy bool plus the new
+        // metaStrategyOptions parameter. Both come from the same bundle.
+        runValidationWorker(std::move(validation),
+                            config,
+                            params,
+                            ValidationMethod::Unadjusted,
+                            policyName,
+                            numBootstrapSamples,
+                            partitionByFamily,
+                            tradeLevelBootstrapping,
+                            strategyRunOptions.getSameDayExits(),
+                            strategyOpts);
     } catch (const std::exception& e) {
-        std::cerr << "Error creating Unadjusted validation with policy '" << policyName << "': " << e.what() << std::endl;
+        std::cerr << "Error creating Unadjusted validation with policy '" << policyName
+                  << "': " << e.what() << std::endl;
         throw;
     }
 }
-
 
 // ---- Main Application Entry Point ----
 
@@ -710,7 +761,7 @@ int main(int argc, char **argv)
 {
     // Display version information at startup
     std::cout << "PalValidator version " << palvalidator::Version::getVersion() << std::endl;
-    
+
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
     for (int i = 1; i < argc; ++i) {
@@ -731,11 +782,11 @@ int main(int argc, char **argv)
         usage();
         return 1;
     }
-    
+
     // Initialize the policy registry with all available policies
     std::cout << "Initializing policy registry..." << std::endl;
     statistics::initializePolicyRegistry();
-    
+
     // Load policy configuration (optional)
     palvalidator::PolicyConfiguration policyConfig;
     std::string configPath = "policies.json";
@@ -743,18 +794,18 @@ int main(int argc, char **argv)
         std::cout << "No policy configuration file found, using defaults." << std::endl;
         policyConfig = palvalidator::PolicyConfiguration::createDefault();
     }
-    
+
     // -- Configuration File Reading with existence check --
     // configurationFileName was populated from argv parsing above
     std::shared_ptr<ValidatorConfiguration<Num>> config;
-    
+
     // Check if configuration file exists before asking for other inputs
     if (!std::filesystem::exists(configurationFileName)) {
         std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
         std::cout << "Please enter the correct configuration file path: ";
         std::getline(std::cin, configurationFileName);
     }
-    
+
     // Try to read the configuration file
     ValidatorConfigurationFileReader reader(configurationFileName);
     try {
@@ -768,7 +819,7 @@ int main(int argc, char **argv)
         std::cout << "ValidatorConfigurationException thrown when reading configuration file: " << e.what() << std::endl;
         return 1;
     }
-    
+
     // -- Get parameters interactively --
     ValidationParameters params;
     // Initialize new fields with defaults
@@ -797,7 +848,7 @@ int main(int argc, char **argv)
     if (pipelineMode == PipelineMode::BootstrapOnly) {
         std::cout << "Enter path to Monte Carlo survivor strategies file: ";
         std::getline(std::cin, params.survivorInputFile);
-        
+
         if (!validateSurvivorFile(params.survivorInputFile)) {
             std::cout << "Error: Invalid or missing Monte Carlo survivor file: " << params.survivorInputFile << std::endl;
             return 1;
@@ -807,7 +858,7 @@ int main(int argc, char **argv)
     // Only ask for permutation parameters if permutation testing will be performed
     if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
         pipelineMode == PipelineMode::PermutationOnly) {
-        
+
         std::cout << "\nEnter number of permutations (default: 10000): ";
         std::getline(std::cin, input);
         params.permutations = input.empty() ? 10000 : std::stoul(input);
@@ -820,67 +871,103 @@ int main(int argc, char **argv)
         params.permutations = 10000;
         params.pValueThreshold = Num(0.05);
     }
-    
+
     // Only ask for bootstrap samples if bootstrap analysis will be performed
     unsigned int numBootstrapSamples;
     bool tradeLevelBootstrapping = true;
-    bool sameDayExits = false;
+
+    // Bundle of strategy-construction options. Declared at this scope so it
+    // remains visible in the configuration-summary block and the dispatch
+    // switch later in main(). The default-constructed value reproduces the
+    // legacy symmetric 8-bar holding period with same-day exits disabled,
+    // which is the appropriate behavior when the prompt branch below is
+    // skipped (permutation-only mode). The if-branch reassigns this when
+    // the user has been prompted for asymmetric values.
+    palvalidator::utils::StrategyRunOptions strategyRunOptions;
+
     if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
         pipelineMode == PipelineMode::BootstrapOnly) {
-        
+
         std::cout << "\nEnter number of bootstrap samples (default: 15000): ";
         std::getline(std::cin, input);
         numBootstrapSamples = input.empty() ? 15000 : std::stoul(input);
-        
+
         // Ask for bootstrapping type
         std::cout << "\nChoose bootstrapping type:" << std::endl;
         std::cout << "  1. Bar Level Bootstrapping" << std::endl;
         std::cout << "  2. Trade Level Bootstrapping (default)" << std::endl;
         std::cout << "Enter choice (1 or 2): ";
         std::getline(std::cin, input);
-        
-        if (input == "1")
-	  {
+
+        if (input == "1") {
             tradeLevelBootstrapping = false;
             std::cout << "Selected: Bar Level Bootstrapping" << std::endl;
-	  }
-	else
-	  {
+        } else {
             tradeLevelBootstrapping = true;
             std::cout << "Selected: Trade Level Bootstrapping (default)" << std::endl;
-	  }
-        
-        // Ask for same day exits setting
+        }
+
+        // Ask for same-day exits setting
         std::cout << "\nEnable same day exits?" << std::endl;
         std::cout << "  1. No (default)" << std::endl;
         std::cout << "  2. Yes" << std::endl;
         std::cout << "Enter choice (1 or 2): ";
         std::getline(std::cin, input);
-        
-        if (input == "2")
-	  {
-            sameDayExits = true;
+
+        const bool sameDayExitsInput = (input == "2");
+        if (sameDayExitsInput) {
             std::cout << "Selected: Same day exits enabled" << std::endl;
-	  }
-	else
-	  {
-            sameDayExits = false;
+        } else {
             std::cout << "Selected: Same day exits disabled (default)" << std::endl;
-	  }
+        }
+
+        // Ask for asymmetric maximum holding periods
+        std::cout << "\nEnter max holding period for LONG positions in bars (default: 8, 0 = unlimited): ";
+        std::getline(std::cin, input);
+        const unsigned int maxHoldLongInput =
+            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
+
+        std::cout << "Enter max holding period for SHORT positions in bars (default: 8, 0 = unlimited): ";
+        std::getline(std::cin, input);
+        const unsigned int maxHoldShortInput =
+            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
+
+        // Reassign the outer-scope bundle with the user's choices. We construct
+        // a fresh instance and copy-assign rather than mutating in place,
+        // matching the immutable-by-design intent of StrategyRunOptions.
+        strategyRunOptions = palvalidator::utils::StrategyRunOptions(sameDayExitsInput,
+                                                                      maxHoldLongInput,
+                                                                      maxHoldShortInput);
+
+        if (strategyRunOptions.isHoldingPeriodSymmetric()) {
+            std::cout << "Max holding period: " << strategyRunOptions.getMaxHoldingPeriodLong()
+                      << " bars (symmetric)" << std::endl;
+        } else {
+            std::cout << "Max holding period: long=" << strategyRunOptions.getMaxHoldingPeriodLong()
+                      << " bars, short=" << strategyRunOptions.getMaxHoldingPeriodShort()
+                      << " bars (asymmetric)" << std::endl;
+        }
     }
-    else
-      {
-        // Set default value for permutation-only mode (won't be used)
+    else {
+        // Permutation-only mode: bootstrap parameters won't be used downstream.
+        // strategyRunOptions retains its default-constructed value (no same-day
+        // exits, symmetric 8-bar holding period), which is the legacy behavior
+        // and is what the legacy strategy-construction sites expect.
         numBootstrapSamples = 15000;
         tradeLevelBootstrapping = true;
-        sameDayExits = false;
-      }
-    
+    }
+
+    // Legacy scalar — extracted from the bundle once, after the if/else has
+    // populated strategyRunOptions. Threaded into the orchestrators that
+    // haven't been updated to take the bundle (Masters, Romano-Wolf,
+    // Benjamini-Hochberg) and into runValidationWorker.
+    const bool sameDayExits = strategyRunOptions.getSameDayExits();
+
     // Set validation method based on pipeline mode
     ValidationMethod validationMethod;
     bool partitionByFamily = false;
     std::string selectedPolicy = "BootStrappedLogProfitFactorPolicy"; // Default for bootstrap-only
-    
+
     if (pipelineMode == PipelineMode::BootstrapOnly) {
         // Bootstrap-only mode: no multiple testing correction applied
         validationMethod = ValidationMethod::Unadjusted;
@@ -889,7 +976,7 @@ int main(int argc, char **argv)
                pipelineMode == PipelineMode::PermutationOnly) {
         // Permutation testing modes: ask user for validation method
         validationMethod = ValidationMethod::Unadjusted; // Default for permutation modes
-        
+
         // Ask for Validation Method
         std::cout << "\nChoose validation method:" << std::endl;
         std::cout << "  1. Masters" << std::endl;
@@ -898,7 +985,7 @@ int main(int argc, char **argv)
         std::cout << "  4. Unadjusted (default)" << std::endl;
         std::cout << "Enter choice (1, 2, 3, or 4): ";
         std::getline(std::cin, input);
-        
+
         if (input == "1") {
             validationMethod = ValidationMethod::Masters;
         } else if (input == "2") {
@@ -906,7 +993,7 @@ int main(int argc, char **argv)
         } else if (input == "3") {
             validationMethod = ValidationMethod::BenjaminiHochberg;
         }
-        
+
         // Conditionally ask for FDR
         params.falseDiscoveryRate = Num(0.10); // Set default
         if (validationMethod == ValidationMethod::BenjaminiHochberg) {
@@ -916,13 +1003,13 @@ int main(int argc, char **argv)
                 params.falseDiscoveryRate = Num(std::stod(input));
             }
         }
-        
+
         // Ask about pattern partitioning for Masters, Romano-Wolf, and Benjamini-Hochberg methods
         if (validationMethod == ValidationMethod::Masters ||
             validationMethod == ValidationMethod::RomanoWolf ||
             validationMethod == ValidationMethod::BenjaminiHochberg) {
             std::cout << "\nPattern Partitioning Options:" << std::endl;
-            
+
             if (validationMethod == ValidationMethod::BenjaminiHochberg) {
                 std::cout << "  1. No Partitioning (all patterns tested together) - Default" << std::endl;
                 std::cout << "  2. By Detailed Family (Category, SubType, Direction)" << std::endl;
@@ -930,10 +1017,10 @@ int main(int argc, char **argv)
                 std::cout << "  1. By Direction Only (Long vs Short) - Default" << std::endl;
                 std::cout << "  2. By Detailed Family (Category, SubType, Direction)" << std::endl;
             }
-            
+
             std::cout << "Choose partitioning method (1 or 2): ";
             std::getline(std::cin, input);
-            
+
             if (input == "2") {
                 partitionByFamily = true;
                 std::cout << "Selected: Detailed family partitioning" << std::endl;
@@ -950,7 +1037,7 @@ int main(int argc, char **argv)
         std::cout << "\n=== Policy Selection ===" << std::endl;
         auto availablePolicies = palvalidator::PolicyRegistry::getAvailablePolicies();
         std::cout << "Available policies: " << availablePolicies.size() << std::endl;
-        
+
         if (policyConfig.getPolicySettings().interactiveMode) {
             selectedPolicy = statistics::PolicySelector::selectPolicy(availablePolicies, &policyConfig);
         } else {
@@ -979,10 +1066,10 @@ int main(int argc, char **argv)
         params.falseDiscoveryRate = Num(0.10);
         // No policy needed for bootstrap-only mode
     }
-    
+
     // Get risk parameters from user and store globally
     g_riskParameters = getRiskParametersFromUser();
-    
+
     // -- Summary --
     std::cout << "\n=== Configuration Summary ===" << std::endl;
     std::cout << "Security Ticker: " << config->getSecurity()->getSymbol() << std::endl;
@@ -1005,7 +1092,7 @@ int main(int argc, char **argv)
     } else if (validationMethod == ValidationMethod::Unadjusted) {
         std::cout << "Pattern Partitioning: None (not applicable for Unadjusted)" << std::endl;
     }
-    
+
     // Only show permutation parameters if permutation testing will be performed
     if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
         params.pipelineMode == PipelineMode::PermutationOnly) {
@@ -1015,13 +1102,19 @@ int main(int argc, char **argv)
             std::cout << "False Discovery Rate: " << params.falseDiscoveryRate << std::endl;
         }
     }
-    
+
     // Only show bootstrap samples if bootstrap analysis will be performed
     if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
         params.pipelineMode == PipelineMode::BootstrapOnly) {
         std::cout << "Bootstrap Samples: " << numBootstrapSamples << std::endl;
     }
-    
+
+    std::cout << "Same Day Exits: "
+              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << std::endl;
+    std::cout << "Max Holding Period (Long):  "
+              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << std::endl;
+    std::cout << "Max Holding Period (Short): "
+              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << std::endl;
     std::cout << "Risk-Free Rate: " << (g_riskParameters.riskFreeRate * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "Risk Premium: " << (g_riskParameters.riskPremium * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "=============================" << std::endl;
@@ -1044,29 +1137,30 @@ int main(int argc, char **argv)
                 runValidationForBenjaminiHochberg(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
                 break;
             case ValidationMethod::Unadjusted:
-                runValidationForUnadjusted(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+                runValidationForUnadjusted(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, strategyRunOptions);
                 break;
         }
     } catch (const std::exception& e) {
         std::cerr << "Validation failed: " << e.what() << std::endl;
         return 1;
     }
-    
+
     // Record end time and calculate elapsed time
     auto validationEndTime = std::chrono::steady_clock::now();
     auto elapsedTime = std::chrono::duration_cast<std::chrono::seconds>(validationEndTime - validationStartTime);
-    
+
     // Convert to hours, minutes, seconds
     auto hours = std::chrono::duration_cast<std::chrono::hours>(elapsedTime);
     auto minutes = std::chrono::duration_cast<std::chrono::minutes>(elapsedTime - hours);
     auto seconds = elapsedTime - hours - minutes;
-    
+
     // Display elapsed time in HH:MM:SS format
     std::cout << "\nValidation pipeline completed." << std::endl;
     std::cout << "Total elapsed time: "
               << std::setfill('0') << std::setw(2) << hours.count() << ":"
               << std::setfill('0') << std::setw(2) << minutes.count() << ":"
               << std::setfill('0') << std::setw(2) << seconds.count() << std::endl;
-    
+
     return 0;
 }
+
