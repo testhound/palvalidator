@@ -1,5 +1,6 @@
 #include "TimeSeriesProcessor.h"
 #include "TimeSeriesCsvReader.h"
+#include "CsvReaderFactory.h"
 #include "TimeSeriesIndicators.h"
 #include "TimeSeriesException.h"
 #include "SecurityAttributesFactory.h"
@@ -16,48 +17,9 @@ std::shared_ptr<TimeSeriesCsvReader<Num>> TimeSeriesProcessor::createTimeSeriesR
     const Num& tick,
     TimeFrame::Duration timeFrame) {
     
-    switch (fileType) {
-        case 1:
-            return std::make_shared<CSIErrorCheckingFuturesCsvReader<Num>>(fileName,
-                                                                          timeFrame,
-                                                                          TradingVolume::SHARES,
-                                                                          tick);
-        case 2:
-            return std::make_shared<CSIErrorCheckingExtendedFuturesCsvReader<Num>>(fileName,
-                                                                                  timeFrame,
-                                                                                  TradingVolume::SHARES,
-                                                                                  tick);
-        case 3:
-            // Use TradeStationFormatCsvReader for intraday, TradeStationErrorCheckingFormatCsvReader for others
-            if (timeFrame == TimeFrame::INTRADAY) {
-                return std::make_shared<TradeStationFormatCsvReader<Num>>(fileName,
-                                                                         timeFrame,
-                                                                         TradingVolume::SHARES,
-                                                                         tick);
-            } else {
-                return std::make_shared<TradeStationErrorCheckingFormatCsvReader<Num>>(fileName,
-                                                                                      timeFrame,
-                                                                                      TradingVolume::SHARES,
-                                                                                      tick);
-            }
-        case 4:
-            return std::make_shared<PinnacleErrorCheckingFormatCsvReader<Num>>(fileName,
-                                                                              timeFrame,
-                                                                              TradingVolume::SHARES,
-                                                                              tick);
-        case 5:
-            return std::make_shared<PALFormatCsvReader<Num>>(fileName,
-                                                            timeFrame,
-                                                            TradingVolume::SHARES,
-                                                            tick);
-        case 6:
-            return std::make_shared<WealthLabCsvReader<Num>>(fileName,
-                                                            timeFrame,
-                                                            TradingVolume::SHARES,
-                                                            tick);
-        default:
-            throw std::out_of_range("Invalid file type: " + std::to_string(fileType));
-    }
+    return createTimeSeriesCsvReader<Num>(
+        csvFileFormatFromInt(fileType),
+        fileName, timeFrame, TradingVolume::SHARES, tick);
 }
 
 std::shared_ptr<OHLCTimeSeries<Num>> TimeSeriesProcessor::loadTimeSeries(
