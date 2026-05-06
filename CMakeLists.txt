@@ -163,5 +163,8 @@ install(TARGETS pattern_generator DESTINATION bin)
 install(TARGETS palanalyzer DESTINATION bin)
 install(TARGETS paltradehistory DESTINATION bin)
 install(TARGETS palholdinganalysis DESTINATION bin)
+install(PROGRAMS "${CMAKE_SOURCE_DIR}/src/palholdingcomparison/holding_comparison.py"
+        DESTINATION bin
+        RENAME holding_period_comparison)
 install(TARGETS bcastats DESTINATION bin)
 install(FILES "${CMAKE_SOURCE_DIR}/policies.json" DESTINATION bin)
