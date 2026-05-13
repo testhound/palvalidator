@@ -123,6 +123,37 @@ double QuantizationAnalyzer::calculateZeroReturnFraction(const std::vector<doubl
     return (total_moves > 0) ? (static_cast<double>(zero_moves) / total_moves) : 1.0;
 }
 
+double QuantizationAnalyzer::calculateDegenerateBarFraction(const std::vector<double>& window_highs,
+                                                            const std::vector<double>& window_lows,
+                                                            double tick) {
+    // Conservative defaults: treat malformed input or invalid tick as fully degenerate
+    if (window_highs.empty() || window_highs.size() != window_lows.size())
+        return 1.0;
+    if (tick <= 0.0)
+        return 1.0;
+
+    int degenerate = 0;
+    int valid = 0;
+
+    for (size_t i = 0; i < window_highs.size(); ++i) {
+        const double h = window_highs[i];
+        const double l = window_lows[i];
+
+        if (std::isfinite(h) && std::isfinite(l)) {
+            // (h - l) < tick captures both exact H==L (post-rounding) and the
+            // near-equality from float noise that can appear on un-rounded data.
+            // A 1-tick range bar is NOT counted - that represents at least two
+            // distinct prints and so is not single-print-degenerate.
+            if ((h - l) < tick) {
+                ++degenerate;
+            }
+            ++valid;
+        }
+    }
+
+    return (valid > 0) ? static_cast<double>(degenerate) / valid : 1.0;
+}
+
 int QuantizationAnalyzer::computeIntradayBarsPerDay(int minutesPerBar) {
     if (minutesPerBar <= 0)
         return 390; // assume 1-min if unknown

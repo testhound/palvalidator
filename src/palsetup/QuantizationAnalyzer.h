@@ -28,11 +28,19 @@ public:
                                 double integralThreshold = 0.98);
 
     /**
-     * @brief Finds a suitable starting index for a time series to mitigate data quantization issues.
-     * 
-     * Acts like an "auto-focus" for your data, finding the first point where the data is
-     * "sharp" enough for analysis—where the price is high enough that the tick size
-     * is no longer causing significant distortion.
+     * @brief Finds a suitable starting index for a time series to mitigate
+     *        data quantization issues AND thin early-trading pathologies.
+     *
+     * Applies four window-level quality criteria:
+     *   1. relTick           - tick / median price ratio not too coarse
+     *   2. zeroFrac          - not too many close-to-close moves below one tick
+     *   3. uniqueLevels      - enough distinct price levels visited
+     *   4. degenerateBarFrac - not too many bars with collapsed intra-bar range (H==L)
+     *
+     * The fourth metric is OHLC-aware and detects single-print / thin-trading bars
+     * that the close-only metrics cannot see. Most effective once OHL fields have
+     * been snapped to the correct historical tick grid upstream (e.g., via the
+     * SecurityAttributesAwareRounding policy on CSV read).
      */
     template <typename Decimal>
     CleanStartResult findCleanStartIndex(const mkc_timeseries::OHLCTimeSeries<Decimal>& series,
@@ -57,7 +65,7 @@ private:
     double estimateTickFromRange(std::vector<double>::const_iterator begin,
                                std::vector<double>::const_iterator end,
                                int maxDecimals = 8,
-                               double integralThreshold = 0.95);
+                               double integralThreshold = 0.99);
     
     /**
      * @brief Calculates the relative tick size for a window of prices.
@@ -82,6 +90,24 @@ private:
      * High fraction indicates price frequently not moving enough to overcome quantization.
      */
     double calculateZeroReturnFraction(const std::vector<double>& window_prices, double tick);
+
+    /**
+     * @brief Calculates the fraction of "degenerate" (zero-range) bars in a window.
+     *
+     * A degenerate bar is one where High and Low collapse to the same tick-grid
+     * level - i.e., the bar's entire intra-bar range is below one effective tick.
+     * This is the signature of a single-print or near-single-print trading day
+     * and indicates thin participation regardless of how cleanly the closes
+     * themselves are quantized.
+     *
+     * Pairs cleanly with SecurityAttributesAwareRounding: once OHL fields are
+     * snapped to the correct historical grid (1/8, 1/16, or penny), H==L
+     * collapse is a reliable signal. Without rounding, the (h - l) < tick
+     * comparison still tolerates floating-point residue.
+     */
+    double calculateDegenerateBarFraction(const std::vector<double>& window_highs,
+                                          const std::vector<double>& window_lows,
+                                          double tick);
     
     /**
      * @brief Computes intraday bars per day based on minutes per bar.
@@ -129,18 +155,23 @@ CleanStartResult QuantizationAnalyzer::findCleanStartIndex(const mkc_timeseries:
         cfg.getMaxRelTick(),              // keep original maxRelTick
         cfg.getMaxZeroFrac(),             // keep original maxZeroFrac
         cfg.getMinUniqueLevels(),         // keep original minUniqueLevels
+        cfg.getMaxDegenerateBarFrac(),    // keep original maxDegenerateBarFrac
         cfg.getIntradayMinutesPerBar()    // keep original intradayMinutesPerBar
     );
     
     if (n < static_cast<size_t>(adjustedCfg.getWindowBars())) {
-        return CleanStartResult(0, 0.01, 0.0, 0.0, false);
+        return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, false);
     }
     
-    // Extract all close prices into a single vector for efficient slicing
-    std::vector<double> all_closes;
+    // Extract close, high, and low series into separate vectors for efficient slicing
+    std::vector<double> all_closes, all_highs, all_lows;
     all_closes.reserve(n);
+    all_highs.reserve(n);
+    all_lows.reserve(n);
     for (const auto& entry : entries) {
         all_closes.push_back(entry.getCloseValue().getAsDouble());
+        all_highs.push_back(entry.getHighValue().getAsDouble());
+        all_lows.push_back(entry.getLowValue().getAsDouble());
     }
 
     const size_t W = static_cast<size_t>(adjustedCfg.getWindowBars());
@@ -153,32 +184,42 @@ CleanStartResult QuantizationAnalyzer::findCleanStartIndex(const mkc_timeseries:
         // 1. Determine the effective tick for this specific window
         double winTick = estimateTickFromRange(first, last);
 
-        if (knownTick && *knownTick > 0.0) {
-            // Use the finer of the known tick vs. the locally-inferred one
-            winTick = std::min(winTick, *knownTick);
-        }
+        if (knownTick && *knownTick > 0.0)
+	  {
+	    // Trust the exchange tick when SecurityAttributes provides one.
+            // The rounding policy upstream has already snapped OHLC to the
+            // correct historical grid, so the inferred tick is reliable but
+            // can be a mixed-grid GCD when a window straddles a tick-regime
+            // boundary (e.g. 2001-04-09 decimalization). The known exchange
+            // tick is the right scale for the participation metrics.
+            winTick = *knownTick;
+	  }
         
-        // Create a temporary vector for the window's data to pass to helpers
+        // Materialize window slices for the per-window helpers
         std::vector<double> window_prices(first, last);
+        std::vector<double> window_highs(all_highs.cbegin() + L, all_highs.cbegin() + R + 1);
+        std::vector<double> window_lows (all_lows.cbegin()  + L, all_lows.cbegin()  + R + 1);
 
-        // 2. Calculate the three quality metrics using dedicated helpers
-        const double relTick = calculateRelativeTick(window_prices, winTick);
-        const double zeroFrac = calculateZeroReturnFraction(window_prices, winTick);
+        // 2. Calculate the four quality metrics
+        const double relTick      = calculateRelativeTick(window_prices, winTick);
+        const double zeroFrac     = calculateZeroReturnFraction(window_prices, winTick);
         const size_t uniqueLevels = countUniquePriceLevels(window_prices, winTick);
+        const double degenFrac    = calculateDegenerateBarFraction(window_highs, window_lows, winTick);
         
         // 3. Check if the window meets all quality criteria
-        const bool is_clean = (relTick <= adjustedCfg.getMaxRelTick()) &&
-                              (zeroFrac <= adjustedCfg.getMaxZeroFrac()) &&
-                              (static_cast<int>(uniqueLevels) >= adjustedCfg.getMinUniqueLevels());
+        const bool is_clean = (relTick   <= adjustedCfg.getMaxRelTick())  &&
+                              (zeroFrac  <= adjustedCfg.getMaxZeroFrac()) &&
+                              (static_cast<int>(uniqueLevels) >= adjustedCfg.getMinUniqueLevels()) &&
+                              (degenFrac <= adjustedCfg.getMaxDegenerateBarFrac());
 
         if (is_clean) {
             const size_t bufferedStart = L + static_cast<size_t>(std::max(0, adjustedCfg.getStabilityBufferBars()));
             const size_t finalStartIndex = std::min(n - 1, bufferedStart);
             
-            return CleanStartResult(finalStartIndex, winTick, relTick, zeroFrac, true);
+            return CleanStartResult(finalStartIndex, winTick, relTick, zeroFrac, degenFrac, true);
         }
     }
 
     // No qualifying window was found
-    return CleanStartResult(0, 0.01, 0.0, 0.0, false);
+    return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, false);
 }
