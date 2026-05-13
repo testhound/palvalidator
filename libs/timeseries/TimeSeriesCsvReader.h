@@ -4,11 +4,12 @@
 // Written by Michael K. Collison <collison956@gmail.com>, July 2016
 //
 
-#ifndef __CSVREADER_H
-#define __CSVREADER_H 1
+#ifndef MKC_CSVREADER_H_
+#define MKC_CSVREADER_H_
 
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 #include "TimeSeries.h"
 #include <boost/date_time.hpp>
 #include "DecimalConstants.h"
@@ -20,50 +21,95 @@ namespace mkc_timeseries
   using boost::posix_time::ptime;
   using boost::posix_time::time_duration;
   using boost::posix_time::duration_from_string;
-  
+
+  // ---------------------------------------------------------------------------
+  // TimeSeriesCsvReader base class
+  //
+  // The RoundingPolicy template parameter selects how raw prices read from the
+  // file are normalized before being added to the OHLC time series. Two
+  // constructors are provided:
+  //
+  //   - The original (fileName, timeFrame, unitsOfVolume, minimumTick) form
+  //     default-constructs the policy. Use this with stateless policies
+  //     (NoRounding, TickRounding). Existing call sites continue to work.
+  //
+  //   - The new (..., minimumTick, policy) form accepts a constructed policy.
+  //     Use this with stateful policies such as SecurityAttributesAwareRounding,
+  //     which holds a SecurityAttributes pointer for the instrument.
+  //
+  // Concrete readers should always call normalizePrice(date, rawPrice) - the
+  // bar's date is required so that contextual policies can apply the correct
+  // historical tick grid (pre-2001 fractions, Rule 612, etc.). Parse the date
+  // before parsing prices in each readFile() implementation.
+  // ---------------------------------------------------------------------------
+
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class TimeSeriesCsvReader
   {
   public:
-    TimeSeriesCsvReader (const std::string& fileName, TimeFrame::Duration timeFrame, 
-			 TradingVolume::VolumeUnit unitsOfVolume,
-			 const Decimal& minimumTick) 
-      : mFileName (fileName),
-	mTimeSeries(std::make_shared<OHLCTimeSeries<Decimal>> (timeFrame,
-							       unitsOfVolume)),
-	mMinimumTick(minimumTick),
-	mMinimumTickDiv2(minimumTick / DecimalConstants<Decimal>::DecimalTwo)
+    /**
+     * @brief Construct a reader with a default-constructed rounding policy.
+     * Backward-compatible with all pre-existing call sites.
+     */
+    TimeSeriesCsvReader(const std::string& fileName,
+                        TimeFrame::Duration timeFrame,
+                        TradingVolume::VolumeUnit unitsOfVolume,
+                        const Decimal& minimumTick)
+      : mFileName(fileName),
+        mTimeSeries(std::make_shared<OHLCTimeSeries<Decimal>>(timeFrame, unitsOfVolume)),
+        mMinimumTick(minimumTick),
+        mMinimumTickDiv2(minimumTick / DecimalConstants<Decimal>::DecimalTwo),
+        mPolicy()
     {
-      // ensure file exists (all readers inherit this check)
       std::ifstream fin(mFileName);
       if (!fin.is_open())
-	throw std::runtime_error("Cannot open file: " + mFileName);
+        throw std::runtime_error("Cannot open file: " + mFileName);
+    }
+
+    /**
+     * @brief Construct a reader with a caller-supplied rounding policy instance.
+     * Required for stateful policies such as SecurityAttributesAwareRounding.
+     */
+    TimeSeriesCsvReader(const std::string& fileName,
+                        TimeFrame::Duration timeFrame,
+                        TradingVolume::VolumeUnit unitsOfVolume,
+                        const Decimal& minimumTick,
+                        RoundingPolicy<Decimal> policy)
+      : mFileName(fileName),
+        mTimeSeries(std::make_shared<OHLCTimeSeries<Decimal>>(timeFrame, unitsOfVolume)),
+        mMinimumTick(minimumTick),
+        mMinimumTickDiv2(minimumTick / DecimalConstants<Decimal>::DecimalTwo),
+        mPolicy(std::move(policy))
+    {
+      std::ifstream fin(mFileName);
+      if (!fin.is_open())
+        throw std::runtime_error("Cannot open file: " + mFileName);
     }
 
     TimeSeriesCsvReader(const TimeSeriesCsvReader& rhs)
       : mFileName(rhs.mFileName),
-	mTimeSeries(rhs.mTimeSeries),
-	mMinimumTick(rhs.mMinimumTick),
-	mMinimumTickDiv2(rhs.mMinimumTickDiv2)
+        mTimeSeries(rhs.mTimeSeries),
+        mMinimumTick(rhs.mMinimumTick),
+        mMinimumTickDiv2(rhs.mMinimumTickDiv2),
+        mPolicy(rhs.mPolicy)
     {}
 
-    TimeSeriesCsvReader& 
-    operator=(const TimeSeriesCsvReader &rhs)
+    TimeSeriesCsvReader& operator=(const TimeSeriesCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      mFileName = rhs.mFileName;
-      mTimeSeries = rhs.mTimeSeries;
-      mMinimumTick = rhs.mMinimumTick;
+      mFileName        = rhs.mFileName;
+      mTimeSeries      = rhs.mTimeSeries;
+      mMinimumTick     = rhs.mMinimumTick;
       mMinimumTickDiv2 = rhs.mMinimumTickDiv2;
-      
+      mPolicy          = rhs.mPolicy;
+
       return *this;
     }
 
-    virtual ~TimeSeriesCsvReader()
-    {}
+    virtual ~TimeSeriesCsvReader() {}
 
     const std::string& getFileName() const
     {
@@ -79,13 +125,13 @@ namespace mkc_timeseries
     {
       return mMinimumTick;
     }
-    
-    void addEntry (OHLCTimeSeriesEntry<Decimal>&& entry)
+
+    void addEntry(OHLCTimeSeriesEntry<Decimal>&& entry)
     {
       mTimeSeries->addEntry(std::move(entry));
     }
 
-    std::shared_ptr<OHLCTimeSeries<Decimal>> getTimeSeries() 
+    std::shared_ptr<OHLCTimeSeries<Decimal>> getTimeSeries()
     {
       return mTimeSeries;
     }
@@ -93,47 +139,73 @@ namespace mkc_timeseries
     virtual void readFile() = 0;
 
   protected:
-    Decimal DecimalRound (const Decimal& price)
+    /**
+     * @brief Normalize a raw price via the configured rounding policy.
+     *
+     * Called by every concrete reader after parsing the bar's date. The date
+     * is required because contextual policies (e.g. SecurityAttributesAwareRounding)
+     * use it to select the correct historical tick grid.
+     */
+    Decimal normalizePrice(const boost::gregorian::date& d, const Decimal& price)
     {
-      // Policy decides what to do; default is no rounding.
-      return RoundingPolicy<Decimal>::round(price, getTick(), mMinimumTickDiv2);
+      return mPolicy.round(d, price, mMinimumTick, mMinimumTickDiv2);
     }
-    
-    bool checkForErrors (boost::gregorian::date entryDate,
-			 const Decimal& openPrice, const Decimal& highPrice, 
-			 const Decimal& lowPrice, const Decimal& closePrice)
+
+    bool checkForErrors(boost::gregorian::date entryDate,
+                        const Decimal& openPrice, const Decimal& highPrice,
+                        const Decimal& lowPrice, const Decimal& closePrice)
     {
       bool errorFound = false;
 
       if (highPrice < openPrice)
-	{
-	  errorFound = true;
-	  std::cout << std::string ("OHLC Error: on - ") +boost::gregorian::to_simple_string (entryDate) +std::string (" high of ") +num::toString (highPrice) +std::string(" is less that open of ") +num::toString (openPrice) << std::endl;
-	}
+      {
+        errorFound = true;
+        std::cout << std::string("OHLC Error: on - ")
+                  + boost::gregorian::to_simple_string(entryDate)
+                  + std::string(" high of ") + num::toString(highPrice)
+                  + std::string(" is less than open of ") + num::toString(openPrice)
+                  << std::endl;
+      }
 
       if (highPrice < lowPrice)
-	{
-	  errorFound = true;
-	  std::cout << std::string ("OHLC Error: on - ") +boost::gregorian::to_simple_string (entryDate) +std::string (" high of ") +num::toString (highPrice) +std::string(" is less that low of ") +num::toString (lowPrice) << std::endl;
-	}
+      {
+        errorFound = true;
+        std::cout << std::string("OHLC Error: on - ")
+                  + boost::gregorian::to_simple_string(entryDate)
+                  + std::string(" high of ") + num::toString(highPrice)
+                  + std::string(" is less than low of ") + num::toString(lowPrice)
+                  << std::endl;
+      }
 
       if (highPrice < closePrice)
-	{
-	  errorFound = true;
-	  std::cout << std::string ("OHLC Error: on - ") +boost::gregorian::to_simple_string (entryDate) +std::string (" high of ") +num::toString (highPrice) +std::string(" is less that close of ") +num::toString (closePrice) << std::endl;
-	}
+      {
+        errorFound = true;
+        std::cout << std::string("OHLC Error: on - ")
+                  + boost::gregorian::to_simple_string(entryDate)
+                  + std::string(" high of ") + num::toString(highPrice)
+                  + std::string(" is less than close of ") + num::toString(closePrice)
+                  << std::endl;
+      }
 
       if (lowPrice > openPrice)
-	{
-	  errorFound = true;
-	  std::cout << std::string ("OHLC Error: on - ") +boost::gregorian::to_simple_string (entryDate) +std::string (" low of ") +num::toString (lowPrice) +std::string (" is greater than open of ") +num::toString (openPrice) << std::endl;
-	}
-      
+      {
+        errorFound = true;
+        std::cout << std::string("OHLC Error: on - ")
+                  + boost::gregorian::to_simple_string(entryDate)
+                  + std::string(" low of ") + num::toString(lowPrice)
+                  + std::string(" is greater than open of ") + num::toString(openPrice)
+                  << std::endl;
+      }
+
       if (lowPrice > closePrice)
-	{
-	  errorFound = true;
-	  std::cout << std::string ("OHLC Error: on - ") +boost::gregorian::to_simple_string (entryDate) +std::string (" low of ") +num::toString (lowPrice) +std::string (" is greater than close of ") +num::toString (closePrice) << std::endl;
-	}
+      {
+        errorFound = true;
+        std::cout << std::string("OHLC Error: on - ")
+                  + boost::gregorian::to_simple_string(entryDate)
+                  + std::string(" low of ") + num::toString(lowPrice)
+                  + std::string(" is greater than close of ") + num::toString(closePrice)
+                  << std::endl;
+      }
 
       return errorFound;
     }
@@ -143,50 +215,59 @@ namespace mkc_timeseries
     std::shared_ptr<OHLCTimeSeries<Decimal>> mTimeSeries;
     Decimal mMinimumTick;
     Decimal mMinimumTickDiv2;
+    RoundingPolicy<Decimal> mPolicy;
   };
 
-  // Reader for Price Action Lab CSV Formatted Files
+  // ===========================================================================
+  // PALFormatCsvReader  - Price Action Lab CSV format
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class PALFormatCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    PALFormatCsvReader (const std::string& fileName, TimeFrame::Duration timeFrame = TimeFrame::DAILY, 
-			TradingVolume::VolumeUnit unitsOfVolume = TradingVolume::SHARES,
-			const Decimal& minimumTick = DecimalConstants<Decimal>::EquityTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str())
+    PALFormatCsvReader(const std::string& fileName,
+                       TimeFrame::Duration timeFrame = TimeFrame::DAILY,
+                       TradingVolume::VolumeUnit unitsOfVolume = TradingVolume::SHARES,
+                       const Decimal& minimumTick = DecimalConstants<Decimal>::EquityTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
     {}
 
-     PALFormatCsvReader(const PALFormatCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	mCsvFile(rhs.mCsvFile)
+    PALFormatCsvReader(const std::string& fileName,
+                       TimeFrame::Duration timeFrame,
+                       TradingVolume::VolumeUnit unitsOfVolume,
+                       const Decimal& minimumTick,
+                       RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
-    PALFormatCsvReader& 
-    operator=(const PALFormatCsvReader &rhs)
+    PALFormatCsvReader(const PALFormatCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
+    {}
+
+    PALFormatCsvReader& operator=(const PALFormatCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
-
       return *this;
     }
 
-    ~PALFormatCsvReader()
-    {}
+    ~PALFormatCsvReader() {}
 
     void readFile()
     {
-      // disallow intraday timeframe for PALFormatCsvReader because it is not supported
+      // PAL format does not support intraday timeframes
       if (this->getTimeFrame() == TimeFrame::INTRADAY)
-        throw std::runtime_error(
-          "PALFormatCsvReader does not support intraday timeframe"
-       );
-      
+        throw std::runtime_error("PALFormatCsvReader does not support intraday timeframe");
+
       mCsvFile.set_header("Date", "Open", "High", "Low", "Close");
 
       std::string dateStamp;
@@ -194,64 +275,72 @@ namespace mkc_timeseries
 
       Decimal openPrice, highPrice, lowPrice, closePrice;
       boost::gregorian::date entryDate;
-      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString))
-	{
-	  openPrice = this->DecimalRound (num::fromString<Decimal>(openString.c_str()));
-	  highPrice = this->DecimalRound (num::fromString<Decimal>(highString.c_str()));
-	  lowPrice = this->DecimalRound (num::fromString<Decimal>(lowString.c_str()));
-	  closePrice = this->DecimalRound (num::fromString<Decimal>(closeString.c_str()));
-	  entryDate = boost::gregorian::from_undelimited_string(dateStamp);
 
-	  TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										highPrice, lowPrice, 
-										closePrice,
-										DecimalConstants<Decimal>::DecimalZero,
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString))
+      {
+        // Parse date first so it can drive the rounding policy
+        entryDate = boost::gregorian::from_undelimited_string(dateStamp);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+
+        this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+            entryDate, openPrice, highPrice, lowPrice, closePrice,
+            DecimalConstants<Decimal>::DecimalZero,
+            this->getTimeFrame()));
+      }
     }
+
   private:
     io::CSVReader<5> mCsvFile;
   };
 
-
-  //
-  // class for reading CSI Extended Futures formatted data files
-  //
-  // The file format is:
-  // Date, Open, High, Low, Close, Volume, Open Interest, Rollover date, Unadjusted Close
-  //
+  // ===========================================================================
+  // CSIExtendedFuturesCsvReader  - CSI Extended Futures format
+  //   Date, Open, High, Low, Close, Volume, Open Interest, Rollover date, Unadjusted Close
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class CSIExtendedFuturesCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    CSIExtendedFuturesCsvReader (const std::string& fileName, TimeFrame::Duration timeFrame, 
-				 TradingVolume::VolumeUnit unitsOfVolume,
-				 const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str())
+    CSIExtendedFuturesCsvReader(const std::string& fileName,
+                                TimeFrame::Duration timeFrame,
+                                TradingVolume::VolumeUnit unitsOfVolume,
+                                const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
     {}
 
-     CSIExtendedFuturesCsvReader(const CSIExtendedFuturesCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	mCsvFile(rhs.mCsvFile)
+    CSIExtendedFuturesCsvReader(const std::string& fileName,
+                                TimeFrame::Duration timeFrame,
+                                TradingVolume::VolumeUnit unitsOfVolume,
+                                const Decimal& minimumTick,
+                                RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
-    CSIExtendedFuturesCsvReader& 
-    operator=(const CSIExtendedFuturesCsvReader &rhs)
+    CSIExtendedFuturesCsvReader(const CSIExtendedFuturesCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
+    {}
+
+    CSIExtendedFuturesCsvReader& operator=(const CSIExtendedFuturesCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
-
       return *this;
     }
 
-    ~CSIExtendedFuturesCsvReader()
-    {}
+    ~CSIExtendedFuturesCsvReader() {}
 
     void readFile()
     {
@@ -261,72 +350,74 @@ namespace mkc_timeseries
       std::string openString, highString, lowString, closeString, volString, OIString;
       std::string rollDateString, unadjustedCloseString;
 
-      Decimal openPrice, highPrice, lowPrice, closePrice, unadjustedClosePrice;
+      Decimal openPrice, highPrice, lowPrice, closePrice;
       Decimal volume;
-
-
       boost::gregorian::date entryDate;
-      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString, 
-			       volString, OIString, rollDateString, unadjustedCloseString))
-	{
-	  openPrice = this->DecimalRound (num::fromString<Decimal>(openString.c_str()));
-	  highPrice = this->DecimalRound (num::fromString<Decimal>(highString.c_str()));
-	  lowPrice = this->DecimalRound (num::fromString<Decimal>(lowString.c_str()));
-	  closePrice = this->DecimalRound (num::fromString<Decimal>(closeString.c_str()));
-	  entryDate = boost::gregorian::from_undelimited_string(dateStamp);
-	  volume = num::fromString<Decimal> (volString.c_str());
-	  TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										highPrice, lowPrice, 
-										closePrice, volume, 
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+
+      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString,
+                               volString, OIString, rollDateString, unadjustedCloseString))
+      {
+        entryDate = boost::gregorian::from_undelimited_string(dateStamp);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volString.c_str());
+
+        this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+            entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+            this->getTimeFrame()));
+      }
     }
+
   private:
     io::CSVReader<9> mCsvFile;
   };
 
-
-  //
-
-   //
-  // class for reading CSI Extended Futures formatted data files
-  //
-  // The file format is:
-  // Date, Open, High, Low, Close, Volume, Open Interest, Rollover date, Unadjusted Close
-  //
+  // ===========================================================================
+  // CSIErrorCheckingExtendedFuturesCsvReader  - same format with soft validation
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class CSIErrorCheckingExtendedFuturesCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    CSIErrorCheckingExtendedFuturesCsvReader (const std::string& fileName,
-					      TimeFrame::Duration timeFrame, 
-					      TradingVolume::VolumeUnit unitsOfVolume,
-					      const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str())
+    CSIErrorCheckingExtendedFuturesCsvReader(const std::string& fileName,
+                                             TimeFrame::Duration timeFrame,
+                                             TradingVolume::VolumeUnit unitsOfVolume,
+                                             const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
     {}
 
-     CSIErrorCheckingExtendedFuturesCsvReader(const CSIErrorCheckingExtendedFuturesCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	mCsvFile(rhs.mCsvFile)
+    CSIErrorCheckingExtendedFuturesCsvReader(const std::string& fileName,
+                                             TimeFrame::Duration timeFrame,
+                                             TradingVolume::VolumeUnit unitsOfVolume,
+                                             const Decimal& minimumTick,
+                                             RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
-    CSIErrorCheckingExtendedFuturesCsvReader& 
-    operator=(const CSIErrorCheckingExtendedFuturesCsvReader &rhs)
+    CSIErrorCheckingExtendedFuturesCsvReader(const CSIErrorCheckingExtendedFuturesCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
+    {}
+
+    CSIErrorCheckingExtendedFuturesCsvReader& operator=(const CSIErrorCheckingExtendedFuturesCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
-
       return *this;
     }
 
-    ~CSIErrorCheckingExtendedFuturesCsvReader()
-    {}
+    ~CSIErrorCheckingExtendedFuturesCsvReader() {}
 
     void readFile()
     {
@@ -336,74 +427,79 @@ namespace mkc_timeseries
       std::string openString, highString, lowString, closeString, volString, OIString;
       std::string rollDateString, unadjustedCloseString;
 
-      Decimal openPrice, highPrice, lowPrice, closePrice, unadjustedClosePrice;
-      Decimal volume, openInterest;
-
-      bool errorResult = false;
-
+      Decimal openPrice, highPrice, lowPrice, closePrice;
+      Decimal volume;
       boost::gregorian::date entryDate;
-      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString, 
-			       volString, OIString, rollDateString, unadjustedCloseString))
-	{
-	  openPrice = this->DecimalRound (num::fromString<Decimal>(openString.c_str()));
-	  highPrice = this->DecimalRound (num::fromString<Decimal>(highString.c_str()));
-	  lowPrice = this->DecimalRound (num::fromString<Decimal>(lowString.c_str()));
-	  closePrice = this->DecimalRound (num::fromString<Decimal>(closeString.c_str()));
-	  entryDate = boost::gregorian::from_undelimited_string(dateStamp);
-	  volume = num::fromString<Decimal>(volString.c_str());
 
-	  errorResult = TimeSeriesCsvReader<Decimal>::checkForErrors (entryDate, openPrice, 
-								   highPrice, lowPrice, 
-								   closePrice);
-	  if (errorResult == false)
-	    TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										  highPrice, lowPrice, 
-										  closePrice, volume, 
-										  TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString,
+                               volString, OIString, rollDateString, unadjustedCloseString))
+      {
+        entryDate = boost::gregorian::from_undelimited_string(dateStamp);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volString.c_str());
+
+        const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
+                                                      lowPrice, closePrice);
+        if (!errorResult)
+        {
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+              this->getTimeFrame()));
+        }
+      }
     }
+
   private:
     io::CSVReader<9> mCsvFile;
   };
 
-  //
-  // class for reading CSI Extended Futures formatted data files
-  //
-  // The file format is:
-  // Date, Open, High, Low, Close, Volume, Open Interest
-  //
+  // ===========================================================================
+  // CSIFuturesCsvReader  - Date, Open, High, Low, Close, Volume, Open Interest
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class CSIFuturesCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    CSIFuturesCsvReader (const std::string& fileName, TimeFrame::Duration timeFrame, 
-			 TradingVolume::VolumeUnit unitsOfVolume,
-			 const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str())
+    CSIFuturesCsvReader(const std::string& fileName,
+                        TimeFrame::Duration timeFrame,
+                        TradingVolume::VolumeUnit unitsOfVolume,
+                        const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
+    {}
+
+    CSIFuturesCsvReader(const std::string& fileName,
+                        TimeFrame::Duration timeFrame,
+                        TradingVolume::VolumeUnit unitsOfVolume,
+                        const Decimal& minimumTick,
+                        RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
     CSIFuturesCsvReader(const CSIFuturesCsvReader& rhs)
-      : TimeSeriesCsvReader<Decimal>(rhs),
-      mCsvFile(rhs.mCsvFile)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
     {}
 
-    CSIFuturesCsvReader& 
-    operator=(const CSIFuturesCsvReader &rhs)
+    CSIFuturesCsvReader& operator=(const CSIFuturesCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
-
       return *this;
     }
 
-    ~CSIFuturesCsvReader()
-    {}
+    ~CSIFuturesCsvReader() {}
 
     void readFile()
     {
@@ -411,72 +507,75 @@ namespace mkc_timeseries
 
       std::string dateStamp;
       std::string openString, highString, lowString, closeString, volString, OIString;
-      std::string rollDateString, unadjustedCloseString;
 
-      Decimal openPrice, highPrice, lowPrice, closePrice, unadjustedClosePrice;
+      Decimal openPrice, highPrice, lowPrice, closePrice;
       Decimal volume;
-
-
       boost::gregorian::date entryDate;
-      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString, 
-			       volString, OIString))
-	{
-	  openPrice = this->DecimalRound (num::fromString<Decimal>(openString.c_str()));
-	  highPrice = this->DecimalRound (num::fromString<Decimal>(highString.c_str()));
-	  lowPrice = this->DecimalRound (num::fromString<Decimal>(lowString.c_str()));
-	  closePrice = this->DecimalRound (num::fromString<Decimal>(closeString.c_str()));
-	  entryDate = boost::gregorian::from_undelimited_string(dateStamp);
-	  volume = num::fromString<Decimal> (volString.c_str());
-	  TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										highPrice, lowPrice, 
-										closePrice, volume, 
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+
+      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString,
+                               volString, OIString))
+      {
+        entryDate = boost::gregorian::from_undelimited_string(dateStamp);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volString.c_str());
+
+        this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+            entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+            this->getTimeFrame()));
+      }
     }
+
   private:
     io::CSVReader<7> mCsvFile;
   };
 
-  //
-  //
-  // class for reading CSI Futures formatted data files with error checkin
-  //
-  // The file format is:
-  // Date, Open, High, Low, Close, Volume, Open Interest
-  //
+  // ===========================================================================
+  // CSIErrorCheckingFuturesCsvReader  - same format with soft validation
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class CSIErrorCheckingFuturesCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    CSIErrorCheckingFuturesCsvReader (const std::string& fileName,
-					      TimeFrame::Duration timeFrame, 
-					      TradingVolume::VolumeUnit unitsOfVolume,
-					      const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str())
+    CSIErrorCheckingFuturesCsvReader(const std::string& fileName,
+                                     TimeFrame::Duration timeFrame,
+                                     TradingVolume::VolumeUnit unitsOfVolume,
+                                     const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
     {}
 
-     CSIErrorCheckingFuturesCsvReader(const CSIErrorCheckingFuturesCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	mCsvFile(rhs.mCsvFile)
+    CSIErrorCheckingFuturesCsvReader(const std::string& fileName,
+                                     TimeFrame::Duration timeFrame,
+                                     TradingVolume::VolumeUnit unitsOfVolume,
+                                     const Decimal& minimumTick,
+                                     RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
-    CSIErrorCheckingFuturesCsvReader& 
-    operator=(const CSIErrorCheckingFuturesCsvReader &rhs)
+    CSIErrorCheckingFuturesCsvReader(const CSIErrorCheckingFuturesCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
+    {}
+
+    CSIErrorCheckingFuturesCsvReader& operator=(const CSIErrorCheckingFuturesCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
-
       return *this;
     }
 
-    ~CSIErrorCheckingFuturesCsvReader()
-    {}
+    ~CSIErrorCheckingFuturesCsvReader() {}
 
     void readFile()
     {
@@ -485,341 +584,373 @@ namespace mkc_timeseries
       std::string dateStamp;
       std::string openString, highString, lowString, closeString, volString, OIString;
 
-      Decimal openPrice, highPrice, lowPrice, closePrice, unadjustedClosePrice;
-      Decimal volume, openInterest;
-
-      bool errorResult = false;
-
+      Decimal openPrice, highPrice, lowPrice, closePrice;
+      Decimal volume;
       boost::gregorian::date entryDate;
-      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString, 
-			       volString, OIString))
-	{
-	  openPrice = this->DecimalRound (num::fromString<Decimal>(openString.c_str()));
-	  highPrice = this->DecimalRound (num::fromString<Decimal>(highString.c_str()));
-	  lowPrice = this->DecimalRound (num::fromString<Decimal>(lowString.c_str()));
-	  closePrice = this->DecimalRound (num::fromString<Decimal>(closeString.c_str()));
-	  entryDate = boost::gregorian::from_undelimited_string(dateStamp);
-	  volume = num::fromString<Decimal>(volString.c_str());
 
-	  errorResult = TimeSeriesCsvReader<Decimal>::checkForErrors (entryDate, openPrice, 
-								   highPrice, lowPrice, 
-								   closePrice);
-	  if (errorResult == false)
-	    TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										  highPrice, lowPrice, 
-										  closePrice, volume, 
-										  TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+      while (mCsvFile.read_row(dateStamp, openString, highString, lowString, closeString,
+                               volString, OIString))
+      {
+        entryDate = boost::gregorian::from_undelimited_string(dateStamp);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volString.c_str());
+
+        const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
+                                                      lowPrice, closePrice);
+        if (!errorResult)
+        {
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+              this->getTimeFrame()));
+        }
+      }
     }
+
   private:
     io::CSVReader<7> mCsvFile;
   };
 
-  //
-  // class for reading TradeStation formatted data files
-  //
-
+  // ===========================================================================
+  // TradeStationFormatCsvReader  - TradeStation export, M/D/YYYY date format
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class TradeStationFormatCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    TradeStationFormatCsvReader (const std::string& fileName,
-				 TimeFrame::Duration timeFrame, 
-				 TradingVolume::VolumeUnit unitsOfVolume,
-				 const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str()),
-      mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
+    TradeStationFormatCsvReader(const std::string& fileName,
+                                TimeFrame::Duration timeFrame,
+                                TradingVolume::VolumeUnit unitsOfVolume,
+                                const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-     TradeStationFormatCsvReader(const TradeStationFormatCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	 mCsvFile(rhs.mCsvFile),
-	 mDateParser(rhs.mDateParser)
+    TradeStationFormatCsvReader(const std::string& fileName,
+                                TimeFrame::Duration timeFrame,
+                                TradingVolume::VolumeUnit unitsOfVolume,
+                                const Decimal& minimumTick,
+                                RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-    TradeStationFormatCsvReader& 
-    operator=(const TradeStationFormatCsvReader &rhs)
+    TradeStationFormatCsvReader(const TradeStationFormatCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile),
+        mDateParser(rhs.mDateParser)
+    {}
+
+    TradeStationFormatCsvReader& operator=(const TradeStationFormatCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
       mDateParser = rhs.mDateParser;
       return *this;
     }
 
-    ~TradeStationFormatCsvReader()
-    {}
+    ~TradeStationFormatCsvReader() {}
 
     void readFile()
     {
       if (this->getTimeFrame() != TimeFrame::INTRADAY)
-	mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low", 
-			     "Close", "Vol", "OI");
+        mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low",
+                             "Close", "Vol", "OI");
       else
-	mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low", 
-			     "Close", "Up", "Down");
- 
+        mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low",
+                             "Close", "Up", "Down");
 
       std::string dateStamp, timeString;
       std::string openString, highString, lowString, closeString;
       std::string volumeString, openInterestString;
-      
+
       Decimal openPrice, highPrice, lowPrice, closePrice;
-      Decimal volume, openInterest;
+      Decimal volume;
       time_duration barTime(0, 0, 0);
       boost::gregorian::date entryDate;
 
       std::string dateFormat("%m/%d/%YYYY");
-      boost::date_time::special_values_parser<boost::gregorian::date, char>
-	special_parser;
+      boost::date_time::special_values_parser<boost::gregorian::date, char> special_parser;
 
       int lineNo = 1;
-      while (mCsvFile.read_row(dateStamp, timeString, openString, highString, 
-			       lowString, closeString,
-			       volumeString, openInterestString))
-	{
-	  openPrice = num::fromString<Decimal>(openString.c_str());
-	  highPrice = num::fromString<Decimal>(highString.c_str());
-	  lowPrice =  num::fromString<Decimal>(lowString.c_str());
-	  closePrice = num::fromString<Decimal>(closeString.c_str());
-	  volume = num::fromString<Decimal>(volumeString.c_str());
-	  entryDate = mDateParser.parse_date (dateStamp, dateFormat, special_parser);
-	  barTime = duration_from_string(timeString);
-	  TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (ptime (entryDate, barTime), openPrice, 
-								      highPrice, lowPrice, 
-								      closePrice, 
-								      volume, 
-								      TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	  ++lineNo;
-	}
-      // 2) no data rows at all?
+      while (mCsvFile.read_row(dateStamp, timeString, openString, highString,
+                               lowString, closeString,
+                               volumeString, openInterestString))
+      {
+        // Parse date and time first so the rounding policy sees the bar's date
+        entryDate = mDateParser.parse_date(dateStamp, dateFormat, special_parser);
+        barTime   = duration_from_string(timeString);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volumeString.c_str());
+
+        this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+            ptime(entryDate, barTime),
+            openPrice, highPrice, lowPrice, closePrice, volume,
+            this->getTimeFrame()));
+        ++lineNo;
+      }
+
       if (lineNo == 1)
         throw std::runtime_error("No data rows found in file: " + this->getFileName());
     }
 
   private:
-    io::CSVReader<8, io::trim_chars<' '>, io::double_quote_escape<',','\"'>> mCsvFile;
+    io::CSVReader<8, io::trim_chars<' '>, io::double_quote_escape<',', '\"'>> mCsvFile;
     boost::date_time::format_date_parser<boost::gregorian::date, char> mDateParser;
   };
 
-  ///////
+  // ===========================================================================
+  // TradeStationErrorCheckingFormatCsvReader  - same with soft validation
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class TradeStationErrorCheckingFormatCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    TradeStationErrorCheckingFormatCsvReader (const std::string& fileName,
-					      TimeFrame::Duration timeFrame, 
-					      TradingVolume::VolumeUnit unitsOfVolume,
-					      const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str()),
-      mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
+    TradeStationErrorCheckingFormatCsvReader(const std::string& fileName,
+                                             TimeFrame::Duration timeFrame,
+                                             TradingVolume::VolumeUnit unitsOfVolume,
+                                             const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-     TradeStationErrorCheckingFormatCsvReader(const TradeStationErrorCheckingFormatCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	 mCsvFile(rhs.mCsvFile),
-	 mDateParser(rhs.mDateParser)
+    TradeStationErrorCheckingFormatCsvReader(const std::string& fileName,
+                                             TimeFrame::Duration timeFrame,
+                                             TradingVolume::VolumeUnit unitsOfVolume,
+                                             const Decimal& minimumTick,
+                                             RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-    TradeStationErrorCheckingFormatCsvReader& 
-    operator=(const TradeStationErrorCheckingFormatCsvReader &rhs)
+    TradeStationErrorCheckingFormatCsvReader(const TradeStationErrorCheckingFormatCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile),
+        mDateParser(rhs.mDateParser)
+    {}
+
+    TradeStationErrorCheckingFormatCsvReader& operator=(const TradeStationErrorCheckingFormatCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
       mDateParser = rhs.mDateParser;
       return *this;
     }
 
-    ~TradeStationErrorCheckingFormatCsvReader()
-    {}
+    ~TradeStationErrorCheckingFormatCsvReader() {}
 
     void readFile()
     {
-      mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low", 
-			   "Close", "Vol", "OI");
+      mCsvFile.read_header(io::ignore_extra_column, "Date", "Time", "Open", "High", "Low",
+                           "Close", "Vol", "OI");
 
       std::string dateStamp, timeString;
       std::string openString, highString, lowString, closeString;
       std::string volumeString, openInterestString;
-      
+
       Decimal openPrice, highPrice, lowPrice, closePrice;
-      Decimal volume, openInterest;
+      Decimal volume;
       boost::gregorian::date entryDate;
 
       std::string dateFormat("%m/%d/%YYYY");
-      boost::date_time::special_values_parser<boost::gregorian::date, char>
-	special_parser;
+      boost::date_time::special_values_parser<boost::gregorian::date, char> special_parser;
 
-      bool errorResult = false;
+      while (mCsvFile.read_row(dateStamp, timeString, openString, highString,
+                               lowString, closeString,
+                               volumeString, openInterestString))
+      {
+        entryDate = mDateParser.parse_date(dateStamp, dateFormat, special_parser);
 
-      while (mCsvFile.read_row(dateStamp, timeString, openString, highString, 
-			       lowString, closeString,
-			       volumeString, openInterestString))
-	{
-	  openPrice = num::fromString<Decimal>(openString.c_str());
-	  highPrice = num::fromString<Decimal>(highString.c_str());
-	  lowPrice = num::fromString<Decimal>(lowString.c_str());
-	  closePrice = num::fromString<Decimal>(closeString.c_str());
-	  volume = num::fromString<Decimal>(volumeString.c_str());
-	  entryDate = mDateParser.parse_date (dateStamp, dateFormat, special_parser);
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volumeString.c_str());
 
-	  errorResult = TimeSeriesCsvReader<Decimal>::checkForErrors (entryDate, openPrice, 
-								   highPrice, lowPrice, 
-								   closePrice);
-
-	  if (errorResult == false)
-	    TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-									    highPrice, lowPrice, 
-									    closePrice, 
-									    volume, 
-									    TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+        const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
+                                                      lowPrice, closePrice);
+        if (!errorResult)
+        {
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+              this->getTimeFrame()));
+        }
+      }
     }
 
   private:
-    io::CSVReader<8, io::trim_chars<' '>, io::double_quote_escape<',','\"'>> mCsvFile;
+    io::CSVReader<8, io::trim_chars<' '>, io::double_quote_escape<',', '\"'>> mCsvFile;
     boost::date_time::format_date_parser<boost::gregorian::date, char> mDateParser;
   };
 
-
-  ////
-  /// Class to read TradeStation data file with extra custom indicator column
-
-  //
-  // class for reading TradeStation formatted data files
-  //
-
+  // ===========================================================================
+  // TradeStationIndicator1CsvReader  - TradeStation with custom indicator column
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class TradeStationIndicator1CsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    TradeStationIndicator1CsvReader (const std::string& fileName,
-				     TimeFrame::Duration timeFrame, 
-				     TradingVolume::VolumeUnit unitsOfVolume,
-				     const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str()),
-      mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
+    TradeStationIndicator1CsvReader(const std::string& fileName,
+                                    TimeFrame::Duration timeFrame,
+                                    TradingVolume::VolumeUnit unitsOfVolume,
+                                    const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-     TradeStationIndicator1CsvReader(const TradeStationIndicator1CsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	 mCsvFile(rhs.mCsvFile),
-	 mDateParser(rhs.mDateParser)
+    TradeStationIndicator1CsvReader(const std::string& fileName,
+                                    TimeFrame::Duration timeFrame,
+                                    TradingVolume::VolumeUnit unitsOfVolume,
+                                    const Decimal& minimumTick,
+                                    RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-    TradeStationIndicator1CsvReader& 
-    operator=(const TradeStationIndicator1CsvReader &rhs)
+    TradeStationIndicator1CsvReader(const TradeStationIndicator1CsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile),
+        mDateParser(rhs.mDateParser)
+    {}
+
+    TradeStationIndicator1CsvReader& operator=(const TradeStationIndicator1CsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
       mDateParser = rhs.mDateParser;
       return *this;
     }
 
-    ~TradeStationIndicator1CsvReader()
-    {}
+    ~TradeStationIndicator1CsvReader() {}
 
     void readFile()
     {
       int lineNum = 1;
-      
-      mCsvFile.set_header("Date", "Time", "Open", "High", "Low", 
-			   "Close", "Vol", "OI", "Indicator1");
+
+      mCsvFile.set_header("Date", "Time", "Open", "High", "Low",
+                          "Close", "Vol", "OI", "Indicator1");
 
       std::string dateStamp, timeString;
       std::string openString, highString, lowString, closeString;
       std::string volumeString, openInterestString, indicator1String;
-      
+
       Decimal openPrice, highPrice, lowPrice, closePrice;
       Decimal indicator1;
       boost::gregorian::date entryDate;
 
       std::string dateFormat("%m/%d/%YYYY");
-      boost::date_time::special_values_parser<boost::gregorian::date, char>
-	special_parser;
+      boost::date_time::special_values_parser<boost::gregorian::date, char> special_parser;
 
       std::cout << "TradeStationIndicator1CsvReader.readFile" << std::endl << std::endl;
-      
-      while (mCsvFile.read_row(dateStamp, timeString, openString, highString, 
-			       lowString, closeString,
-			       volumeString, openInterestString, indicator1String))
-	{
-	  std::cout << "line num = " << lineNum << std::endl;
-	  
-	  openPrice = num::fromString<Decimal>(openString.c_str());
-	  highPrice = num::fromString<Decimal>(highString.c_str());
-	  lowPrice =  num::fromString<Decimal>(lowString.c_str());
-	  closePrice = num::fromString<Decimal>(closeString.c_str());
-	  indicator1 = num::fromString<Decimal>(indicator1String.c_str());
-	  entryDate = mDateParser.parse_date (dateStamp, dateFormat, special_parser);
 
-	  std::cout << entryDate << ", " << openPrice << ", " << highPrice << ", " << lowPrice << ", " << closePrice << ", " << indicator1 << std::endl;
-	  TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-										highPrice, lowPrice, 
-										closePrice, 
-										indicator1, 
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	  lineNum++;
-	}
+      while (mCsvFile.read_row(dateStamp, timeString, openString, highString,
+                               lowString, closeString,
+                               volumeString, openInterestString, indicator1String))
+      {
+        std::cout << "line num = " << lineNum << std::endl;
+
+        entryDate  = mDateParser.parse_date(dateStamp, dateFormat, special_parser);
+
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        indicator1 = num::fromString<Decimal>(indicator1String.c_str());
+
+        std::cout << entryDate << ", " << openPrice << ", " << highPrice << ", "
+                  << lowPrice << ", " << closePrice << ", " << indicator1 << std::endl;
+
+        this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+            entryDate, openPrice, highPrice, lowPrice, closePrice, indicator1,
+            this->getTimeFrame()));
+        ++lineNum;
+      }
     }
 
   private:
-    io::CSVReader<9, io::trim_chars<' '>, io::double_quote_escape<',','\"'>> mCsvFile;
+    io::CSVReader<9, io::trim_chars<' '>, io::double_quote_escape<',', '\"'>> mCsvFile;
     boost::date_time::format_date_parser<boost::gregorian::date, char> mDateParser;
   };
 
-
-  // --- Wealth-Lab CSV reader ----------------------------------------------------
+  // ===========================================================================
+  // WealthLabCsvReader
   //
   // Format (header + rows):
-  // Date/Time,Open,High,Low,Close,Volume
-  // 5/30/2000,0.22578125,0.23463542,0.22473957,0.22890625,306210240
+  //   Date/Time,Open,High,Low,Close,Volume
+  //   5/30/2000,0.22578125,0.23463542,0.22473957,0.22890625,306210240
   //
   // Notes:
-  // - Date is US-style M/D/YYYY or MM/DD/YYYY (no zero-padding required).
-  // - Time is optional in the "Date/Time" column. For non-intraday timeframes,
-  //   the reader uses the date-only constructor (00:00) like other readers.
-  // - For intraday (if enabled by caller) and when a time is present, we parse it.
+  //   - Date is US-style M/D/YYYY or MM/DD/YYYY (no zero-padding required).
+  //   - Time is optional in the "Date/Time" column. For non-intraday timeframes
+  //     the reader uses the date-only constructor (00:00) like other readers.
+  //   - For intraday and when a time is present, the time is parsed.
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class WealthLabCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
     WealthLabCsvReader(const std::string& fileName,
-		       TimeFrame::Duration timeFrame = TimeFrame::DAILY,
-		       TradingVolume::VolumeUnit unitsOfVolume = TradingVolume::SHARES,
-		       const Decimal& minimumTick = DecimalConstants<Decimal>::EquityTick)
-      : TimeSeriesCsvReader<Decimal>(fileName, timeFrame, unitsOfVolume, minimumTick),
-	mCsvFile(fileName.c_str())
+                       TimeFrame::Duration timeFrame = TimeFrame::DAILY,
+                       TradingVolume::VolumeUnit unitsOfVolume = TradingVolume::SHARES,
+                       const Decimal& minimumTick = DecimalConstants<Decimal>::EquityTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str())
+    {}
+
+    WealthLabCsvReader(const std::string& fileName,
+                       TimeFrame::Duration timeFrame,
+                       TradingVolume::VolumeUnit unitsOfVolume,
+                       const Decimal& minimumTick,
+                       RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str())
     {}
 
     WealthLabCsvReader(const WealthLabCsvReader& rhs)
-      : TimeSeriesCsvReader<Decimal>(rhs),
-	mCsvFile(rhs.mCsvFile)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile)
     {}
 
     WealthLabCsvReader& operator=(const WealthLabCsvReader& rhs)
     {
-      if (this == &rhs) return *this;
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      if (this == &rhs)
+        return *this;
+
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
       return *this;
     }
@@ -830,91 +961,101 @@ namespace mkc_timeseries
     {
       // Wealth-Lab files include a header row
       mCsvFile.read_header(io::ignore_extra_column,
-			   "Date/Time", "Open", "High", "Low", "Close", "Volume");
+                           "Date/Time", "Open", "High", "Low", "Close", "Volume");
 
       std::string dateTimeField;
       std::string openStr, highStr, lowStr, closeStr, volStr;
 
       while (mCsvFile.read_row(dateTimeField, openStr, highStr, lowStr, closeStr, volStr))
-	{
-	  // Prices rounded to tick using the base helper
-	  const Decimal open  = this->DecimalRound(num::fromString<Decimal>(openStr.c_str()));
-	  const Decimal high  = this->DecimalRound(num::fromString<Decimal>(highStr.c_str()));
-	  const Decimal low   = this->DecimalRound(num::fromString<Decimal>(lowStr.c_str()));
-	  const Decimal close = this->DecimalRound(num::fromString<Decimal>(closeStr.c_str()));
-	  const Decimal vol   = num::fromString<Decimal>(volStr.c_str());
+      {
+        // Split "Date/Time" into date and (optional) time
+        std::string datePart = dateTimeField;
+        std::string timePart;
+        if (auto sp = dateTimeField.find(' '); sp != std::string::npos)
+        {
+          datePart = dateTimeField.substr(0, sp);
+          timePart = dateTimeField.substr(sp + 1);
+        }
 
-	  // Split "Date/Time" into date and (optional) time
-	  std::string datePart = dateTimeField;
-	  std::string timePart;
-	  if (auto sp = dateTimeField.find(' '); sp != std::string::npos) {
-	    datePart = dateTimeField.substr(0, sp);
-	    timePart = dateTimeField.substr(sp + 1);
-	  }
+        // Parse US-style date (accepts M/D/YYYY and MM/DD/YYYY)
+        const boost::gregorian::date d = boost::gregorian::from_us_string(datePart);
 
-	  // Parse US-style date (accepts M/D/YYYY and MM/DD/YYYY).
-	  const boost::gregorian::date d = boost::gregorian::from_us_string(datePart);
+        // Now that the date is known, normalize prices through the policy
+        const Decimal open  = this->normalizePrice(d, num::fromString<Decimal>(openStr.c_str()));
+        const Decimal high  = this->normalizePrice(d, num::fromString<Decimal>(highStr.c_str()));
+        const Decimal low   = this->normalizePrice(d, num::fromString<Decimal>(lowStr.c_str()));
+        const Decimal close = this->normalizePrice(d, num::fromString<Decimal>(closeStr.c_str()));
+        const Decimal vol   = num::fromString<Decimal>(volStr.c_str());
 
-	  if (this->getTimeFrame() == TimeFrame::INTRADAY && !timePart.empty()) {
-	    // Parse HH:MM or HH:MM:SS for intraday rows
-	    const boost::posix_time::time_duration td =
-	      boost::posix_time::duration_from_string(timePart);
-	    TimeSeriesCsvReader<Decimal>::addEntry(
-						   OHLCTimeSeriesEntry<Decimal>(boost::posix_time::ptime(d, td),
-										open, high, low, close, vol,
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	  } else {
-	    // Non-intraday (daily/weekly/etc.) or no time present
-	    TimeSeriesCsvReader<Decimal>::addEntry(
-						   OHLCTimeSeriesEntry<Decimal>(d,
-										open, high, low, close, vol,
-										TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	  }
-	}
+        if (this->getTimeFrame() == TimeFrame::INTRADAY && !timePart.empty())
+        {
+          const boost::posix_time::time_duration td =
+              boost::posix_time::duration_from_string(timePart);
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              boost::posix_time::ptime(d, td),
+              open, high, low, close, vol,
+              this->getTimeFrame()));
+        }
+        else
+        {
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              d, open, high, low, close, vol,
+              this->getTimeFrame()));
+        }
+      }
     }
 
   private:
-    // Match other readers’ CSV policies (trim spaces; allow quoted fields).
-    // Examples of the same pattern appear in your other readers. :contentReference[oaicite:2]{index=2}
-    io::CSVReader<6, io::trim_chars<' '>, io::double_quote_escape<',','\"'>> mCsvFile;
-  };  
-  ////
-///////
+    io::CSVReader<6, io::trim_chars<' '>, io::double_quote_escape<',', '\"'>> mCsvFile;
+  };
+
+  // ===========================================================================
+  // PinnacleErrorCheckingFormatCsvReader  - Pinnacle format with soft validation
+  // ===========================================================================
 
   template <class Decimal,
-	    template<class> class RoundingPolicy = NoRounding>
+            template <class> class RoundingPolicy = NoRounding>
   class PinnacleErrorCheckingFormatCsvReader : public TimeSeriesCsvReader<Decimal, RoundingPolicy>
   {
   public:
-    PinnacleErrorCheckingFormatCsvReader (const std::string& fileName,
-					  TimeFrame::Duration timeFrame, 
-					  TradingVolume::VolumeUnit unitsOfVolume,
-					  const Decimal& minimumTick) :
-      TimeSeriesCsvReader<Decimal> (fileName, timeFrame, unitsOfVolume, minimumTick),
-      mCsvFile (fileName.c_str()),
-      mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
+    PinnacleErrorCheckingFormatCsvReader(const std::string& fileName,
+                                         TimeFrame::Duration timeFrame,
+                                         TradingVolume::VolumeUnit unitsOfVolume,
+                                         const Decimal& minimumTick)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume, minimumTick),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-     PinnacleErrorCheckingFormatCsvReader(const PinnacleErrorCheckingFormatCsvReader& rhs)
-       : TimeSeriesCsvReader<Decimal>(rhs),
-	 mCsvFile(rhs.mCsvFile),
-	 mDateParser(rhs.mDateParser)
+    PinnacleErrorCheckingFormatCsvReader(const std::string& fileName,
+                                         TimeFrame::Duration timeFrame,
+                                         TradingVolume::VolumeUnit unitsOfVolume,
+                                         const Decimal& minimumTick,
+                                         RoundingPolicy<Decimal> policy)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(fileName, timeFrame, unitsOfVolume,
+                                                     minimumTick, std::move(policy)),
+        mCsvFile(fileName.c_str()),
+        mDateParser(std::string("%m/%d/%YYYY"), std::locale("C"))
     {}
 
-    PinnacleErrorCheckingFormatCsvReader& 
-    operator=(const PinnacleErrorCheckingFormatCsvReader &rhs)
+    PinnacleErrorCheckingFormatCsvReader(const PinnacleErrorCheckingFormatCsvReader& rhs)
+      : TimeSeriesCsvReader<Decimal, RoundingPolicy>(rhs),
+        mCsvFile(rhs.mCsvFile),
+        mDateParser(rhs.mDateParser)
+    {}
+
+    PinnacleErrorCheckingFormatCsvReader& operator=(const PinnacleErrorCheckingFormatCsvReader& rhs)
     {
       if (this == &rhs)
-	return *this;
+        return *this;
 
-      TimeSeriesCsvReader<Decimal>::operator=(rhs);
+      TimeSeriesCsvReader<Decimal, RoundingPolicy>::operator=(rhs);
       mCsvFile = rhs.mCsvFile;
       mDateParser = rhs.mDateParser;
       return *this;
     }
 
-    ~PinnacleErrorCheckingFormatCsvReader()
-    {}
+    ~PinnacleErrorCheckingFormatCsvReader() {}
 
     void readFile()
     {
@@ -923,44 +1064,42 @@ namespace mkc_timeseries
       std::string dateStamp;
       std::string openString, highString, lowString, closeString;
       std::string volumeString, openInterestString;
-      
+
       Decimal openPrice, highPrice, lowPrice, closePrice;
-      Decimal volume, openInterest;
+      Decimal volume;
       boost::gregorian::date entryDate;
 
       std::string dateFormat("%m/%d/%YYYY");
-      boost::date_time::special_values_parser<boost::gregorian::date, char>
-	special_parser;
+      boost::date_time::special_values_parser<boost::gregorian::date, char> special_parser;
 
-      bool errorResult = false;
+      while (mCsvFile.read_row(dateStamp, openString, highString,
+                               lowString, closeString,
+                               volumeString, openInterestString))
+      {
+        entryDate = mDateParser.parse_date(dateStamp, dateFormat, special_parser);
 
-      while (mCsvFile.read_row(dateStamp, openString, highString, 
-			       lowString, closeString,
-			       volumeString, openInterestString))
-	{
-	  openPrice = num::fromString<Decimal>(openString.c_str());
-	  highPrice = num::fromString<Decimal>(highString.c_str());
-	  lowPrice = num::fromString<Decimal>(lowString.c_str());
-	  closePrice = num::fromString<Decimal>(closeString.c_str());
-	  entryDate = mDateParser.parse_date (dateStamp, dateFormat, special_parser);
-	  volume = num::fromString<Decimal>(volumeString.c_str());
-	  errorResult = TimeSeriesCsvReader<Decimal>::checkForErrors (entryDate, openPrice, 
-								   highPrice, lowPrice, 
-								   closePrice);
+        openPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(openString.c_str()));
+        highPrice  = this->normalizePrice(entryDate, num::fromString<Decimal>(highString.c_str()));
+        lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
+        closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
+        volume     = num::fromString<Decimal>(volumeString.c_str());
 
-	  if (errorResult == false)
-	    TimeSeriesCsvReader<Decimal>::addEntry (OHLCTimeSeriesEntry<Decimal> (entryDate, openPrice, 
-									    highPrice, lowPrice, 
-									    closePrice, 
-									    volume, 
-									    TimeSeriesCsvReader<Decimal>::getTimeFrame()));
-	}
+        const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
+                                                      lowPrice, closePrice);
+        if (!errorResult)
+        {
+          this->addEntry(OHLCTimeSeriesEntry<Decimal>(
+              entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
+              this->getTimeFrame()));
+        }
+      }
     }
 
   private:
-    io::CSVReader<7, io::trim_chars<' '>, io::double_quote_escape<',','\"'>> mCsvFile;
+    io::CSVReader<7, io::trim_chars<' '>, io::double_quote_escape<',', '\"'>> mCsvFile;
     boost::date_time::format_date_parser<boost::gregorian::date, char> mDateParser;
   };
 
-}
-#endif
+} // namespace mkc_timeseries
+
+#endif // MKC_CSVREADER_H_
