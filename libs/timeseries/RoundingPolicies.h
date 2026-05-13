@@ -160,19 +160,36 @@ namespace mkc_timeseries
     {}
 
     Decimal round(const boost::gregorian::date& d,
-                  const Decimal& price,
-                  const Decimal& /*tick*/,        // ignored - we compute our own
-                  const Decimal& /*tickDiv2*/) const
+              const Decimal& price,
+              const Decimal& /*tick*/,
+              const Decimal& /*tickDiv2*/) const
+{
+    Decimal tick = mAttrs->getTick();
+    if (mAttrs->isEquitySecurity())
     {
-      Decimal tick = mAttrs->getTick();
-      if (mAttrs->isEquitySecurity())
-      {
-        tick = FractionPolicy<Decimal>::apply(d, mAttrs, tick);
+        Decimal widenedTick = FractionPolicy<Decimal>::apply(d, mAttrs, tick);
+
+        // Safety: a widened fractional tick is only meaningful relative to
+        // contemporaneous nominal prices. For heavily split-adjusted data
+        // (e.g. NVDA, where cumulative splits push 2000-era prices below $1),
+        // the widened tick can be a substantial fraction of the displayed
+        // price. In that case the widening was conceptually wrong; fall back
+        // to the base tick from SecurityAttributes.
+        if constexpr (PricesAreSplitAdjusted) {
+            const Decimal maxSafeRelTick = num::fromString<Decimal>("0.01");
+            if (price > DecimalConstants<Decimal>::DecimalZero
+                && (widenedTick / price) > maxSafeRelTick)
+            {
+                widenedTick = tick;
+            }
+        }
+
+        tick = widenedTick;
         tick = SubPennyPolicy<Decimal, PricesAreSplitAdjusted>::apply(price, mAttrs, tick);
-      }
-      const Decimal tickDiv2 = tick / DecimalConstants<Decimal>::DecimalTwo;
-      return num::Round2Tick(price, tick, tickDiv2);
     }
+    const Decimal tickDiv2 = tick / DecimalConstants<Decimal>::DecimalTwo;
+    return num::Round2Tick(price, tick, tickDiv2);
+}
 
     const std::shared_ptr<SecurityAttributes<Decimal>>& getAttributes() const
     {
