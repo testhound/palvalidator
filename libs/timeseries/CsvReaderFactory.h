@@ -7,17 +7,20 @@
 // Centralizes the mapping from "supported CSV format" to the concrete
 // TimeSeriesCsvReader subclass that knows how to parse it. Lifted out of
 // the application layer (formerly TimeSeriesProcessor::createTimeSeriesReader)
-// so multiple tools — backtesters, validators, comparators — share one
+// so multiple tools - backtesters, validators, comparators - share one
 // source of truth for which formats the library supports.
 
-#ifndef __CSV_READER_FACTORY_H
-#define __CSV_READER_FACTORY_H 1
+#ifndef MKC_CSV_READER_FACTORY_H_
+#define MKC_CSV_READER_FACTORY_H_
 
 #include "TimeSeriesCsvReader.h"
+#include "RoundingPolicies.h"
+#include "SecurityAttributesFactory.h"
 #include <cctype>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace mkc_timeseries
 {
@@ -104,45 +107,77 @@ namespace mkc_timeseries
    *   - INTRADAY -> TradeStationFormatCsvReader (no per-row error checking)
    *   - else     -> TradeStationErrorCheckingFormatCsvReader
    *
+   * @tparam Decimal        The numeric type used by the time series.
+   * @tparam RoundingPolicy Optional. Selects how raw prices read from the
+   *                        file are normalized before being added to the
+   *                        time series. Defaults to NoRounding, which leaves
+   *                        prices untouched - matches pre-policy behavior.
+   *                        Pass SplitAdjustedEquityRounding (or any other
+   *                        stateful policy) along with a constructed policy
+   *                        instance for symbol-aware tick snapping.
+   *
+   * @param policy Optional policy instance. Defaults to a value-initialized
+   *               RoundingPolicy<Decimal>. For stateful policies that aren't
+   *               default-constructible (e.g. SplitAdjustedEquityRounding,
+   *               which requires SecurityAttributes), an explicit instance
+   *               must be supplied.
+   *
    * @throws std::invalid_argument if the format is not handled.
+   *
+   * Example (default behavior - unchanged from previous API):
+   * @code
+   *   auto reader = createTimeSeriesCsvReader<Num>(
+   *       fmt, file, tf, volumeUnits, tick);
+   * @endcode
+   *
+   * Example (symbol-aware rounding for an equity):
+   * @code
+   *   auto attrs  = SecurityAttributesFactory<Num>::instance()
+   *                   .getSecurityAttributes("QQQ")->second;
+   *   auto reader = createTimeSeriesCsvReader<Num, SplitAdjustedEquityRounding>(
+   *       fmt, file, tf, volumeUnits, tick,
+   *       SplitAdjustedEquityRounding<Num>(attrs));
+   * @endcode
    */
-  template <class Decimal>
-  std::shared_ptr<TimeSeriesCsvReader<Decimal>>
+  template <class Decimal,
+            template <class> class RoundingPolicy = NoRounding>
+  std::shared_ptr<TimeSeriesCsvReader<Decimal, RoundingPolicy>>
   createTimeSeriesCsvReader(CsvFileFormatType format,
                             const std::string& fileName,
                             TimeFrame::Duration timeFrame,
                             TradingVolume::VolumeUnit volumeUnits,
-                            const Decimal& tick)
+                            const Decimal& tick,
+                            RoundingPolicy<Decimal> policy = RoundingPolicy<Decimal>{})
   {
     using std::make_shared;
     switch (format)
       {
       case CsvFileFormatType::CSI_FUTURES:
-        return make_shared<CSIErrorCheckingFuturesCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+        return make_shared<CSIErrorCheckingFuturesCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
 
       case CsvFileFormatType::CSI_EXTENDED_FUTURES:
-        return make_shared<CSIErrorCheckingExtendedFuturesCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+        return make_shared<CSIErrorCheckingExtendedFuturesCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
 
       case CsvFileFormatType::TRADESTATION:
         if (timeFrame == TimeFrame::INTRADAY)
-          return make_shared<TradeStationFormatCsvReader<Decimal>>(
-            fileName, timeFrame, volumeUnits, tick);
-        return make_shared<TradeStationErrorCheckingFormatCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+          return make_shared<TradeStationFormatCsvReader<Decimal, RoundingPolicy>>(
+            fileName, timeFrame, volumeUnits, tick, std::move(policy));
+        return make_shared<TradeStationErrorCheckingFormatCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
 
       case CsvFileFormatType::PINNACLE:
-        return make_shared<PinnacleErrorCheckingFormatCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+        return make_shared<PinnacleErrorCheckingFormatCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
 
       case CsvFileFormatType::PAL:
-        return make_shared<PALFormatCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+        return make_shared<PALFormatCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
 
       case CsvFileFormatType::WEALTH_LAB:
-        return make_shared<WealthLabCsvReader<Decimal>>(
-          fileName, timeFrame, volumeUnits, tick);
+        return make_shared<WealthLabCsvReader<Decimal, RoundingPolicy>>(
+          fileName, timeFrame, volumeUnits, tick, std::move(policy));
       }
     throw std::invalid_argument("Unhandled CsvFileFormatType in factory");
   }
@@ -151,26 +186,116 @@ namespace mkc_timeseries
    * @brief Convenience: construct the appropriate reader, run readFile(),
    *        and return the loaded OHLCTimeSeries.
    *
+   * Accepts the same RoundingPolicy template parameter and policy argument
+   * as createTimeSeriesCsvReader; see that function's docs for usage.
+   *
    * Exceptions thrown by readFile() (e.g. TimeSeriesException for duplicate
    * timestamps, TimeSeriesEntryException for invalid OHLC relationships) are
    * NOT caught here. Callers that want format-specific diagnostics should
    * call createTimeSeriesCsvReader + readFile directly, or wrap this call in
    * their own try/catch.
    */
-  template <class Decimal>
+  template <class Decimal,
+            template <class> class RoundingPolicy = NoRounding>
   std::shared_ptr<OHLCTimeSeries<Decimal>>
   loadOhlcTimeSeries(CsvFileFormatType format,
                      const std::string& fileName,
                      TimeFrame::Duration timeFrame,
                      TradingVolume::VolumeUnit volumeUnits,
-                     const Decimal& tick)
+                     const Decimal& tick,
+                     RoundingPolicy<Decimal> policy = RoundingPolicy<Decimal>{})
   {
-    auto reader = createTimeSeriesCsvReader<Decimal>(
-      format, fileName, timeFrame, volumeUnits, tick);
+    auto reader = createTimeSeriesCsvReader<Decimal, RoundingPolicy>(
+      format, fileName, timeFrame, volumeUnits, tick, std::move(policy));
     reader->readFile();
     return reader->getTimeSeries();
   }
 
+  /**
+   * @brief Symbol-aware convenience: look up SecurityAttributes for the given
+   *        ticker symbol and load the file using the most appropriate rounding
+   *        policy for that instrument's asset class.
+   *
+   * Behavior (three-way dispatch):
+   *
+   *   1. If `tickerSymbol` is registered AND `isEquitySecurity()` is true,
+   *      the file is read using SplitAdjustedEquityRounding<Decimal>. This
+   *      snaps prices to the historical fractional grid (1/8 pre-1997-06-01,
+   *      1/16 through 2001-04-08, decimal after) and applies Rule 612
+   *      sub-penny rules. Covers stocks, ETFs, and other equity-like funds.
+   *
+   *   2. If `tickerSymbol` is registered AND `isEquitySecurity()` is false,
+   *      the file is read using FuturesRounding<Decimal>. This snaps prices
+   *      to the instrument's tick (from SecurityAttributes) with no fraction
+   *      widening and no sub-penny logic. Covers futures contracts; the
+   *      dispatch is "non-equity" rather than strictly "futures", so any
+   *      future non-equity asset class will land here by default.
+   *
+   *   3. If `tickerSymbol` is NOT registered, the file is read using the
+   *      default NoRounding policy - bit-identical to calling
+   *      loadOhlcTimeSeries without a policy argument.
+   *
+   * This function is the recommended entry point for "I have a ticker
+   * symbol and want a clean OHLC time series" callers. It hides the
+   * factory lookup and policy-selection branching behind a single call.
+   *
+   * Exceptions thrown by readFile() are NOT caught here; see
+   * loadOhlcTimeSeries for the rationale.
+   *
+   * Example (equity):
+   * @code
+   *   auto ts = loadOhlcTimeSeriesForSymbol<Num>(
+   *       CsvFileFormatType::PAL, "QQQ.txt",
+   *       TimeFrame::DAILY, TradingVolume::SHARES,
+   *       DecimalConstants<Num>::EquityTick,
+   *       "QQQ");
+   * @endcode
+   *
+   * Example (futures):
+   * @code
+   *   auto ts = loadOhlcTimeSeriesForSymbol<Num>(
+   *       CsvFileFormatType::CSI_FUTURES, "ES_data.csv",
+   *       TimeFrame::DAILY, TradingVolume::CONTRACTS,
+   *       num::fromString<Num>("0.25"),
+   *       "@ES");
+   * @endcode
+   *
+   * @throws std::invalid_argument if the format is not handled.
+   */
+  template <class Decimal>
+  std::shared_ptr<OHLCTimeSeries<Decimal>>
+  loadOhlcTimeSeriesForSymbol(CsvFileFormatType format,
+                              const std::string& fileName,
+                              TimeFrame::Duration timeFrame,
+                              TradingVolume::VolumeUnit volumeUnits,
+                              const Decimal& tick,
+                              const std::string& tickerSymbol)
+  {
+    auto& attrsFactory = SecurityAttributesFactory<Decimal>::instance();
+    auto attrsIt       = attrsFactory.getSecurityAttributes(tickerSymbol);
+
+    if (attrsIt != attrsFactory.endSecurityAttributes())
+      {
+        const auto& attrs = attrsIt->second;
+
+        if (attrs->isEquitySecurity())
+          {
+            return loadOhlcTimeSeries<Decimal, SplitAdjustedEquityRounding>(
+              format, fileName, timeFrame, volumeUnits, tick,
+              SplitAdjustedEquityRounding<Decimal>(attrs));
+          }
+
+        // Non-equity (futures today; potentially bonds/crypto/FX in the future).
+        return loadOhlcTimeSeries<Decimal, FuturesRounding>(
+          format, fileName, timeFrame, volumeUnits, tick,
+          FuturesRounding<Decimal>(attrs));
+      }
+
+    // Symbol not registered - read with raw prices.
+    return loadOhlcTimeSeries<Decimal>(
+      format, fileName, timeFrame, volumeUnits, tick);
+  }
+
 } // namespace mkc_timeseries
 
-#endif // __CSV_READER_FACTORY_H
+#endif // MKC_CSV_READER_FACTORY_H_
