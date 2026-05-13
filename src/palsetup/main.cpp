@@ -81,11 +81,12 @@ int main(int argc, char** argv)
       {
 	std::ostringstream oss;
 	oss << "No clean start window found for symbol '" << config.getTickerSymbol() << "'. "
-	    << "Bars=" << timeSeries->getNumEntries()
-	    << ", windowBarsTried=" << trimCfg.getWindowBars()
-	    << ", thresholds={maxRelTick=" << trimCfg.getMaxRelTick()
-	    << ", maxZeroFrac=" << trimCfg.getMaxZeroFrac()
-	    << ", minUniqueLevels=" << trimCfg.getMinUniqueLevels() << "}.";
+        << "Bars=" << timeSeries->getNumEntries()
+        << ", windowBarsTried=" << trimCfg.getWindowBars()
+        << ", thresholds={maxRelTick=" << trimCfg.getMaxRelTick()
+        << ", maxZeroFrac=" << trimCfg.getMaxZeroFrac()
+        << ", minUniqueLevels=" << trimCfg.getMinUniqueLevels()
+        << ", maxDegenerateBarFrac=" << trimCfg.getMaxDegenerateBarFrac() << "}.";
 	throw std::runtime_error(oss.str());
       }
         
@@ -94,10 +95,11 @@ int main(int argc, char** argv)
       {
 	auto chosenDate = timeSeries->getEntriesCopy()[cleanStart.getStartIndex()].getDateTime().date();
 	std::cout << "[Quantization-aware trim] Start index " << cleanStart.getStartIndex()
-		  << " (" << boost::gregorian::to_iso_extended_string(chosenDate) << ")"
-		  << "  tick≈" << cleanStart.getTick()
-		  << "  relTick≈" << cleanStart.getRelTick()
-		  << "  zeroFrac≈" << cleanStart.getZeroFrac() << std::endl;
+              << " (" << boost::gregorian::to_iso_extended_string(chosenDate) << ")"
+              << "  tick≈" << cleanStart.getTick()
+              << "  relTick≈" << cleanStart.getRelTick()
+              << "  zeroFrac≈" << cleanStart.getZeroFrac()
+              << "  degenFrac≈" << cleanStart.getDegenerateBarFrac() << std::endl;
 
 	if (knownTick)
 	  std::cout << "[Tick] from SecurityAttributes/CLI: " << *knownTick << std::endl;
