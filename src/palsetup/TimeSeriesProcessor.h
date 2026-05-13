@@ -28,6 +28,11 @@ public:
     std::shared_ptr<mkc_timeseries::OHLCTimeSeries<Num>> loadTimeSeries(
         std::shared_ptr<mkc_timeseries::TimeSeriesCsvReader<Num>> reader);
     
+        std::shared_ptr<mkc_timeseries::OHLCTimeSeries<Num>> loadTimeSeries(int fileType,
+    const std::string& fileName,
+    const Num& tick,
+    mkc_timeseries::TimeFrame::Duration timeFrame,
+    const std::string& tickerSymbol);
     /**
      * @brief Split time series into in-sample, out-of-sample, and reserved portions
      */
