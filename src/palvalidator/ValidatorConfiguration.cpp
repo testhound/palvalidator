@@ -13,10 +13,13 @@
 #include "TimeFrameUtility.h"
 #include "TimeSeriesEntry.h"
 #include "TimeSeriesCsvReader.h"
+#include "RoundingPolicies.h"
 #include "SecurityAttributes.h"
 #include "SecurityAttributesFactory.h"
 #include "SecurityFactory.h"
 #include <cstdio>
+#include <iostream>
+#include <utility>
 #include "number.h"
 
 using namespace boost::filesystem;
@@ -25,20 +28,122 @@ using Decimal = num::DefaultNumber;
 
 namespace mkc_timeseries
 {
-  static std::shared_ptr<TimeSeriesCsvReader<Decimal>>
-  getHistoricDataFileReader(const std::string& tickerSymbol,
-			    const std::string& historicDataFilePath,
-			    const std::string& dataFileFormatStr,
-			    TimeFrame::Duration timeFrame);
+  // ---------------------------------------------------------------------------
+  // Internal helpers: load the historic data file with the appropriate
+  // rounding policy for the instrument's asset class.
+  //
+  // The validator's config files use a different set of format strings than
+  // CsvReaderFactory (and pick non-error-checking variants for CSI and
+  // TradeStation, plus the TRADESTATIONINDICATOR1 format that the factory
+  // doesn't represent). Rather than push validator-specific format strings
+  // into the shared factory, we keep the format-to-reader mapping local but
+  // make it policy-aware so equity dividend-adjustment artifacts get snapped
+  // away before OHLC validation runs.
+  // ---------------------------------------------------------------------------
 
-  static std::shared_ptr<TimeSeriesCsvReader<Decimal>>
-  getHistoricDataFileReader(const std::string& historicDataFilePath,
-			    const std::string& dataFileFormatStr,
-			    TimeFrame::Duration timeFrame,
-			    TradingVolume::VolumeUnit unitsOfVolume,
-			    const Decimal& tickValue);
+  namespace {
 
-  ValidatorConfigurationFileReader::ValidatorConfigurationFileReader (const std::string& configurationFileName)
+    /// Construct the appropriate reader for the validator's format strings,
+    /// templated on the rounding policy so the chosen policy threads through
+    /// the reader's template parameters and constructor.
+    ///
+    /// Format strings recognized (case-insensitive):
+    ///   PAL                     -> PALFormatCsvReader
+    ///   TRADESTATION            -> TradeStationFormatCsvReader (non-error-checking)
+    ///   INTRADAY::TRADESTATION  -> TradeStationFormatCsvReader (non-error-checking)
+    ///   CSIEXTENDED             -> CSIExtendedFuturesCsvReader (non-error-checking)
+    ///   CSI                     -> CSIFuturesCsvReader (non-error-checking)
+    ///   TRADESTATIONINDICATOR1  -> TradeStationIndicator1CsvReader
+    template <template <class> class RoundingPolicy>
+    std::shared_ptr<TimeSeriesCsvReader<Decimal, RoundingPolicy>>
+    createValidatorReader(const std::string& historicDataFilePath,
+                          const std::string& dataFileFormatStr,
+                          TimeFrame::Duration timeFrame,
+                          TradingVolume::VolumeUnit unitsOfVolume,
+                          const Decimal& tickValue,
+                          RoundingPolicy<Decimal> policy)
+    {
+      const std::string upperCaseFormatStr = boost::to_upper_copy(dataFileFormatStr);
+
+      if (upperCaseFormatStr == "PAL")
+        return std::make_shared<PALFormatCsvReader<Decimal, RoundingPolicy>>(
+          historicDataFilePath, timeFrame, unitsOfVolume, tickValue, std::move(policy));
+
+      if (upperCaseFormatStr == "TRADESTATION" ||
+          upperCaseFormatStr == "INTRADAY::TRADESTATION")
+        return std::make_shared<TradeStationFormatCsvReader<Decimal, RoundingPolicy>>(
+          historicDataFilePath, timeFrame, unitsOfVolume, tickValue, std::move(policy));
+
+      if (upperCaseFormatStr == "CSIEXTENDED")
+        return std::make_shared<CSIExtendedFuturesCsvReader<Decimal, RoundingPolicy>>(
+          historicDataFilePath, timeFrame, unitsOfVolume, tickValue, std::move(policy));
+
+      if (upperCaseFormatStr == "CSI")
+        return std::make_shared<CSIFuturesCsvReader<Decimal, RoundingPolicy>>(
+          historicDataFilePath, timeFrame, unitsOfVolume, tickValue, std::move(policy));
+
+      if (upperCaseFormatStr == "TRADESTATIONINDICATOR1")
+        return std::make_shared<TradeStationIndicator1CsvReader<Decimal, RoundingPolicy>>(
+          historicDataFilePath, timeFrame, unitsOfVolume, tickValue, std::move(policy));
+
+      throw ValidatorConfigurationException(
+        "Historic data file format " + dataFileFormatStr + " not recognized");
+    }
+
+    /// Symbol-aware historic-data load for the validator.
+    ///
+    /// Looks up SecurityAttributes for the ticker, selects the appropriate
+    /// rounding policy by asset class, constructs the format-specific
+    /// reader, runs readFile(), and returns the loaded OHLC series.
+    ///
+    /// Policy selection mirrors CsvReaderFactory::loadOhlcTimeSeriesForSymbol:
+    ///   - isEquitySecurity() == true  -> SplitAdjustedEquityRounding
+    ///   - isEquitySecurity() == false -> FuturesRounding
+    ///
+    /// There is no NoRounding fallback: the validator requires a registered
+    /// instrument, and getSecurityAttributes throws SecurityAttributesFactoryException
+    /// when the ticker is unknown. That exception propagates unchanged.
+    std::shared_ptr<OHLCTimeSeries<Decimal>>
+    loadHistoricDataFile(const std::string& tickerSymbol,
+                         const std::string& historicDataFilePath,
+                         const std::string& dataFileFormatStr,
+                         TimeFrame::Duration timeFrame)
+    {
+      auto attrs = getSecurityAttributes<Decimal>(tickerSymbol);
+
+      if (attrs->isEquitySecurity())
+      {
+        std::cout << "[Rounding] Using SplitAdjustedEquityRounding for symbol '"
+                  << tickerSymbol << "' (equity, tick from SecurityAttributes: "
+                  << attrs->getTick() << ")" << std::endl;
+
+        auto reader = createValidatorReader<SplitAdjustedEquityRounding>(
+          historicDataFilePath, dataFileFormatStr, timeFrame,
+          attrs->getVolumeUnits(), attrs->getTick(),
+          SplitAdjustedEquityRounding<Decimal>(attrs));
+        reader->readFile();
+        return reader->getTimeSeries();
+      }
+
+      std::cout << "[Rounding] Using FuturesRounding for symbol '"
+                << tickerSymbol << "' (non-equity, tick from SecurityAttributes: "
+                << attrs->getTick() << ")" << std::endl;
+
+      auto reader = createValidatorReader<FuturesRounding>(
+        historicDataFilePath, dataFileFormatStr, timeFrame,
+        attrs->getVolumeUnits(), attrs->getTick(),
+        FuturesRounding<Decimal>(attrs));
+      reader->readFile();
+      return reader->getTimeSeries();
+    }
+
+  } // anonymous namespace
+
+  // ---------------------------------------------------------------------------
+  // ValidatorConfigurationFileReader
+  // ---------------------------------------------------------------------------
+
+  ValidatorConfigurationFileReader::ValidatorConfigurationFileReader(const std::string& configurationFileName)
     : mConfigurationFileName(configurationFileName)
   {}
 
@@ -55,10 +160,10 @@ namespace mkc_timeseries
                     firstLineStr.find("IRPath") != std::string::npos &&
                     firstLineStr.find("DataPath") != std::string::npos);
     }
-    
+
     // Create the main CSV reader
     io::CSVReader<9> csvConfigFile(mConfigurationFileName.c_str());
-    
+
     if (hasHeader) {
         csvConfigFile.read_header(io::ignore_no_column, "Symbol", "IRPath", "DataPath","FileFormat","ISDateStart",
                      "ISDateEnd", "OOSDateStart", "OOSDateEnd", "TimeFrame");
@@ -81,21 +186,21 @@ namespace mkc_timeseries
     // Enforce format consistency - all dates must use the same format
     bool isInSamplePtimeFormat = (inSampleStartDate.length() > 8 || inSampleEndDate.length() > 8);
     bool isOosPtimeFormat = (oosStartDate.length() > 8 || oosEndDate.length() > 8);
-    
+
     // Check for format consistency
     if (isInSamplePtimeFormat != isOosPtimeFormat) {
         throw ValidatorConfigurationException("ValidatorConfigurationFileReader::readConfigurationFile - Date format inconsistency: all dates must use either YYYYMMDD or YYYYMMDDTHHMMSS format");
     }
-    
+
     // Check that within each date range, both dates use the same format
     if ((inSampleStartDate.length() > 8) != (inSampleEndDate.length() > 8)) {
         throw ValidatorConfigurationException("ValidatorConfigurationFileReader::readConfigurationFile - In-sample date format inconsistency: start and end dates must use the same format");
     }
-    
+
     if ((oosStartDate.length() > 8) != (oosEndDate.length() > 8)) {
         throw ValidatorConfigurationException("ValidatorConfigurationFileReader::readConfigurationFile - Out-of-sample date format inconsistency: start and end dates must use the same format");
     }
-    
+
     // NEW: Preserve ptime information when detected
     DateRange inSampleDates = [&]() {
         if (isInSamplePtimeFormat) {
@@ -136,30 +241,31 @@ namespace mkc_timeseries
       throw ValidatorConfigurationException("Historic data file path " +historicDataFilePath.string() +" does not exist");
 
 
-    
+
     TimeFrame::Duration backTestingTimeFrame = getTimeFrameFromString(timeFrameStr);
 
-    std::shared_ptr<TimeSeriesCsvReader<Decimal>> reader = getHistoricDataFileReader(tickerSymbol,
-    						     historicDataFilePathStr,
-    						     historicDataFormatStr,
-    						     backTestingTimeFrame);
+    // Load the historic data file with the appropriate rounding policy for
+    // the instrument's asset class. The reader is hidden inside this helper;
+    // we work with the OHLCTimeSeries directly from here on.
+    auto timeSeries = loadHistoricDataFile(tickerSymbol,
+                                           historicDataFilePathStr,
+                                           historicDataFormatStr,
+                                           backTestingTimeFrame);
 
-    reader->readFile();
-
-    auto security = SecurityFactory<Decimal>::createSecurity(tickerSymbol, reader->getTimeSeries());
+    auto security = SecurityFactory<Decimal>::createSecurity(tickerSymbol, timeSeries);
 
     // Validate that the in-sample start time is not too far before the time series start
-    boost::posix_time::ptime timeSeriesStartDateTime = reader->getTimeSeries()->getFirstDateTime();
+    boost::posix_time::ptime timeSeriesStartDateTime = timeSeries->getFirstDateTime();
     if (inSampleDates.getFirstDateTime() < timeSeriesStartDateTime)
       {
         boost::posix_time::time_duration timeBetween = timeSeriesStartDateTime - inSampleDates.getFirstDateTime();
-        
+
         // Calculate maximum allowed gap based on the time series interval
         boost::posix_time::time_duration maxAllowedGap;
-        if (backTestingTimeFrame == TimeFrame::INTRADAY && reader->getTimeSeries()->getNumEntries() >= 2) {
+        if (backTestingTimeFrame == TimeFrame::INTRADAY && timeSeries->getNumEntries() >= 2) {
             // For intraday data, use the actual interval and allow up to 10 intervals worth of gap
             try {
-                boost::posix_time::time_duration interval = reader->getTimeSeries()->getIntradayTimeFrameDuration();
+                boost::posix_time::time_duration interval = timeSeries->getIntradayTimeFrameDuration();
                 maxAllowedGap = interval * 10;  // Allow up to 10 intervals
             } catch (const std::exception&) {
                 // Fallback to 10 days if interval calculation fails
@@ -169,7 +275,7 @@ namespace mkc_timeseries
             // For EOD data or when interval can't be determined, use 10 days
             maxAllowedGap = boost::posix_time::hours(240);
         }
-        
+
         if (timeBetween > maxAllowedGap)
           {
             std::string inSampleDateStr = boost::posix_time::to_simple_string(inSampleDates.getFirstDateTime());
@@ -197,54 +303,4 @@ namespace mkc_timeseries
     return std::make_shared<ValidatorConfiguration<Decimal>>(security, system, inSampleDates, ooSampleDates);
   }
 
-  
-  static std::shared_ptr<TimeSeriesCsvReader<Decimal>>
-  getHistoricDataFileReader(const std::string& historicDataFilePath,
-			    const std::string& dataFileFormatStr,
-			    TimeFrame::Duration timeFrame,
-			    TradingVolume::VolumeUnit unitsOfVolume,
-			    const Decimal& tickValue)
-  {
-    std::string upperCaseFormatStr = boost::to_upper_copy(dataFileFormatStr);
-
-    if (upperCaseFormatStr == std::string("PAL"))
-      return std::make_shared<PALFormatCsvReader<Decimal>>(historicDataFilePath, timeFrame,
-							   unitsOfVolume, tickValue);
-    else if (upperCaseFormatStr == std::string("TRADESTATION"))
-            return std::make_shared<TradeStationFormatCsvReader<Decimal>>(historicDataFilePath, timeFrame,
-									  unitsOfVolume, tickValue);
-    else if (upperCaseFormatStr == std::string("INTRADAY::TRADESTATION"))
-            return std::make_shared<TradeStationFormatCsvReader<Decimal>>(historicDataFilePath, timeFrame,
-									  unitsOfVolume, tickValue);
-    else if (upperCaseFormatStr == std::string("CSIEXTENDED"))
-            return std::make_shared<CSIExtendedFuturesCsvReader<Decimal>>(historicDataFilePath, timeFrame,
-									  unitsOfVolume, tickValue);
-    else if (upperCaseFormatStr == std::string("CSI"))
-            return std::make_shared<CSIFuturesCsvReader<Decimal>>(historicDataFilePath, timeFrame,
-								  unitsOfVolume, tickValue);
-    else if (upperCaseFormatStr == std::string("TRADESTATIONINDICATOR1"))
-            return std::make_shared<TradeStationIndicator1CsvReader<Decimal>>(historicDataFilePath,
-									      timeFrame,
-									      unitsOfVolume,
-									      tickValue);
-
-    else
-      throw ValidatorConfigurationException("Historic data file format " +dataFileFormatStr +" not recognized");
-  }
-
-  static std::shared_ptr<TimeSeriesCsvReader<Decimal>>
-  getHistoricDataFileReader(const std::string& tickerSymbol,
-			    const std::string& historicDataFilePath,
-			    const std::string& dataFileFormatStr,
-			    TimeFrame::Duration timeFrame)
-  {
-    std::shared_ptr<SecurityAttributes<Decimal>> securityAttributes = getSecurityAttributes<Decimal> (tickerSymbol);
-
-    return getHistoricDataFileReader(historicDataFilePath,
-				     dataFileFormatStr,
-				     timeFrame,
-				     securityAttributes->getVolumeUnits(),
-				     securityAttributes->getTick());
-  }
-  
 }
