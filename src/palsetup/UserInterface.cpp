@@ -191,13 +191,13 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     // Display data file date range before asking for user input
     try {
         TimeSeriesProcessor tsProcessor;
-        auto reader = tsProcessor.createTimeSeriesReader(
-            fileType,
-            historicDataFileName,
-            securityTick,
-            mkc_timeseries::TimeFrame::DAILY); // Use default timeframe for preview
-        auto timeSeries = tsProcessor.loadTimeSeries(reader);
         
+        auto timeSeries = tsProcessor.loadTimeSeries(fileType,
+        historicDataFileName,
+        securityTick,
+        mkc_timeseries::TimeFrame::DAILY,   // default timeframe for preview
+        defaultTicker);
+
         if (timeSeries->getNumEntries() > 0) {
             auto firstDate = timeSeries->getFirstDate();
             auto lastDate = timeSeries->getLastDate();

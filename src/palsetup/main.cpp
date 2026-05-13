@@ -42,13 +42,12 @@ int main(int argc, char** argv)
       paths = dirManager.createDirectoryStructure(config);
     }
         
-    // 4. Load and analyze time series
-    auto reader = tsProcessor.createTimeSeriesReader(
-						     config.getFileType(), 
-						     config.getHistoricDataFileName(), 
-						     config.getSecurityTick(), 
-						     config.getTimeFrame());
-    auto timeSeries = tsProcessor.loadTimeSeries(reader);
+
+    auto timeSeries = tsProcessor.loadTimeSeries(config.getFileType(),
+    config.getHistoricDataFileName(),
+    config.getSecurityTick(),
+    config.getTimeFrame(),
+    config.getTickerSymbol());
         
     // Note: setup summary will be displayed after quantization-aware trim
     // so that split date ranges reflect the cleanStart index.

@@ -6,8 +6,9 @@
 //   - toString(CsvFileFormatType)
 //   - csvFileFormatFromString(std::string)
 //   - csvFileFormatFromInt(int)
-//   - createTimeSeriesCsvReader<Decimal>(...)   (factory: enum -> reader)
-//   - loadOhlcTimeSeries<Decimal>(...)          (one-shot load helper)
+//   - createTimeSeriesCsvReader<Decimal>(...)        (factory: enum -> reader)
+//   - loadOhlcTimeSeries<Decimal>(...)               (one-shot load helper)
+//   - loadOhlcTimeSeriesForSymbol<Decimal>(...)      (symbol-aware load helper)
 //
 // Suggested location:  libs/timeseries/test/CsvReaderFactoryTest.cpp
 //
@@ -20,6 +21,7 @@
 #include "TimeSeriesCsvReader.h"
 #include "TimeSeries.h"
 #include "TimeSeriesException.h"
+#include "TimeSeriesEntry.h"
 #include "DecimalConstants.h"
 #include "number.h"
 
@@ -27,6 +29,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -89,6 +92,18 @@ constexpr const char* kPalCsv =
     "20240102,100.00,105.00,99.00,104.00\n"
     "20240103,104.00,106.00,103.00,105.50\n"
     "20240104,105.50,107.00,104.50,106.00\n";
+
+// PAL file containing a dividend-adjustment artifact on 2001-10-18:
+//   low (9.29097400) > close (9.29097366)
+// This violates strict OHLC validation when read with NoRounding. With
+// SplitAdjustedEquityRounding, both values snap to 9.29 on the penny grid
+// and the validation passes. The flanking bars are clean and on-grid so
+// they exercise the no-op pass-through behavior of the policy.
+constexpr const char* kPalWithDividendArtifact =
+    "20011016,9.50,9.60,9.40,9.55\n"
+    "20011017,9.55,9.65,9.30,9.32\n"
+    "20011018,9.30097388,9.35097400,9.29097400,9.29097366\n"
+    "20011019,9.32,9.40,9.25,9.28\n";
 
 } // namespace
 
@@ -409,4 +424,226 @@ TEST_CASE("loadOhlcTimeSeries on PAL rejects INTRADAY timeframe",
             CsvFileFormatType::PAL, fixture.path(),
             TimeFrame::INTRADAY, TradingVolume::SHARES, tick),
         std::runtime_error);
+}
+
+// ===========================================================================
+// loadOhlcTimeSeriesForSymbol
+//
+// The symbol-aware convenience does a SecurityAttributesFactory lookup and
+// dispatches by asset class:
+//   - Registered equity     -> SplitAdjustedEquityRounding
+//   - Registered non-equity -> FuturesRounding
+//   - Not registered        -> NoRounding (default)
+//
+// Lower-level coverage of the policy's snapping math lives in
+// SecurityAttributesAwareRoundingTest.cpp; reader-level coverage of policy
+// plumbing lives in TimeSeriesCsvReaderPolicyTest.cpp.
+// ===========================================================================
+
+TEST_CASE("loadOhlcTimeSeriesForSymbol applies SplitAdjustedEquityRounding for a registered equity symbol",
+          "[CsvReaderFactory][loadForSymbol][equity]")
+{
+    // QQQ is pre-registered as an ETF in SecurityAttributesFactory. ETFs
+    // inherit from EquitySecurityAttributes so isEquitySecurity() returns
+    // true and the factory selects the equity branch. The file's 2001-10-18
+    // bar has a dividend-adjustment artifact (low > close at sub-cent
+    // precision) that would throw TimeSeriesEntryException without
+    // symbol-aware rounding.
+    const Num tick = DecimalConstants<Num>::EquityTick;
+    ScratchFile fixture(kPalWithDividendArtifact);
+
+    auto series = loadOhlcTimeSeriesForSymbol<Num>(
+        CsvFileFormatType::PAL, fixture.path(),
+        TimeFrame::DAILY, TradingVolume::SHARES, tick,
+        "QQQ");
+
+    REQUIRE(series);
+    CHECK(series->getNumEntries() == 4u);
+
+    SECTION("clean bars on the penny grid pass through unchanged") {
+        // 2001-10-16 is already on the penny grid -- policy is a no-op.
+        auto it = series->beginSortedAccess();
+        REQUIRE(it->getDateValue() == boost::gregorian::date(2001, 10, 16));
+        CHECK(it->getOpenValue()  == num::fromString<Num>("9.50"));
+        CHECK(it->getHighValue()  == num::fromString<Num>("9.60"));
+        CHECK(it->getLowValue()   == num::fromString<Num>("9.40"));
+        CHECK(it->getCloseValue() == num::fromString<Num>("9.55"));
+    }
+
+    SECTION("artifact bar is snapped so low == close on the penny grid") {
+        auto it = series->beginSortedAccess();
+        std::advance(it, 2);
+        REQUIRE(it->getDateValue() == boost::gregorian::date(2001, 10, 18));
+        CHECK(it->getOpenValue()   == num::fromString<Num>("9.30"));
+        CHECK(it->getHighValue()   == num::fromString<Num>("9.35"));
+        CHECK(it->getLowValue()    == num::fromString<Num>("9.29"));
+        CHECK(it->getCloseValue()  == num::fromString<Num>("9.29"));
+        CHECK(it->getLowValue() == it->getCloseValue());
+    }
+}
+
+TEST_CASE("loadOhlcTimeSeriesForSymbol applies FuturesRounding for a registered futures symbol",
+          "[CsvReaderFactory][loadForSymbol][futures]")
+{
+    // @ES (E-mini S&P 500) is registered as a futures contract with tick 0.25.
+    // FuturesSecurityAttributes::isEquitySecurity() returns false, so the
+    // factory selects the FuturesRounding branch. For futures, the policy
+    // skips both the historical fraction widening and Rule 612 sub-penny
+    // logic and snaps directly to the tick from SecurityAttributes.
+    const Num tick = num::fromString<Num>("0.25");
+
+    SECTION("modern date: snaps to the 0.25 futures tick") {
+        // 4350.10 / 0.25 = 17400.4, rem = 0.10 < tickDiv2 (0.125) -> 4350.00.
+        const std::string csv = "20240102,4350.10,4350.50,4350.00,4350.25\n";
+        ScratchFile fixture(csv);
+
+        auto series = loadOhlcTimeSeriesForSymbol<Num>(
+            CsvFileFormatType::PAL, fixture.path(),
+            TimeFrame::DAILY, TradingVolume::CONTRACTS, tick,
+            "@ES");
+
+        REQUIRE(series);
+        REQUIRE(series->getNumEntries() == 1u);
+
+        auto it = series->beginSortedAccess();
+        CHECK(it->getDateValue()  == boost::gregorian::date(2024, 1, 2));
+        CHECK(it->getOpenValue()  == num::fromString<Num>("4350.00"));
+        CHECK(it->getHighValue()  == num::fromString<Num>("4350.50"));
+        CHECK(it->getLowValue()   == num::fromString<Num>("4350.00"));
+        CHECK(it->getCloseValue() == num::fromString<Num>("4350.25"));
+    }
+
+    SECTION("pre-2001 date: equity fraction widening does NOT leak through") {
+        // 1998-08-15 falls in the 1/16 equity-fraction era. This is the key
+        // correctness signal for the equity-vs-non-equity dispatch:
+        //   - With FuturesRounding (correct):  1100.10 -> 1100.00 (tick 0.25)
+        //   - With equity 1/16 leak (incorrect): 1100.10 -> 1100.125 (tick 0.0625)
+        // The assertions verify the futures path was taken.
+        const std::string csv = "19980815,1100.10,1100.50,1099.75,1100.00\n";
+        ScratchFile fixture(csv);
+
+        auto series = loadOhlcTimeSeriesForSymbol<Num>(
+            CsvFileFormatType::PAL, fixture.path(),
+            TimeFrame::DAILY, TradingVolume::CONTRACTS, tick,
+            "@ES");
+
+        REQUIRE(series);
+        REQUIRE(series->getNumEntries() == 1u);
+
+        auto it = series->beginSortedAccess();
+        CHECK(it->getDateValue()  == boost::gregorian::date(1998, 8, 15));
+
+        // Positive assertion: futures-tick snap took effect.
+        CHECK(it->getOpenValue()  == num::fromString<Num>("1100.00"));
+        // Negative assertion: equity 1/16 fraction widening did NOT leak.
+        CHECK(it->getOpenValue() != num::fromString<Num>("1100.125"));
+
+        CHECK(it->getHighValue()  == num::fromString<Num>("1100.50"));
+        CHECK(it->getLowValue()   == num::fromString<Num>("1099.75"));
+        CHECK(it->getCloseValue() == num::fromString<Num>("1100.00"));
+    }
+}
+
+TEST_CASE("loadOhlcTimeSeriesForSymbol falls back to NoRounding for an unregistered symbol",
+          "[CsvReaderFactory][loadForSymbol]")
+{
+    const Num tick = DecimalConstants<Num>::EquityTick;
+    // A symbol that is almost certainly not registered in the factory.
+    const std::string unregistered = "ZZZ_NOT_A_REAL_SYMBOL_XYZ";
+
+    SECTION("clean data loads with raw prices preserved") {
+        ScratchFile fixture(kPalCsv);
+
+        auto series = loadOhlcTimeSeriesForSymbol<Num>(
+            CsvFileFormatType::PAL, fixture.path(),
+            TimeFrame::DAILY, TradingVolume::SHARES, tick,
+            unregistered);
+
+        REQUIRE(series);
+        CHECK(series->getNumEntries() == 3u);
+
+        auto it = series->beginSortedAccess();
+        CHECK(it->getOpenValue()  == num::fromString<Num>("100.00"));
+        CHECK(it->getHighValue()  == num::fromString<Num>("105.00"));
+        CHECK(it->getLowValue()   == num::fromString<Num>("99.00"));
+        CHECK(it->getCloseValue() == num::fromString<Num>("104.00"));
+    }
+
+    SECTION("artifact data throws because no rounding policy is applied") {
+        // The fallback NoRounding cannot rescue dividend-adjustment artifacts.
+        // The strict OHLC validation rejects the 2001-10-18 bar.
+        ScratchFile fixture(kPalWithDividendArtifact);
+
+        CHECK_THROWS_AS(
+            loadOhlcTimeSeriesForSymbol<Num>(
+                CsvFileFormatType::PAL, fixture.path(),
+                TimeFrame::DAILY, TradingVolume::SHARES, tick,
+                unregistered),
+            TimeSeriesEntryException);
+    }
+
+    SECTION("empty symbol string behaves the same as an unregistered symbol") {
+        // An empty symbol can't match any registered key, so the function
+        // takes the same fallback branch as an unknown symbol.
+        ScratchFile fixture(kPalCsv);
+
+        auto series = loadOhlcTimeSeriesForSymbol<Num>(
+            CsvFileFormatType::PAL, fixture.path(),
+            TimeFrame::DAILY, TradingVolume::SHARES, tick,
+            "");
+
+        REQUIRE(series);
+        CHECK(series->getNumEntries() == 3u);
+    }
+}
+
+TEST_CASE("loadOhlcTimeSeriesForSymbol propagates parse-time errors",
+          "[CsvReaderFactory][loadForSymbol][error]")
+{
+    const Num tick = DecimalConstants<Num>::EquityTick;
+
+    SECTION("nonexistent file -> std::runtime_error from base ctor") {
+        const std::string nonexistent =
+            (fs::temp_directory_path() / "csvfactory_load_for_symbol_nope.csv").string();
+        REQUIRE_FALSE(fs::exists(nonexistent));
+
+        CHECK_THROWS_AS(
+            loadOhlcTimeSeriesForSymbol<Num>(
+                CsvFileFormatType::PAL, nonexistent,
+                TimeFrame::DAILY, TradingVolume::SHARES, tick,
+                "QQQ"),
+            std::runtime_error);
+    }
+
+    SECTION("duplicate timestamps -> TimeSeriesException (policy does not suppress it)") {
+        // Symbol-aware rounding operates on prices, not on entry uniqueness;
+        // duplicate timestamps must still propagate as TimeSeriesException.
+        const std::string dupes =
+            "20240102,100.00,105.00,99.00,104.00\n"
+            "20240102,100.00,105.00,99.00,104.00\n";
+        ScratchFile fixture(dupes);
+
+        CHECK_THROWS_AS(
+            loadOhlcTimeSeriesForSymbol<Num>(
+                CsvFileFormatType::PAL, fixture.path(),
+                TimeFrame::DAILY, TradingVolume::SHARES, tick,
+                "QQQ"),
+            TimeSeriesException);
+    }
+
+    SECTION("genuinely invalid OHLC (beyond tolerance) -> TimeSeriesEntryException") {
+        // High=90 is far below low=95 -- this is not a sub-cent rounding
+        // artifact, it's a genuine data error. Even with QQQ's rounding policy
+        // active, the strict OHLC validation rejects the bar.
+        const std::string bad =
+            "20240102,92.00,90.00,95.00,93.00\n";
+        ScratchFile fixture(bad);
+
+        CHECK_THROWS_AS(
+            loadOhlcTimeSeriesForSymbol<Num>(
+                CsvFileFormatType::PAL, fixture.path(),
+                TimeFrame::DAILY, TradingVolume::SHARES, tick,
+                "QQQ"),
+            TimeSeriesEntryException);
+    }
 }
