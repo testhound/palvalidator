@@ -14,20 +14,32 @@ using Num = num::DefaultNumber;
 
 /**
  * @brief Configuration for quantization-aware clean start detection
+ *
+ * The clean-start search applies four window-level quality criteria:
+ *   - maxRelTick:           tick/median price ratio not too coarse
+ *   - maxZeroFrac:          fraction of close-to-close moves below one tick
+ *   - minUniqueLevels:      enough distinct quantized price levels visited
+ *   - maxDegenerateBarFrac: fraction of bars with collapsed intra-bar range (H==L)
+ *
+ * The fourth metric is OHLC-aware and detects single-print / thin-trading bars
+ * that the close-only metrics cannot see. Most effective once OHL fields have
+ * been snapped to the correct historical tick grid upstream.
  */
 class CleanStartConfig {
 public:
-    CleanStartConfig(int windowBars = 252, 
+    CleanStartConfig(int windowBars = 252,
                     int stabilityBufferBars = 60,
                     double maxRelTick = 0.005,
                     double maxZeroFrac = 0.30,
-                    int minUniqueLevels = 120,
+                    int minUniqueLevels = 60,
+                    double maxDegenerateBarFrac = 0.05,
                     int intradayMinutesPerBar = 0)
         : windowBars_(windowBars)
         , stabilityBufferBars_(stabilityBufferBars)
         , maxRelTick_(maxRelTick)
         , maxZeroFrac_(maxZeroFrac)
         , minUniqueLevels_(minUniqueLevels)
+        , maxDegenerateBarFrac_(maxDegenerateBarFrac)
         , intradayMinutesPerBar_(intradayMinutesPerBar) {}
     
     // Getters
@@ -36,6 +48,7 @@ public:
     double getMaxRelTick() const { return maxRelTick_; }
     double getMaxZeroFrac() const { return maxZeroFrac_; }
     int getMinUniqueLevels() const { return minUniqueLevels_; }
+    double getMaxDegenerateBarFrac() const { return maxDegenerateBarFrac_; }
     int getIntradayMinutesPerBar() const { return intradayMinutesPerBar_; }
     
     // Modification methods (for timeframe-specific adjustments)
@@ -47,6 +60,7 @@ private:
     double maxRelTick_;
     double maxZeroFrac_;
     int minUniqueLevels_;
+    double maxDegenerateBarFrac_;
     int intradayMinutesPerBar_;
 };
 
@@ -55,15 +69,17 @@ private:
  */
 class CleanStartResult {
 public:
-    CleanStartResult(size_t startIndex = 0, 
-                    double tick = 0.01, 
-                    double relTick = 0.0, 
-                    double zeroFrac = 0.0, 
+    CleanStartResult(size_t startIndex = 0,
+                    double tick = 0.01,
+                    double relTick = 0.0,
+                    double zeroFrac = 0.0,
+                    double degenerateBarFrac = 0.0,
                     bool found = false)
         : startIndex_(startIndex)
         , tick_(tick)
         , relTick_(relTick)
         , zeroFrac_(zeroFrac)
+        , degenerateBarFrac_(degenerateBarFrac)
         , found_(found) {}
     
     // Getters
@@ -71,6 +87,7 @@ public:
     double getTick() const { return tick_; }
     double getRelTick() const { return relTick_; }
     double getZeroFrac() const { return zeroFrac_; }
+    double getDegenerateBarFrac() const { return degenerateBarFrac_; }
     bool isFound() const { return found_; }
 
 private:
@@ -78,6 +95,7 @@ private:
     double tick_;
     double relTick_;
     double zeroFrac_;
+    double degenerateBarFrac_;
     bool found_;
 };
 
