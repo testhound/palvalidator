@@ -24,6 +24,7 @@
 #include "OrderType.h"  // NEW: For order type tracking in positions
 // Ensure ptime and getDefaultBarTime are available
 #include "TimeSeriesEntry.h" // For OHLCTimeSeriesEntry, ptime, getDefaultBarTime
+#include "PriceTickPolicies.h"
 
 namespace mkc_timeseries
 {
@@ -43,116 +44,6 @@ namespace mkc_timeseries
       {}
 
     ~StrategyBrokerException() {}
-  };
-
-  // ---------------------------------------------------------------------------
-  // Policy types for execution tick adjustment (header-only, zero runtime cost)
-  // ---------------------------------------------------------------------------
-
-  /**
-   * @brief No-op fractional policy (default).
-   * Leaves the tick unchanged.
-   */
-  template <class Decimal>
-  struct NoFractions {
-    static Decimal apply(const boost::gregorian::date&,
-                         const std::shared_ptr<SecurityAttributes<Decimal>>&,
-                         Decimal tickIn) {
-      return tickIn;
-    }
-  };
-
-  /**
-   * @brief NYSE-style pre-2001 fractional grid.
-   * - < 1997-06-01 : 1/8
-   * - < 2001-04-09 : 1/16
-   * - >= 2001-04-09: decimal ticks
-   * Applies only to equities.
-   */
-  template <class Decimal>
-  struct NysePre2001Fractions {
-    static Decimal apply(const boost::gregorian::date& d,
-                         const std::shared_ptr<SecurityAttributes<Decimal>>& attrs,
-                         Decimal tickIn)
-    {
-      if (!attrs || !attrs->isEquitySecurity())
-	return tickIn;
-
-      using boost::gregorian::date;
-
-      const date cut_1_8  (1997, 6, 1);
-      const date cut_1_16 (2001, 4, 9);
-      const Decimal eighth    = num::fromString<Decimal>("0.125");
-      const Decimal sixteenth = num::fromString<Decimal>("0.0625");
-
-      if (d < cut_1_8)
-	return std::max(tickIn, eighth);
-
-      if (d < cut_1_16)
-	return std::max(tickIn, sixteenth);
-
-      return tickIn;
-    }
-  };
-
-  /**
-   * @brief SEC Rule 612 sub-penny policy.
-   *
-   * If PricesAreSplitAdjusted==true (typical for adjusted historical series),
-   * sub-pennies for < $1 are DISABLED (to avoid spurious sub-$1 from split adjustments).
-   * If PricesAreSplitAdjusted==false (unadjusted quotes), allows $0.0001 when refPrice < $1.
-   * Always enforces a minimum of $0.01 for refPrice >= $1 for equities.
-   * 
-   * You not want Rule612SubPenny to modify the tick if prices are split adjusted because with
-   * split-adjusted histories the number you see on a given day is not the price traders actually
-   * quoted that day. A $50 stock in 2000 may appear as $0.25 after later splits. If we blindly
-   * apply Rule 612 (“< $1 may quote in $0.0001”) to that adjusted $0.25, we’d allow sub-penny
-   * orders that were impossible in the real market, biasing fills and P&L.
-   *
-   * Why sub-pennies + split-adjusted prices is risky
-   *
-   * False <$1 triggers. Split adjustment can push historic prices below $1 even when the contemporaneous price
-   * was $10, $50, etc. Treating those as sub-$1 will:
-   *
-   * let you place tighter stops/targets,
-   *
-   * round to a finer grid ($0.0001) than the market allowed,
-   *
-   * create optimistic, non-realistic fills.
-   *
-   * Historical rules mismatch. Before 2001 you had fractions (1/8, 1/16 …), later cents,
-   * and only much later (Rule 612) sub-pennies for true <$1 quotes. Split-adjusted levels
-   * blur those regime boundaries.
-   *
-   * Conservative vs optimistic bias. Using coarser ticks than reality (e.g., always $0.01)
-   * is conservative (harder to fill); using finer ticks than reality (allowing $0.0001 due
-   * to artificial < $1) is optimistic (easier to fill). For backtests, we’d rather avoid the
-   * ptimistic error.
-   */
-  template <class Decimal, bool PricesAreSplitAdjusted = true>
-  struct Rule612SubPenny {
-    static Decimal apply(const Decimal& refPrice,
-                         const std::shared_ptr<SecurityAttributes<Decimal>>& attrs,
-                         Decimal tickIn) {
-      if (!attrs || !attrs->isEquitySecurity())
-	return tickIn;
-
-      const Decimal one   = DecimalConstants<Decimal>::DecimalOne;
-      const Decimal cent  = DecimalConstants<Decimal>::EquityTick;        // 0.01
-      const Decimal subp  = num::fromString<Decimal>("0.0001");
-
-      // ≥ $1: at least a cent
-      Decimal tick = std::max(tickIn, cent);
-
-      // < $1: only enable sub-pennies if NOT split-adjusted
-      if constexpr (!PricesAreSplitAdjusted)
-	{
-	  if (refPrice < one)
-	    tick = std::min(tick, subp);
-	}
-
-      return tick;
-    }
   };
 
   /**
