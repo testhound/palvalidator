@@ -154,6 +154,35 @@ double QuantizationAnalyzer::calculateDegenerateBarFraction(const std::vector<do
     return (valid > 0) ? static_cast<double>(degenerate) / valid : 1.0;
 }
 
+double QuantizationAnalyzer::calculateLowVolumeBarFraction(const std::vector<double>& window_volumes,
+                                                           double referenceVolume,
+                                                           double thresholdFraction) {
+    // Disable the metric when the reference volume cannot be measured. Returning
+    // 0.0 ensures the caller's "fraction <= maxFrac" check always passes, so
+    // other metrics drive the trim decision. Applies to series without usable
+    // volume data.
+    if (!std::isfinite(referenceVolume) || referenceVolume <= 0.0)
+        return 0.0;
+
+    // Empty window: treat as fully low-volume to fail any positive threshold.
+    if (window_volumes.empty())
+        return 1.0;
+
+    const double threshold = referenceVolume * thresholdFraction;
+
+    int low_count = 0;
+    int valid     = 0;
+    for (double v : window_volumes) {
+        if (std::isfinite(v) && v >= 0.0) {
+            if (v < threshold) ++low_count;
+            ++valid;
+        }
+    }
+
+    // No valid entries: conservative failure.
+    return (valid > 0) ? static_cast<double>(low_count) / valid : 1.0;
+}
+
 int QuantizationAnalyzer::computeIntradayBarsPerDay(int minutesPerBar) {
     if (minutesPerBar <= 0)
         return 390; // assume 1-min if unknown

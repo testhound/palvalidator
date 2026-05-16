@@ -15,15 +15,33 @@ using Num = num::DefaultNumber;
 /**
  * @brief Configuration for quantization-aware clean start detection
  *
- * The clean-start search applies four window-level quality criteria:
- *   - maxRelTick:           tick/median price ratio not too coarse
- *   - maxZeroFrac:          fraction of close-to-close moves below one tick
- *   - minUniqueLevels:      enough distinct quantized price levels visited
- *   - maxDegenerateBarFrac: fraction of bars with collapsed intra-bar range (H==L)
+ * The clean-start search applies five window-level quality criteria:
+ *   - maxRelTick:             tick/median price ratio not too coarse
+ *   - maxZeroFrac:            fraction of close-to-close moves below one tick
+ *   - minUniqueLevels:        enough distinct quantized price levels visited
+ *   - maxDegenerateBarFrac:   fraction of bars with collapsed intra-bar range (H==L)
+ *   - maxLowVolumeBarFrac:    fraction of bars whose volume falls below
+ *                             minRelativeVolumeFloor x recent-period median volume
  *
- * The fourth metric is OHLC-aware and detects single-print / thin-trading bars
- * that the close-only metrics cannot see. Most effective once OHL fields have
- * been snapped to the correct historical tick grid upstream.
+ * The fourth and fifth metrics detect different forms of thin-trading pathology
+ * that the close-only relTick/zeroFrac/uniqueLevels cannot see. They use
+ * frequency thresholds (rather than min/max checks) so that isolated outliers
+ * in otherwise-mature data are tolerated, while clustered violations correctly
+ * indicate a regime that is not yet representative of the symbol's mature
+ * trading character.
+ *
+ * For the volume metric specifically, minRelativeVolumeFloor sets the per-bar
+ * threshold (a fraction of the recent windowBars median volume), and
+ * maxLowVolumeBarFrac caps how many bars in the window are allowed below that
+ * threshold. With the defaults of 0.001 and 0.005, a bar counts as "low volume"
+ * if it is below 0.1% of the symbol's recent median, and at most ~1 such bar
+ * per 200 is tolerated. Symbols whose early history shows systematic
+ * sub-threshold trading (clustered low-volume bars) are trimmed past that
+ * period; symbols whose early history is mostly mature with rare outliers
+ * (one quiet day per year, say) keep that early history.
+ *
+ * Most effective once OHL fields have been snapped to the correct historical
+ * tick grid upstream.
  */
 class CleanStartConfig {
 public:
@@ -33,6 +51,8 @@ public:
                     double maxZeroFrac = 0.30,
                     int minUniqueLevels = 60,
                     double maxDegenerateBarFrac = 0.05,
+                    double minRelativeVolumeFloor = 0.001,
+                    double maxLowVolumeBarFrac = 0.005,
                     int intradayMinutesPerBar = 0)
         : windowBars_(windowBars)
         , stabilityBufferBars_(stabilityBufferBars)
@@ -40,6 +60,8 @@ public:
         , maxZeroFrac_(maxZeroFrac)
         , minUniqueLevels_(minUniqueLevels)
         , maxDegenerateBarFrac_(maxDegenerateBarFrac)
+        , minRelativeVolumeFloor_(minRelativeVolumeFloor)
+        , maxLowVolumeBarFrac_(maxLowVolumeBarFrac)
         , intradayMinutesPerBar_(intradayMinutesPerBar) {}
     
     // Getters
@@ -49,6 +71,8 @@ public:
     double getMaxZeroFrac() const { return maxZeroFrac_; }
     int getMinUniqueLevels() const { return minUniqueLevels_; }
     double getMaxDegenerateBarFrac() const { return maxDegenerateBarFrac_; }
+    double getMinRelativeVolumeFloor() const { return minRelativeVolumeFloor_; }
+    double getMaxLowVolumeBarFrac() const { return maxLowVolumeBarFrac_; }
     int getIntradayMinutesPerBar() const { return intradayMinutesPerBar_; }
     
     // Modification methods (for timeframe-specific adjustments)
@@ -61,6 +85,8 @@ private:
     double maxZeroFrac_;
     int minUniqueLevels_;
     double maxDegenerateBarFrac_;
+    double minRelativeVolumeFloor_;
+    double maxLowVolumeBarFrac_;
     int intradayMinutesPerBar_;
 };
 
@@ -74,12 +100,14 @@ public:
                     double relTick = 0.0,
                     double zeroFrac = 0.0,
                     double degenerateBarFrac = 0.0,
+                    double lowVolumeBarFrac = 0.0,
                     bool found = false)
         : startIndex_(startIndex)
         , tick_(tick)
         , relTick_(relTick)
         , zeroFrac_(zeroFrac)
         , degenerateBarFrac_(degenerateBarFrac)
+        , lowVolumeBarFrac_(lowVolumeBarFrac)
         , found_(found) {}
     
     // Getters
@@ -88,6 +116,7 @@ public:
     double getRelTick() const { return relTick_; }
     double getZeroFrac() const { return zeroFrac_; }
     double getDegenerateBarFrac() const { return degenerateBarFrac_; }
+    double getLowVolumeBarFrac() const { return lowVolumeBarFrac_; }
     bool isFound() const { return found_; }
 
 private:
@@ -96,6 +125,7 @@ private:
     double relTick_;
     double zeroFrac_;
     double degenerateBarFrac_;
+    double lowVolumeBarFrac_;
     bool found_;
 };
 

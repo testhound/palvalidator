@@ -31,16 +31,34 @@ public:
      * @brief Finds a suitable starting index for a time series to mitigate
      *        data quantization issues AND thin early-trading pathologies.
      *
-     * Applies four window-level quality criteria:
+     * Applies five window-level quality criteria:
      *   1. relTick           - tick / median price ratio not too coarse
      *   2. zeroFrac          - not too many close-to-close moves below one tick
      *   3. uniqueLevels      - enough distinct price levels visited
      *   4. degenerateBarFrac - not too many bars with collapsed intra-bar range (H==L)
+     *   5. lowVolumeBarFrac  - not too many bars with volume below
+     *                          minRelativeVolumeFloor x recent-period median volume
      *
-     * The fourth metric is OHLC-aware and detects single-print / thin-trading bars
-     * that the close-only metrics cannot see. Most effective once OHL fields have
-     * been snapped to the correct historical tick grid upstream (e.g., via the
-     * SecurityAttributesAwareRounding policy on CSV read).
+     * Metrics 4 and 5 detect frequency-based thin-trading pathologies that the
+     * close-only metrics cannot see. By using frequency (rather than strict
+     * min/max checks), they correctly distinguish two failure modes:
+     *
+     *  - Systematic immaturity: many sub-threshold bars clustered together,
+     *    indicating the symbol has not yet reached its mature trading regime.
+     *    Metric fires and trim pushes past the affected region.
+     *  - Isolated outliers: one or two sub-threshold bars in an otherwise-clean
+     *    window, indicating mid-life quiet days within a mature regime.
+     *    Metric tolerates these.
+     *
+     * The reference volume for metric 5 is the median of the last windowBars
+     * (typically 252) volumes of the full series - the symbol's mature trading
+     * baseline. minRelativeVolumeFloor defines the per-bar threshold as a
+     * fraction of that reference; maxLowVolumeBarFrac caps how many bars are
+     * allowed below the threshold.
+     *
+     * Most effective once OHL fields have been snapped to the correct historical
+     * tick grid upstream (e.g., via the SecurityAttributesAwareRounding policy
+     * on CSV read).
      */
     template <typename Decimal>
     CleanStartResult findCleanStartIndex(const mkc_timeseries::OHLCTimeSeries<Decimal>& series,
@@ -108,6 +126,34 @@ private:
     double calculateDegenerateBarFraction(const std::vector<double>& window_highs,
                                           const std::vector<double>& window_lows,
                                           double tick);
+
+    /**
+     * @brief Computes the fraction of bars in a window with volume below a
+     *        threshold expressed as a fraction of a reference volume.
+     *
+     * For each bar in window_volumes, counts it as "low volume" if
+     *   bar.volume < thresholdFraction * referenceVolume
+     * and returns the count divided by the number of valid bars.
+     *
+     * The caller compares the result against maxLowVolumeBarFrac. This frequency
+     * formulation tolerates rare outliers in otherwise-mature data while still
+     * firing on systematically thin regions where sub-threshold bars cluster.
+     *
+     * The reference volume is typically the median of the symbol's last
+     * windowBars volumes - its mature trading baseline. Computed once before
+     * the sliding window loop and passed in.
+     *
+     * Edge cases:
+     *  - Non-finite or non-positive referenceVolume: returns 0.0, which
+     *    effectively disables the metric. Used for series without usable
+     *    volume data.
+     *  - Empty window: returns 1.0 (all bars are "low" by vacuous truth),
+     *    failing any positive threshold.
+     *  - No valid (finite, non-negative) entries: returns 1.0, conservative.
+     */
+    double calculateLowVolumeBarFraction(const std::vector<double>& window_volumes,
+                                         double referenceVolume,
+                                         double thresholdFraction);
     
     /**
      * @brief Computes intraday bars per day based on minutes per bar.
@@ -150,31 +196,63 @@ CleanStartResult QuantizationAnalyzer::findCleanStartIndex(const mkc_timeseries:
     // Create adjusted config using the determined window parameters
     // This matches the original behavior: cfg.windowBars = params.windowBars
     CleanStartConfig adjustedCfg(
-        params.getWindowBars(),           // windowBars from params
-        params.getStabilityBufferBars(),  // stabilityBufferBars from params
-        cfg.getMaxRelTick(),              // keep original maxRelTick
-        cfg.getMaxZeroFrac(),             // keep original maxZeroFrac
-        cfg.getMinUniqueLevels(),         // keep original minUniqueLevels
-        cfg.getMaxDegenerateBarFrac(),    // keep original maxDegenerateBarFrac
-        cfg.getIntradayMinutesPerBar()    // keep original intradayMinutesPerBar
+        params.getWindowBars(),               // windowBars from params
+        params.getStabilityBufferBars(),      // stabilityBufferBars from params
+        cfg.getMaxRelTick(),                  // keep original maxRelTick
+        cfg.getMaxZeroFrac(),                 // keep original maxZeroFrac
+        cfg.getMinUniqueLevels(),             // keep original minUniqueLevels
+        cfg.getMaxDegenerateBarFrac(),        // keep original maxDegenerateBarFrac
+        cfg.getMinRelativeVolumeFloor(),      // keep original minRelativeVolumeFloor
+        cfg.getMaxLowVolumeBarFrac(),         // keep original maxLowVolumeBarFrac
+        cfg.getIntradayMinutesPerBar()        // keep original intradayMinutesPerBar
     );
     
     if (n < static_cast<size_t>(adjustedCfg.getWindowBars())) {
-        return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, false);
+        return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, 0.0, false);
     }
     
-    // Extract close, high, and low series into separate vectors for efficient slicing
-    std::vector<double> all_closes, all_highs, all_lows;
+    // Extract close, high, low, and volume series into separate vectors for efficient slicing.
+    // OHLCTimeSeriesEntry exposes getVolumeValue() returning a const Decimal& (parallel to
+    // getCloseValue / getHighValue / getLowValue), so the .getAsDouble() conversion matches
+    // the rest of the OHLC extraction.
+    std::vector<double> all_closes, all_highs, all_lows, all_volumes;
     all_closes.reserve(n);
     all_highs.reserve(n);
     all_lows.reserve(n);
+    all_volumes.reserve(n);
     for (const auto& entry : entries) {
         all_closes.push_back(entry.getCloseValue().getAsDouble());
         all_highs.push_back(entry.getHighValue().getAsDouble());
         all_lows.push_back(entry.getLowValue().getAsDouble());
+        all_volumes.push_back(entry.getVolumeValue().getAsDouble());
     }
 
     const size_t W = static_cast<size_t>(adjustedCfg.getWindowBars());
+
+    // Compute reference volume from the most recent W bars of the full series.
+    // This anchors the volume-floor threshold to the symbol's mature trading
+    // regime. Computed once before the sliding loop.
+    double referenceVolume = 0.0;
+    {
+        const size_t refStart = (n > W) ? (n - W) : 0;
+        std::vector<double> refVolumes;
+        refVolumes.reserve(n - refStart);
+        for (size_t i = refStart; i < n; ++i) {
+            const double v = all_volumes[i];
+            if (std::isfinite(v) && v >= 0.0)
+                refVolumes.push_back(v);
+        }
+        if (!refVolumes.empty()) {
+            const size_t m = refVolumes.size() / 2;
+            std::nth_element(refVolumes.begin(), refVolumes.begin() + m, refVolumes.end());
+            referenceVolume = refVolumes[m];
+            if ((refVolumes.size() % 2) == 0) {
+                const double prev_max = *std::max_element(refVolumes.begin(),
+                                                          refVolumes.begin() + m);
+                referenceVolume = 0.5 * (referenceVolume + prev_max);
+            }
+        }
+    }
 
     // Slide a window across the data and test each for "cleanliness"
     for (size_t L = 0, R = W - 1; R < n; ++L, ++R) {
@@ -196,30 +274,36 @@ CleanStartResult QuantizationAnalyzer::findCleanStartIndex(const mkc_timeseries:
 	  }
         
         // Materialize window slices for the per-window helpers
-        std::vector<double> window_prices(first, last);
-        std::vector<double> window_highs(all_highs.cbegin() + L, all_highs.cbegin() + R + 1);
-        std::vector<double> window_lows (all_lows.cbegin()  + L, all_lows.cbegin()  + R + 1);
+        std::vector<double> window_prices (first, last);
+        std::vector<double> window_highs  (all_highs.cbegin()   + L, all_highs.cbegin()   + R + 1);
+        std::vector<double> window_lows   (all_lows.cbegin()    + L, all_lows.cbegin()    + R + 1);
+        std::vector<double> window_volumes(all_volumes.cbegin() + L, all_volumes.cbegin() + R + 1);
 
-        // 2. Calculate the four quality metrics
-        const double relTick      = calculateRelativeTick(window_prices, winTick);
-        const double zeroFrac     = calculateZeroReturnFraction(window_prices, winTick);
-        const size_t uniqueLevels = countUniquePriceLevels(window_prices, winTick);
-        const double degenFrac    = calculateDegenerateBarFraction(window_highs, window_lows, winTick);
+        // 2. Calculate the five quality metrics
+        const double relTick          = calculateRelativeTick(window_prices, winTick);
+        const double zeroFrac         = calculateZeroReturnFraction(window_prices, winTick);
+        const size_t uniqueLevels     = countUniquePriceLevels(window_prices, winTick);
+        const double degenFrac        = calculateDegenerateBarFraction(window_highs, window_lows, winTick);
+        const double lowVolumeFrac    = calculateLowVolumeBarFraction(window_volumes,
+                                                                      referenceVolume,
+                                                                      adjustedCfg.getMinRelativeVolumeFloor());
         
         // 3. Check if the window meets all quality criteria
-        const bool is_clean = (relTick   <= adjustedCfg.getMaxRelTick())  &&
-                              (zeroFrac  <= adjustedCfg.getMaxZeroFrac()) &&
-                              (static_cast<int>(uniqueLevels) >= adjustedCfg.getMinUniqueLevels()) &&
-                              (degenFrac <= adjustedCfg.getMaxDegenerateBarFrac());
+        const bool is_clean = (relTick        <= adjustedCfg.getMaxRelTick())                       &&
+                              (zeroFrac       <= adjustedCfg.getMaxZeroFrac())                      &&
+                              (static_cast<int>(uniqueLevels) >= adjustedCfg.getMinUniqueLevels())  &&
+                              (degenFrac      <= adjustedCfg.getMaxDegenerateBarFrac())             &&
+                              (lowVolumeFrac  <= adjustedCfg.getMaxLowVolumeBarFrac());
 
         if (is_clean) {
             const size_t bufferedStart = L + static_cast<size_t>(std::max(0, adjustedCfg.getStabilityBufferBars()));
             const size_t finalStartIndex = std::min(n - 1, bufferedStart);
             
-            return CleanStartResult(finalStartIndex, winTick, relTick, zeroFrac, degenFrac, true);
+            return CleanStartResult(finalStartIndex, winTick, relTick, zeroFrac,
+                                    degenFrac, lowVolumeFrac, true);
         }
     }
 
     // No qualifying window was found
-    return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, false);
+    return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, 0.0, false);
 }
