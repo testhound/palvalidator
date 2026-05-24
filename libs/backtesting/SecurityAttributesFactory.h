@@ -332,6 +332,12 @@ namespace mkc_timeseries
 			 std::string("iShares Russell 2000 ETF"),
 			 createDecimal("0.17"),
 			 boost::gregorian::from_undelimited_string("20000522"));
+
+      addUnLeveragedETF (std::string("MDY"),
+			 std::string("State Street SPDR S&P MIDCAP 400 ETF"),
+			 createDecimal("0.24"),
+			 boost::gregorian::from_undelimited_string("19950504"));
+
     }
 
     /**
@@ -627,6 +633,11 @@ namespace mkc_timeseries
 			 createDecimal("0.59"),
 			 boost::gregorian::from_undelimited_string("20000620"));
 
+      addUnLeveragedETF (std::string("EWW"),
+			 std::string("iShares MSCI Mexico ETF"),
+			 createDecimal("0.5"),
+			 boost::gregorian::from_undelimited_string("19960312"));
+
       addUnLeveragedETF (std::string("EWS"),
 			 std::string("iShares MSCI Singapore ETF"),
 			 createDecimal("0.51"),
@@ -636,6 +647,7 @@ namespace mkc_timeseries
 			 std::string("iShares MSCI Emerging Markets ETF"),
 			 createDecimal("0.67"),
 			 boost::gregorian::from_undelimited_string("20030407"));
+
     }
 
     /**
