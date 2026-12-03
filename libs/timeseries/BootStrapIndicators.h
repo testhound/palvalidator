@@ -9,22 +9,48 @@
 
 #include <functional>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <ostream>
 #include <stdexcept>
+#include <string>
 #include <algorithm>
-#include <iostream>
+#include <utility>
+#include <vector>
 
-// Include your two existing headers
 #include "TimeSeriesIndicators.h"
 #include "BiasCorrectedBootstrap.h"
+#include "RngUtils.h"
 #include "StatUtils.h"
 
 namespace mkc_timeseries
 {
+  /**
+   * @brief Which interval method produced a pair of width bounds.
+   *
+   * BCa is the normal path. Percentile is used when the BCa result fails
+   * BCaBootStrap::isReliable() (unreliable acceleration, |z0| or |a| beyond the
+   * hard limits, or an unstable / non-monotone BCa transform).
+   */
+  enum class WidthBoundMethod
+  {
+    BCa,
+    Percentile
+  };
+
+  inline const char* toString(WidthBoundMethod m)
+  {
+    return (m == WidthBoundMethod::BCa) ? "BCa" : "Percentile";
+  }
+
   // Internal namespace for helper functions
   namespace detail
   {
     /**
-     * @brief Helper struct to hold the four critical bounds from bootstrapping.
+     * @brief The four bounds from bootstrapping, plus provenance.
+     *
+     * All widths are in PERCENT units, matching RocSeries(): 1.08 means 1.08%.
      */
     template <class Decimal>
     struct BootstrappedWidthBounds
@@ -33,1029 +59,493 @@ namespace mkc_timeseries
       Decimal upside_upper_bound;
       Decimal downside_lower_bound;
       Decimal downside_upper_bound;
+
+      WidthBoundMethod upside_method   = WidthBoundMethod::BCa;
+      WidthBoundMethod downside_method = WidthBoundMethod::BCa;
+
+      std::size_t   block_length = 0;  // stationary bootstrap mean block length used
+      std::uint64_t master_seed  = 0;  // CRN master seed actually used
     };
 
+    // CRN stage tags for palsetup's two bootstrap streams. ASCII-packed so they
+    // cannot collide with the small integer BootstrapStages constants.
+    constexpr std::uint64_t kTagUpsideWidth   = 0x50414C5355505744ull; // "PALSUPWD"
+    constexpr std::uint64_t kTagDownsideWidth = 0x50414C53444E5744ull; // "PALSDNWD"
+
     /**
- * @brief Internal helper to run BCa bootstrap on upside and downside widths.
- *
- * This is the statistical engine that powers both
- * ComputeBootStrappedLongStopAndTarget() and
- * ComputeBootStrappedShortStopAndTarget(). It performs the core bootstrap
- * analysis on the distribution of width statistics and returns four critical
- * bounds describing the uncertainty in upside and downside movement widths.
- *
- * ---------------------------------------------------------------------------
- * WHAT THIS FUNCTION DOES
- * ---------------------------------------------------------------------------
- *
- * 1. Validates Data
- *    - Requires sample size >= kMinBootstrapSize (30)
- *    - Returns epsilon bounds if insufficient data
- *
- * 2. Defines Width Statistics
- *    - Upside Width   = q90 - q50
- *    - Downside Width = q50 - q10
- *
- * 3. Chooses a Stationary Bootstrap Block Length
- *    - For n >= 100: uses a smooth ACF dependence-mass estimator
- *    - For n < 100:  uses the n^(1/3) heuristic
- *
- * 4. Runs Two Separate BCa Bootstraps
- *    - One bootstrap for upside width
- *    - One bootstrap for downside width
- *    - Each uses 10,000 resamples and a 90% confidence level
- *
- * 5. Returns Four Bounds
- *    - upside_lower_bound
- *    - upside_upper_bound
- *    - downside_lower_bound
- *    - downside_upper_bound
- *
- * ---------------------------------------------------------------------------
- * WHY SEPARATE BOOTSTRAPS?
- * ---------------------------------------------------------------------------
- *
- * Upside and downside widths often have different variability, skewness, and
- * sampling uncertainty. Running separate BCa bootstraps provides:
- *
- * - independent uncertainty quantification
- * - asymmetric treatment of upside and downside risk
- * - flexibility for LONG and SHORT applications
- *
- * ---------------------------------------------------------------------------
- * CONFIGURATION CONSTANTS
- * ---------------------------------------------------------------------------
- *
- * constexpr size_t kMinBootstrapSize = 30;
- * constexpr unsigned int kNumResamples = 10000;
- * constexpr double kConfidenceLevel = 0.90;
- * constexpr std::size_t kMaxACFLag = 20;
- * constexpr unsigned int kMinBlockL = 2;
- * constexpr unsigned int kMaxBlockL = 12;
- *
- * kMinBootstrapSize = 30
- * - Minimum sample size for stable BCa inference
- * - Below this, bootstrap and jackknife corrections become unreliable
- *
- * kNumResamples = 10,000
- * - Produces very stable confidence interval estimates
- * - More resamples = slower runtime, less Monte Carlo noise
- *
- * kConfidenceLevel = 0.90
- * - Produces a 90% two-sided confidence interval
- * - Equivalent tail bounds to 95% one-sided inference
- * - Allows both lower and upper bounds to be obtained in one BCa run
- *
- * kMaxACFLag = 20
- * - Number of lags used for dependence estimation
- * - Large enough to capture short-horizon serial dependence and
- *   volatility clustering in daily data
- *
- * kMinBlockL = 2
- * - Enforces a minimum non-IID block size
- * - Preserves at least minimal local dependence structure even when
- *   the series appears close to white noise
- *
- * kMaxBlockL = 12
- * - Prevents the block length from becoming excessively large
- * - Acts as a practical upper bound for daily financial return series
- *
- * ---------------------------------------------------------------------------
- * BLOCK LENGTH SELECTION
- * ---------------------------------------------------------------------------
- *
- * The function uses a stationary block bootstrap, so a block length L must be
- * chosen. The purpose of L is to preserve local dependence in the resampled
- * series rather than treating the observations as IID.
- *
- * For n >= 100, block length is chosen using a smooth dependence-mass
- * estimator based on two dependence channels:
- *
- *   1. Raw log returns
- *   2. Absolute log returns
- *
- * The rationale is:
- *
- * - Raw log returns capture signed serial dependence such as short-term
- *   momentum, mean reversion, or microstructure effects.
- *
- * - Absolute log returns capture volatility clustering, which is often the
- *   dominant dependence structure in financial time series.
- *
- * Because this function is used to estimate profit-target and stop-loss widths,
- * preserving dependence in volatility is at least as important as preserving
- * dependence in return sign. Width statistics are driven strongly by the local
- * scale of returns, and volatility clustering directly affects that scale.
- *
- * ---------------------------------------------------------------------------
- * STEP 1: Convert ROC values to log returns
- * ---------------------------------------------------------------------------
- *
- * The input rocVec contains percent rate-of-change values. For dependence
- * analysis, the function converts:
- *
- *   percent ROC -> decimal returns -> log returns
- *
- * Log returns are used because:
- *
- * - they are additive over time
- * - they are a standard input for serial dependence analysis
- * - for small daily returns, they are numerically very close to percent returns
- *
- * The block length derived from log-return dependence is then applied to the
- * stationary bootstrap resampling of the original ROC series.
- *
- * ---------------------------------------------------------------------------
- * STEP 2: Compute two ACFs
- * ---------------------------------------------------------------------------
- *
- * The function computes:
- *
- *   acfRaw = ACF(logReturns, k = 0..K)
- *   acfAbs = ACF(abs(logReturns), k = 0..K)
- *
- * where K = min(kMaxACFLag, n - 1).
- *
- * Interpretation:
- *
- * - acfRaw measures signed-return dependence
- * - acfAbs measures volatility dependence
- *
- * In many financial series:
- *
- * - acfRaw is weak or short-lived
- * - acfAbs is stronger and more persistent
- *
- * This is expected and reflects the common empirical pattern that returns are
- * often nearly uncorrelated in sign while volatility is strongly autocorrelated.
- *
- * ---------------------------------------------------------------------------
- * STEP 3: Compute smooth dependence mass
- * ---------------------------------------------------------------------------
- *
- * For each ACF, the function computes a tapered dependence mass:
- *
- *   dependenceMass = sum_{k=1}^{K} w_k * |rho_k|
- *
- * where:
- *
- *   rho_k = autocorrelation at lag k
- *   w_k   = 1 - k / (K + 1)
- *
- * The taper has these effects:
- *
- * - lower lags receive more weight than higher lags
- * - short-horizon dependence is emphasized
- * - isolated or noisy higher-lag values contribute less
- *
- * This is intentionally smoother and more stable than a binary significance
- * test or a threshold-crossing rule.
- *
- * ---------------------------------------------------------------------------
- * STEP 4: Convert dependence mass to effective dependence horizon
- * ---------------------------------------------------------------------------
- *
- * For each dependence channel, the function computes:
- *
- *   tau = 1 + 2 * dependenceMass
- *
- * giving:
- *
- *   tauRaw = 1 + 2 * rawDependenceMass
- *   tauAbs = 1 + 2 * absDependenceMass
- *
- * These tau values are smooth proxies for effective dependence horizon.
- * Larger tau means stronger short-run dependence and therefore a larger
- * stationary bootstrap block length.
- *
- * ---------------------------------------------------------------------------
- * STEP 5: Convert tau to candidate block lengths
- * ---------------------------------------------------------------------------
- *
- * Each tau value is rounded to the nearest integer and clamped:
- *
- *   L_raw = clamp(round(tauRaw), kMinBlockL, kMaxBlockL)
- *   L_abs = clamp(round(tauAbs), kMinBlockL, kMaxBlockL)
- *
- * Final block length is then chosen as:
- *
- *   L = max(L_raw, L_abs)
- *
- * This choice is deliberate.
- *
- * - If signed-return dependence is stronger, L_raw can dominate.
- * - If volatility clustering is stronger, L_abs can dominate.
- *
- * Using max(L_raw, L_abs) ensures the bootstrap preserves whichever local
- * dependence structure is most relevant.
- *
- * ---------------------------------------------------------------------------
- * WHY THIS METHOD IS BETTER THAN A THRESHOLD RULE
- * ---------------------------------------------------------------------------
- *
- * A threshold-based rule can be unstable:
- *
- * - a tiny change in sample length can move one lag above or below a threshold
- * - the selected block length can jump discontinuously
- * - late-lag threshold exceedances can dominate the result
- *
- * The smooth dependence-mass estimator avoids these pathologies:
- *
- * - all lags contribute gradually rather than in binary fashion
- * - nearby samples tend to produce nearby block lengths
- * - higher lags are downweighted rather than treated equally
- *
- * This produces more stable and interpretable block lengths, especially when
- * the function is rerun across nearby in-sample windows.
- *
- * ---------------------------------------------------------------------------
- * FALLBACK FOR SMALL SAMPLES
- * ---------------------------------------------------------------------------
- *
- * For n < 100, ACF-based dependence estimation is noisier and less reliable.
- * In that case the function uses the standard heuristic:
- *
- *   L = max(2, floor(n^(1/3)))
- *
- * This is a practical small-sample fallback commonly used in block-bootstrap
- * settings.
- *
- * ---------------------------------------------------------------------------
- * WHY VOLATILITY DEPENDENCE MATTERS HERE
- * ---------------------------------------------------------------------------
- *
- * This function is not trying to forecast return direction. It is trying to
- * estimate the distribution of width statistics:
- *
- * - q90 - q50
- * - q50 - q10
- *
- * These are scale-sensitive quantities. If volatility clustering is destroyed,
- * bootstrap resamples can mix quiet and turbulent periods too aggressively,
- * distorting the width distribution and therefore the resulting stop/target
- * estimates.
- *
- * Preserving volatility dependence helps keep the resampled series closer to
- * the local dispersion structure of the original series.
- *
- * ---------------------------------------------------------------------------
- * WIDTH STATISTIC FUNCTIONS
- * ---------------------------------------------------------------------------
- *
- * Upside Width:
- *
- *   q90 - q50
- *
- * - measures profit potential on the upside
- * - floored at zero
- *
- * Downside Width:
- *
- *   q50 - q10
- *
- * - measures downside risk exposure
- * - floored at zero
- *
- * Quantiles are computed with LinearInterpolationQuantile(), which sorts a copy
- * of the sample and interpolates between adjacent order statistics.
- *
- * ---------------------------------------------------------------------------
- * QUANTILE CHOICES: q10 / q50 / q90
- * ---------------------------------------------------------------------------
- *
- * The function uses q10, q50, and q90 rather than more extreme tail quantiles
- * because these are more stable in finite samples.
- *
- * Advantages:
- *
- * - more robust than q05 / q95
- * - less sensitive to outliers
- * - better behaved when sample sizes are modest
- * - still captures a wide central portion of the distribution
- *
- * The BCa confidence interval around these widths adds further conservatism.
- *
- * ---------------------------------------------------------------------------
- * BCa BOOTSTRAP MECHANICS
- * ---------------------------------------------------------------------------
- *
- * For each width statistic, the function constructs a BCaBootStrap object
- * using:
- *
- * - the original ROC series
- * - the chosen stationary block resampler
- * - the custom statistic lambda
- * - a two-sided 90% interval
- *
- * BCa improves over ordinary percentile bootstrap by correcting for:
- *
- * - bias in the bootstrap distribution
- * - skewness via jackknife acceleration
- *
- * This is especially useful for width statistics, which can be skewed and
- * asymmetric.
- *
- * ---------------------------------------------------------------------------
- * RETURN VALUE STRUCTURE
- * ---------------------------------------------------------------------------
- *
- * The returned BootstrappedWidthBounds contains:
- *
- * - upside_lower_bound
- * - upside_upper_bound
- * - downside_lower_bound
- * - downside_upper_bound
- *
- * The public LONG and SHORT helper functions then select the appropriate
- * conservative bounds:
- *
- * LONG:
- * - profit target = upside_lower_bound
- * - stop width    = downside_upper_bound
- *
- * SHORT:
- * - profit target = downside_lower_bound
- * - stop width    = upside_upper_bound
- *
- * ---------------------------------------------------------------------------
- * ERROR HANDLING
- * ---------------------------------------------------------------------------
- *
- * If the sample is too small or the bootstrap fails, the function returns:
- *
- *   {eps, eps, eps, eps}
- *
- * where:
- *
- *   eps = 1e-8
- *
- * This avoids throwing in normal degenerate-data situations and gives the
- * caller a sentinel-like near-zero result.
- *
- * Possible causes of failure include:
- *
- * - insufficient data
- * - zero-variance or degenerate samples
- * - numerical issues in BCa correction
- * - memory allocation failures
- *
- * ---------------------------------------------------------------------------
- * PERFORMANCE PROFILE
- * ---------------------------------------------------------------------------
- *
- * Typical cost components:
- *
- * - ACF computation: small
- * - block-length diagnostics: very small
- * - stationary block bootstrap resampling: moderate
- * - quantile sorting: substantial
- * - BCa jackknife acceleration: substantial
- *
- * Typical runtime is on the order of fractions of a second to a few seconds,
- * depending on sample size and hardware.
- *
- * ---------------------------------------------------------------------------
- * THREAD SAFETY
- * ---------------------------------------------------------------------------
- *
- * This function is thread-safe provided:
- *
- * - the input vector is not modified concurrently
- * - random-number generation is properly isolated per bootstrap engine
- * - no shared mutable global state is used
- *
- * The implementation uses a shared executor object only within the scope of
- * the function for sequential bootstrap calls.
- *
- * @tparam Decimal Numeric type for calculations
- *
- * @param rocVec Vector of rate-of-change values, typically from RocSeries().
- *               Should contain at least 30 observations for reliable results.
- *
- * @return BootstrappedWidthBounds<Decimal> containing:
- *         - conservative and liberal upside width bounds
- *         - conservative and liberal downside width bounds
- *
- * @note Returns {eps, eps, eps, eps} with eps = 1e-8 if:
- *       - rocVec.size() < 30
- *       - bootstrap construction or evaluation fails
- *       - numerical issues prevent valid inference
- *
- * @warning This function can be computationally expensive and is not intended
- *          for extremely high-frequency or latency-sensitive workflows without
- *          caching or batching.
- *
- * @see BCaBootStrap
- * @see StationaryBlockResampler
- * @see LinearInterpolationQuantile
- * @see ComputeBootStrappedLongStopAndTarget
- * @see ComputeBootStrappedShortStopAndTarget
- */
+     * @brief Deterministic 64-bit hash of a numeric series (bit patterns of the
+     *        double values folded with splitmix64).
+     *
+     * Used as the default CRN master seed so that the same input data always
+     * produces the same stop/target widths, while different markets or date
+     * ranges automatically receive independent random streams.
+     */
     template <class Decimal>
-    BootstrappedWidthBounds<Decimal>
-    ComputeBootstrappedWidths(const std::vector<Decimal>& rocVec)
+    std::uint64_t hashSeries(const std::vector<Decimal>& v)
+    {
+      std::uint64_t h = 0;
+      for (const auto& x : v)
+        {
+          const double d = num::to_double(x);
+          std::uint64_t bits;
+          std::memcpy(&bits, &d, sizeof bits);
+          h = rng_utils::splitmix64(h ^ bits);
+        }
+      return h;
+    }
+
+    /**
+     * @brief Plain percentile bounds from a computed bootstrap distribution.
+     *
+     * Uses the same order-statistic convention as BCaBootStrap
+     * (Efron & Tibshirani 1993, eq. 14.15) so that the fallback differs from
+     * BCa only in the absence of the bias/acceleration adjustment.
+     */
+    template <class BCa, class Decimal>
+    std::pair<Decimal, Decimal> percentileBounds(const BCa& bca, double confidenceLevel)
+    {
+      std::vector<Decimal> v = bca.getBootstrapStatistics(); // copy: nth_element mutates
+      const unsigned int B   = bca.getNumResamples();
+      const double alpha     = (1.0 - confidenceLevel) / 2.0;
+
+      const int li = BCa::unbiasedIndex(alpha, B);
+      const int ui = BCa::unbiasedIndex(1.0 - alpha, B);
+
+      std::nth_element(v.begin(), v.begin() + li, v.end());
+      const Decimal lo = v[li];
+      std::nth_element(v.begin(), v.begin() + ui, v.end());
+      const Decimal hi = v[ui];
+
+      return {lo, hi};
+    }
+
+    /**
+     * @brief Internal helper: bootstraps the upside and downside width statistics.
+     *
+     * This is the statistical engine behind ComputeBootStrappedLongStopAndTarget()
+     * and ComputeBootStrappedShortStopAndTarget().
+     *
+     * ---------------------------------------------------------------------------
+     * WHAT THIS FUNCTION DOES
+     * ---------------------------------------------------------------------------
+     *
+     * 1. Validates data: requires at least kMinBootstrapSize (30) observations.
+     *
+     * 2. Defines the width statistics (on the percent-ROC series):
+     *      Upside Width   = q90 - q50   (floored at zero)
+     *      Downside Width = q50 - q10   (floored at zero)
+     *    Quantiles use LinearInterpolationQuantile(). q10/q50/q90 are used rather
+     *    than more extreme quantiles for finite-sample stability.
+     *
+     * 3. Chooses a stationary bootstrap mean block length L:
+     *      - n >= 100: smooth tapered ACF dependence-mass estimator on raw and
+     *        absolute log returns, L = max(L_raw, L_abs), clamped to
+     *        [kMinBlockL, kMaxBlockL] (see StatUtils::suggestStationaryBlockLength)
+     *      - n < 100:  L = clamp(floor(cbrt(n)), kMinBlockL, kMaxBlockL)
+     *        (StatUtils::computeSmallSampleBlockLength, called inside
+     *        suggestStationaryBlockLength)
+     *      - In both cases L is then raised to at least minBlockLength. Callers pass
+     *        the ROC period here: when period > 1 consecutive ROC values overlap,
+     *        and blocks shorter than the overlap would break that structure.
+     *
+     * 4. Runs two BCa bootstraps (10,000 resamples, 90% two-sided), one per width,
+     *    using StationaryBlockResampler and its circular non-overlapping
+     *    delete-block jackknife for the acceleration estimate.
+     *
+     * 5. Checks each BCa result with BCaBootStrap::isReliable(). If it fails, the
+     *    plain percentile interval from the same bootstrap distribution is used
+     *    instead, and the method is recorded in the result.
+     *
+     * ---------------------------------------------------------------------------
+     * REPRODUCIBILITY
+     * ---------------------------------------------------------------------------
+     *
+     * Resampling uses the BCa Provider path with rng_utils::CRNEngineProvider, so
+     * every replicate's engine is a pure function of (CRN key, replicate index).
+     * Results are therefore bit-identical across runs AND independent of the
+     * executor / thread scheduling.
+     *
+     * CRN key hierarchy:
+     *   masterSeed -> { L } -> { kTagUpsideWidth | kTagDownsideWidth } -> replicate
+     *
+     * masterSeed defaults to hashSeries(rocVec): the same input data always gives
+     * the same widths. Pass an explicit seed to override (e.g. to keep results
+     * fixed across minor data revisions).
+     *
+     * ---------------------------------------------------------------------------
+     * UNITS
+     * ---------------------------------------------------------------------------
+     *
+     * All bounds are in PERCENT units, matching RocSeries(): 1.08 means 1.08%.
+     *
+     * ---------------------------------------------------------------------------
+     * FAILURE
+     * ---------------------------------------------------------------------------
+     *
+     * Returns std::nullopt if there are fewer than kMinBootstrapSize observations or
+     * if bootstrap construction / evaluation throws. The reason is written to diag
+     * when provided. No sentinel values are returned.
+     *
+     * @param rocVec          Percent rate-of-change values (from RocSeries()).
+     * @param minBlockLength  Lower bound on the block length (pass the ROC period).
+     * @param seed            Optional CRN master seed; defaults to hashSeries(rocVec).
+     * @param diag            Optional stream for diagnostics; nullptr = silent.
+     */
+    template <class Decimal>
+    std::optional<BootstrappedWidthBounds<Decimal>>
+    ComputeBootstrappedWidths(const std::vector<Decimal>& rocVec,
+                              std::size_t minBlockLength = 1,
+                              std::optional<std::uint64_t> seed = std::nullopt,
+                              std::ostream* diag = nullptr)
     {
       // -----------------------------------------------------------------------
       // Configuration
       // -----------------------------------------------------------------------
- 
-      constexpr size_t        kMinBootstrapSize = 30;
+      constexpr std::size_t   kMinBootstrapSize = 30;
       constexpr unsigned int  kNumResamples     = 10000;
       constexpr double        kConfidenceLevel  = 0.90;
       constexpr std::size_t   kMaxACFLag        = 20;
       constexpr unsigned int  kMinBlockL        = 2;
       constexpr unsigned int  kMaxBlockL        = 12;
- 
-      const Decimal eps = DecimalConstants<Decimal>::createDecimal("1e-8");
- 
+
+      const std::size_t n = rocVec.size();
+
+      if (n < kMinBootstrapSize)
+        {
+          if (diag)
+            *diag << "[BootStrapIndicators] Insufficient data: n=" << n
+                  << " < " << kMinBootstrapSize << "\n";
+          return std::nullopt;
+        }
+
       // -----------------------------------------------------------------------
-      // Guard: need enough data for a meaningful bootstrap
+      // Width statistics
       // -----------------------------------------------------------------------
-      if (rocVec.size() < kMinBootstrapSize)
-        return {eps, eps, eps, eps};
- 
-      // -----------------------------------------------------------------------
-      // Width statistics (lambdas passed to BCaBootStrap)
-      // -----------------------------------------------------------------------
- 
       using StatFn = std::function<Decimal(const std::vector<Decimal>&)>;
- 
-      // Upside width = q90 - q50  (profit potential; used for LONG targets)
+
+      // Upside width = q90 - q50 (LONG target / SHORT stop)
       StatFn calc_upside_width = [](const std::vector<Decimal>& v) -> Decimal
       {
         if (v.size() < 2)
           return DecimalConstants<Decimal>::DecimalZero;
- 
-        Decimal median = LinearInterpolationQuantile(v, 0.50);
-        Decimal q90    = LinearInterpolationQuantile(v, 0.90);
-        Decimal width  = q90 - median;
- 
+
+        const Decimal median = LinearInterpolationQuantile(v, 0.50);
+        const Decimal q90    = LinearInterpolationQuantile(v, 0.90);
+        const Decimal width  = q90 - median;
+
         return (width < DecimalConstants<Decimal>::DecimalZero)
                ? DecimalConstants<Decimal>::DecimalZero
                : width;
       };
- 
-      // Downside width = q50 - q10  (risk exposure; used for LONG stops)
+
+      // Downside width = q50 - q10 (LONG stop / SHORT target)
       StatFn calc_downside_width = [](const std::vector<Decimal>& v) -> Decimal
       {
         if (v.size() < 2)
           return DecimalConstants<Decimal>::DecimalZero;
- 
-        Decimal median = LinearInterpolationQuantile(v, 0.50);
-        Decimal q10    = LinearInterpolationQuantile(v, 0.10);
-        Decimal width  = median - q10;
- 
+
+        const Decimal median = LinearInterpolationQuantile(v, 0.50);
+        const Decimal q10    = LinearInterpolationQuantile(v, 0.10);
+        const Decimal width  = median - q10;
+
         return (width < DecimalConstants<Decimal>::DecimalZero)
                ? DecimalConstants<Decimal>::DecimalZero
                : width;
       };
- 
+
       // -----------------------------------------------------------------------
       // Block length selection
-      //
-      // Convert percent-ROC to decimal returns (0.015 = +1.5%), then delegate
-      // entirely to StatUtils::suggestStationaryBlockLength.  That function
-      // handles the log transformation, both ACF computations, the tapered
-      // Bartlett dependence-mass estimation, and the max(L_raw, L_abs)
-      // combination rule.  The percent -> decimal conversion stays here because
-      // it is specific to the data format of rocVec, not a concern of the
-      // general-purpose block length estimator.
       // -----------------------------------------------------------------------
-      const size_t n = rocVec.size();
-      size_t L = kMinBlockL;
- 
-      std::cout << "[BootStrapIndicators] Block Length Calculation for n=" << n
-                << " observations:\n";
- 
-      if (n >= 100)
-      {
-        std::cout << "  Method: smooth ACF dependence-mass estimator (n >= 100)\n";
- 
-        try
+      // StatUtils::suggestStationaryBlockLength is the single source of truth:
+      // it uses the ACF dependence-mass estimator for n >= 100 and its own
+      // floor(cbrt(n)) small-sample rule (clamped to [minL, maxL]) for n < 100.
+      // It accepts debugOs == nullptr and prints ACF detail only when non-null.
+      std::size_t L = kMinBlockL;
+
+      if (diag)
+        *diag << "[BootStrapIndicators] Block length calculation for n=" << n
+              << (n >= 100 ? " (ACF dependence-mass estimator)"
+                           : " (floor(cbrt(n)) small-sample rule)")
+              << ":\n";
+
+      try
         {
+          // percent ROC -> decimal returns (suggestStationaryBlockLength expects
+          // decimal fractions and applies log(1 + r) internally).
           std::vector<Decimal> decimalReturns;
           decimalReturns.reserve(n);
- 
-          const Decimal hundred =
-              DecimalConstants<Decimal>::createDecimal("100.0");
- 
+
+          const Decimal hundred = DecimalConstants<Decimal>::createDecimal("100.0");
           for (const auto& roc_pct : rocVec)
             decimalReturns.push_back(roc_pct / hundred);
- 
+
           L = StatUtils<Decimal>::suggestStationaryBlockLength(decimalReturns,
-							       kMaxACFLag,
-							       kMinBlockL,
-							       kMaxBlockL,
-							       &std::cout);
- 
-          std::cout << "  ACF-suggested block length: L=" << L << "\n";
+                                                               kMaxACFLag,
+                                                               kMinBlockL,
+                                                               kMaxBlockL,
+                                                               diag);
+          if (diag)
+            *diag << "  Suggested block length: L=" << L << "\n";
         }
-        catch (const std::exception& e)
+      catch (const std::exception& e)
         {
-          L = std::max<size_t>(
-                  2,
-                  static_cast<size_t>(
-                      std::pow(static_cast<double>(n), 1.0 / 3.0)));
- 
-          std::cout << "  ACF calculation failed (" << e.what() << ")\n";
-          std::cout << "  Fallback to n^(1/3) heuristic: L=" << L << "\n";
+          L = StatUtils<Decimal>::computeSmallSampleBlockLength(n, kMinBlockL, kMaxBlockL);
+          if (diag)
+            *diag << "  Block length estimation failed (" << e.what() << "); "
+                  << "fallback to floor(cbrt(n)) rule: L=" << L << "\n";
         }
-      }
-      else
-      {
-        std::cout << "  Method: n^(1/3) heuristic (n < 100)\n";
- 
-        L = std::max<size_t>(
-                2,
-                static_cast<size_t>(
-                    std::pow(static_cast<double>(n), 1.0 / 3.0)));
- 
-        std::cout << "  Calculated block length: L=" << L << "\n";
-      }
- 
-      std::cout << "  Final block length used: L=" << L << "\n\n";
- 
+
+      if (L < minBlockLength)
+        {
+          if (diag)
+            *diag << "  Raising L from " << L << " to " << minBlockLength
+                  << " (overlapping ROC windows: L must be >= period)\n";
+          L = minBlockLength;
+        }
+
+      if (diag)
+        *diag << "  Final block length used: L=" << L << "\n";
+
+      // -----------------------------------------------------------------------
+      // Deterministic CRN providers
+      // -----------------------------------------------------------------------
+      using Rng      = randutils::mt19937_rng;
+      using Provider = rng_utils::CRNEngineProvider<Rng>;
+
+      const std::uint64_t masterSeed = seed.value_or(hashSeries(rocVec));
+      const rng_utils::CRNKey baseKey(masterSeed, { static_cast<std::uint64_t>(L) });
+
+      const Provider upProvider(baseKey.with_tag(kTagUpsideWidth));
+      const Provider downProvider(baseKey.with_tag(kTagDownsideWidth));
+
+      if (diag)
+        *diag << "  CRN master seed: 0x" << std::hex << masterSeed << std::dec
+              << (seed ? " (explicit)" : " (hash of input series)") << "\n";
+
       // -----------------------------------------------------------------------
       // Bootstrap
       // -----------------------------------------------------------------------
-      StationaryBlockResampler<Decimal> blockSampler(L);
- 
+      StationaryBlockResampler<Decimal, Rng> blockSampler(L);
+
       using ThreadPool = concurrency::ThreadPoolExecutor<0>;
       auto sharedExecutor = std::make_shared<ThreadPool>();
- 
+
+      using ParallelBCa = BCaBootStrap<
+          Decimal,
+          StationaryBlockResampler<Decimal, Rng>,
+          Rng,
+          Provider,
+          Decimal,
+          ThreadPool>;
+
       try
-      {
-        using ParallelBCa = BCaBootStrap<
-            Decimal,
-            StationaryBlockResampler<Decimal>,
-            randutils::mt19937_rng,
-            void,
-            Decimal,
-            ThreadPool>;
- 
-        ParallelBCa bca_up(
-            rocVec,
-            kNumResamples,
-            kConfidenceLevel,
-            calc_upside_width,
-            blockSampler,
-            palvalidator::analysis::IntervalType::TWO_SIDED,
-            sharedExecutor);
- 
-        ParallelBCa bca_down(
-            rocVec,
-            kNumResamples,
-            kConfidenceLevel,
-            calc_downside_width,
-            blockSampler,
-            palvalidator::analysis::IntervalType::TWO_SIDED,
-            sharedExecutor);
- 
-        return {
-          bca_up.getLowerBound(),
-          bca_up.getUpperBound(),
-          bca_down.getLowerBound(),
-          bca_down.getUpperBound()
-        };
-      }
-      catch (const std::exception&)
-      {
-        return {eps, eps, eps, eps};
-      }
+        {
+          ParallelBCa bca_up(rocVec,
+                             kNumResamples,
+                             kConfidenceLevel,
+                             calc_upside_width,
+                             blockSampler,
+                             upProvider,
+                             palvalidator::analysis::IntervalType::TWO_SIDED,
+                             sharedExecutor);
+
+          ParallelBCa bca_down(rocVec,
+                               kNumResamples,
+                               kConfidenceLevel,
+                               calc_downside_width,
+                               blockSampler,
+                               downProvider,
+                               palvalidator::analysis::IntervalType::TWO_SIDED,
+                               sharedExecutor);
+
+          // Select BCa or percentile bounds for one bootstrap, with diagnostics.
+          const auto selectBounds =
+            [&](const ParallelBCa& bca, const char* name)
+              -> std::pair<std::pair<Decimal, Decimal>, WidthBoundMethod>
+          {
+            const bool reliable = bca.isReliable();
+
+            if (diag)
+              {
+                const auto ar = bca.getAccelerationReliability();
+                const auto ts = bca.getBcaTransformStability();
+                *diag << "  " << name
+                      << ": theta=" << num::to_double(bca.getStatistic())
+                      << " z0=" << bca.getZ0()
+                      << " a=" << num::to_double(bca.getAcceleration())
+                      << " accelReliable=" << ar.isReliable()
+                      << " transformStable=" << ts.isStable()
+                      << " monotone=" << ts.isMonotone()
+                      << " -> " << (reliable ? "BCa" : "Percentile (fallback)")
+                      << "\n";
+              }
+
+            if (reliable)
+              return { { bca.getLowerBound(), bca.getUpperBound() },
+                       WidthBoundMethod::BCa };
+
+            return { percentileBounds<ParallelBCa, Decimal>(bca, kConfidenceLevel),
+                     WidthBoundMethod::Percentile };
+          };
+
+          const auto up   = selectBounds(bca_up,   "Upside width");
+          const auto down = selectBounds(bca_down, "Downside width");
+
+          BootstrappedWidthBounds<Decimal> result;
+          result.upside_lower_bound   = up.first.first;
+          result.upside_upper_bound   = up.first.second;
+          result.downside_lower_bound = down.first.first;
+          result.downside_upper_bound = down.first.second;
+          result.upside_method        = up.second;
+          result.downside_method      = down.second;
+          result.block_length         = L;
+          result.master_seed          = masterSeed;
+
+          return result;
+        }
+      catch (const std::exception& e)
+        {
+          if (diag)
+            *diag << "[BootStrapIndicators] Bootstrap failed: " << e.what() << "\n";
+          return std::nullopt;
+        }
+    }
+
+    /**
+     * @brief Shared front end for the LONG / SHORT public functions:
+     *        ROC series construction plus the bootstrap call.
+     *
+     * @throws std::domain_error  if the input or ROC series is too small.
+     * @throws std::runtime_error if the bootstrap cannot produce bounds.
+     */
+    template <class Decimal>
+    BootstrappedWidthBounds<Decimal>
+    computeWidthsForSeries(const OHLCTimeSeries<Decimal>& series,
+                           uint32_t period,
+                           std::optional<std::uint64_t> seed,
+                           std::ostream* diag,
+                           const char* caller)
+    {
+      if (series.getNumEntries() < 3)
+        throw std::domain_error(std::string(caller) + ": input series too small");
+
+      if (period == 0)
+        throw std::domain_error(std::string(caller) + ": period must be >= 1");
+
+      if (period > 1 && diag)
+        *diag << "[BootStrapIndicators] " << caller << ": period=" << period
+              << " > 1, ROC windows overlap; block length will be at least "
+              << period << "\n";
+
+      auto rocSeries = RocSeries(series.CloseTimeSeries(), period);
+      auto rocVec    = rocSeries.getTimeSeriesAsVector();
+      if (rocVec.size() < 3)
+        throw std::domain_error(std::string(caller) + ": ROC series too small");
+
+      auto bounds = ComputeBootstrappedWidths<Decimal>(rocVec,
+                                                       static_cast<std::size_t>(period),
+                                                       seed,
+                                                       diag);
+      if (!bounds)
+        throw std::runtime_error(std::string(caller)
+                                 + ": bootstrap could not produce width bounds "
+                                   "(insufficient data or bootstrap failure)");
+      return *bounds;
     }
   } // namespace detail
 
   /**
- * @brief Computes robust LONG-side profit target and stop widths using BCa
- *        bootstrap with adaptive dependence-preserving block resampling.
- *
- * This function calculates statistically robust stop-loss and profit-target
- * widths for LONG (buy) positions using a second-order bootstrap procedure.
- * Rather than relying on a single historical quantile estimate, it bootstraps
- * the distribution of width statistics to account for sampling uncertainty and
- * local time-series dependence.
- *
- * ---------------------------------------------------------------------------
- * METHODOLOGY OVERVIEW
- * ---------------------------------------------------------------------------
- *
- * The function proceeds in three stages:
- *
- * 1. Data Preparation
- *    - Computes a Rate-of-Change (ROC) series over the requested period
- *    - ROC(t) = ((Close(t) / Close(t - period)) - 1) * 100
- *
- * 2. Width Definition
- *    - Upside Width   = q90 - q50
- *    - Downside Width = q50 - q10
- *
- * 3. Bootstrap Inference
- *    - Uses stationary block bootstrap to preserve local dependence
- *    - Uses BCa (Bias-Corrected and Accelerated) intervals to account for
- *      bias and skewness in the bootstrap distribution
- *
- * The result is a pair of conservative LONG-side widths:
- *
- * - profit target width
- * - stop-loss width
- *
- * ---------------------------------------------------------------------------
- * WHY THIS APPROACH IS MORE ROBUST
- * ---------------------------------------------------------------------------
- *
- * A simple historical quantile width is only a point estimate from one sample.
- * This function instead asks:
- *
- *   "What width is still plausible after accounting for sampling uncertainty
- *    and dependence in the return process?"
- *
- * That produces stop/target widths that are more stable and less prone to
- * overfitting.
- *
- * ---------------------------------------------------------------------------
- * BLOCK BOOTSTRAP AND DEPENDENCE PRESERVATION
- * ---------------------------------------------------------------------------
- *
- * Financial return series are rarely IID. Even when raw returns show little
- * serial correlation, volatility often clusters over time. Because stop and
- * target widths depend strongly on the local dispersion of returns, preserving
- * this dependence is important.
- *
- * The stationary bootstrap block length is chosen adaptively inside
- * ComputeBootstrappedWidths() as follows:
- *
- * For n >= 100:
- * - Compute the ACF of raw log returns
- * - Compute the ACF of absolute log returns
- * - Convert each ACF into a smooth tapered dependence-mass estimate
- * - Convert those dependence masses into candidate block lengths
- * - Use the larger of the two candidate lengths:
- *
- *     L = max(L_raw, L_abs)
- *
- * This design preserves:
- *
- * - signed dependence in raw returns when present
- * - volatility clustering through absolute returns
- *
- * For n < 100:
- * - Use the fallback heuristic:
- *
- *     L = max(2, floor(n^(1/3)))
- *
- * This block-length rule is smoother and more stable than a threshold-based
- * significance rule and is less sensitive to small changes in in-sample length.
- *
- * ---------------------------------------------------------------------------
- * BCa CONFIDENCE INTERVALS
- * ---------------------------------------------------------------------------
- *
- * The Bias-Corrected and Accelerated (BCa) bootstrap improves on standard
- * percentile bootstrap by correcting for:
- *
- * - median bias in the bootstrap distribution
- * - skewness via jackknife-based acceleration
- *
- * This is especially useful for return-width statistics, which are often
- * asymmetric and skewed.
- *
- * ---------------------------------------------------------------------------
- * CONSERVATIVE LONG-SIDE BOUNDS
- * ---------------------------------------------------------------------------
- *
- * For LONG positions, the function uses the bootstrap bounds asymmetrically:
- *
- * - Profit Target Width = lower bound of the upside-width distribution
- *   -> conservative estimate of achievable upside
- *
- * - Stop Width = upper bound of the downside-width distribution
- *   -> conservative estimate of required downside tolerance
- *
- * This means:
- *
- * - targets are not overly optimistic
- * - stops are not unrealistically tight
- *
- * ---------------------------------------------------------------------------
- * QUANTILE CHOICES
- * ---------------------------------------------------------------------------
- *
- * The width statistics are based on:
- *
- * - q10
- * - q50
- * - q90
- *
- * rather than more extreme tail quantiles. This improves finite-sample
- * stability and reduces sensitivity to outliers while still capturing the
- * central shape of the return distribution.
- *
- * ---------------------------------------------------------------------------
- * MINIMUM DATA REQUIREMENTS
- * ---------------------------------------------------------------------------
- *
- * - Absolute minimum: 30 ROC observations after period adjustment
- * - Practical requirement: comfortably more than 30 observations for stable
- *   width estimation and block-length selection
- *
- * If there is insufficient data or the bootstrap fails, the function returns
- * near-zero epsilon values.
- *
- * ---------------------------------------------------------------------------
- * COMPUTATIONAL COST
- * ---------------------------------------------------------------------------
- *
- * This function is more expensive than a simple quantile calculation because it
- * performs:
- *
- * - adaptive block-length estimation
- * - stationary block resampling
- * - 10,000 BCa bootstrap replications
- * - jackknife-based BCa correction
- *
- * Runtime is typically acceptable for research, validation, and batch analysis,
- * but may be too expensive for latency-sensitive workflows unless cached.
- *
- * @tparam Decimal Numeric type (for example num::DefaultNumber or double)
- *
- * @param series OHLC time series to analyze
- *
- * @param period Lookback period used to compute the ROC series. Typical values:
- *               5-10 for shorter horizon analysis, 10-20 for swing-style
- *               analysis, and larger values for longer horizon studies.
- *
- * @return std::pair<Decimal, Decimal> containing:
- *         - profit target width
- *         - stop width
- *
- * Both are returned in decimal form:
- * - 0.03 means 3%
- * - 0.05 means 5%
- *
- * For LONG positions:
- * - target is applied above entry
- * - stop is applied below entry
- *
- * @throws std::domain_error If the input series is too small
- * @throws std::domain_error If the derived ROC series is too small
- *
- * @note Returns {eps, eps} where eps = 1e-8 in degenerate cases such as:
- *       - insufficient data
- *       - zero-variance samples
- *       - bootstrap failure
- *
- * @warning Results depend on the selected period and the recent dependence
- *          structure of the input series. They should be validated out of
- *          sample before being used in production trading logic.
- *
- * @see ComputeBootstrappedShortStopAndTarget
- * @see detail::ComputeBootstrappedWidths
- * @see BCaBootStrap
- * @see StationaryBlockResampler
- */
+   * @brief Computes LONG-side profit target and stop widths using a BCa
+   *        stationary block bootstrap of ROC width statistics.
+   *
+   * Method:
+   *   1. ROC(t) = ((Close(t) / Close(t - period)) - 1) * 100   (percent)
+   *   2. Upside Width = q90 - q50, Downside Width = q50 - q10
+   *   3. 90% two-sided BCa intervals for each width (stationary block bootstrap,
+   *      block jackknife acceleration); percentile interval if BCa is unreliable.
+   *
+   * Conservative LONG assignment:
+   *   - Profit target width = LOWER bound of the upside width
+   *   - Stop width          = UPPER bound of the downside width
+   *
+   * UNITS: both values are in PERCENT, matching RocSeries(): 1.08 means 1.08%.
+   * They can be passed directly to PAL as percentage target and stop.
+   *
+   * REPRODUCIBILITY: deterministic. By default the random streams are seeded from
+   * a hash of the ROC series, so identical input data gives identical results
+   * regardless of thread count. Pass `seed` to fix the streams explicitly.
+   *
+   * @param series  OHLC time series (typically the in-sample data).
+   * @param period  ROC lookback. For period > 1 the ROC windows overlap and the
+   *                bootstrap block length is raised to at least `period`.
+   * @param seed    Optional CRN master seed.
+   * @param diag    Optional diagnostics stream (block length, seed, z0, a,
+   *                reliability, BCa vs percentile). nullptr = silent.
+   *
+   * @return {profit target width, stop width}, both in percent.
+   *
+   * @throws std::domain_error  if the input or ROC series is too small, or period == 0.
+   * @throws std::runtime_error if the bootstrap cannot produce bounds
+   *                            (e.g. fewer than 30 ROC observations).
+   */
   template <typename Decimal>
   std::pair<Decimal, Decimal>
   ComputeBootStrappedLongStopAndTarget(const OHLCTimeSeries<Decimal>& series,
-                                     uint32_t period)
+                                       uint32_t period,
+                                       std::optional<std::uint64_t> seed = std::nullopt,
+                                       std::ostream* diag = nullptr)
   {
-    if (series.getNumEntries() < 3)
-      throw std::domain_error("ComputeBootStrappedLongStopAndTarget: input series too small");
+    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
+                                                       "ComputeBootStrappedLongStopAndTarget");
 
-    // RocSeries is in TimeSeriesIndicators.h
-    auto rocSeries = RocSeries(series.CloseTimeSeries(), period);
-    auto rocVec    = rocSeries.getTimeSeriesAsVector();
-    if (rocVec.size() < 3)
-      throw std::domain_error("ComputeBootStrappedLongStopAndTarget: ROC series too small");
+    const Decimal profitWidth = bounds.upside_lower_bound;
+    const Decimal stopWidth   = bounds.downside_upper_bound;
 
-    // Get all 4 bounds from the bootstrap helper
-    auto bounds = detail::ComputeBootstrappedWidths<Decimal>(rocVec);
-
-    // For LONG trades:
-    // Profit = Conservative Upside = Lower Bound of Upside Width
-    // Stop   = Conservative Downside = Upper Bound of Downside Width
-    Decimal profitWidth = bounds.upside_lower_bound;
-    Decimal stopWidth   = bounds.downside_upper_bound;
-
-    // Ensure non-degenerate widths
-    const Decimal eps = DecimalConstants<Decimal>::createDecimal("1e-8");
-    if (profitWidth <= DecimalConstants<Decimal>::DecimalZero)
-      profitWidth = eps;
-    if (stopWidth   <= DecimalConstants<Decimal>::DecimalZero)
-      stopWidth   = eps;
+    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
+        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
+      throw std::runtime_error("ComputeBootStrappedLongStopAndTarget: "
+                               "non-positive width (degenerate return distribution)");
 
     return {profitWidth, stopWidth};
   }
 
   /**
- * @brief Computes robust SHORT-side profit target and stop widths using BCa
- *        bootstrap with adaptive dependence-preserving block resampling.
- *
- * This function calculates statistically robust stop-loss and profit-target
- * widths for SHORT (sell) positions using the same bootstrap engine as the
- * LONG-side function, but with the width bounds applied according to short
- * trade mechanics.
- *
- * Rather than using a single observed quantile width from historical data,
- * the function bootstraps the distribution of width statistics while preserving
- * local time-series dependence through stationary block resampling.
- *
- * ---------------------------------------------------------------------------
- * METHODOLOGY OVERVIEW
- * ---------------------------------------------------------------------------
- *
- * The function proceeds in three stages:
- *
- * 1. Data Preparation
- *    - Computes a Rate-of-Change (ROC) series over the requested period
- *
- * 2. Width Definition
- *    - Upside Width   = q90 - q50
- *    - Downside Width = q50 - q10
- *
- * 3. Bootstrap Inference
- *    - Uses adaptive stationary block bootstrap
- *    - Uses BCa confidence intervals for bias and skewness correction
- *
- * The result is a pair of conservative SHORT-side widths:
- *
- * - profit target width
- * - stop-loss width
- *
- * ---------------------------------------------------------------------------
- * BLOCK BOOTSTRAP AND DEPENDENCE PRESERVATION
- * ---------------------------------------------------------------------------
- *
- * Financial returns often exhibit:
- *
- * - weak or modest serial dependence in signed returns
- * - stronger serial dependence in volatility
- *
- * Because this function is estimating stop and target widths, preserving local
- * volatility structure is especially important. Width statistics depend more on
- * the local scale of returns than on a weak directional autocorrelation alone.
- *
- * The stationary bootstrap block length is chosen adaptively inside
- * ComputeBootstrappedWidths() as follows:
- *
- * For n >= 100:
- * - Compute ACF on raw log returns
- * - Compute ACF on absolute log returns
- * - Convert both ACFs into smooth tapered dependence-mass measures
- * - Convert those into candidate block lengths
- * - Use:
- *
- *     L = max(L_raw, L_abs)
- *
- * This preserves whichever short-horizon dependence structure is stronger:
- *
- * - signed dependence
- * - volatility clustering
- *
- * For n < 100:
- * - Fall back to:
- *
- *     L = max(2, floor(n^(1/3)))
- *
- * This adaptive rule is intentionally smoother and more stable than a binary
- * threshold-crossing block-length rule.
- *
- * ---------------------------------------------------------------------------
- * BCa CONFIDENCE INTERVALS
- * ---------------------------------------------------------------------------
- *
- * The Bias-Corrected and Accelerated (BCa) bootstrap improves on ordinary
- * percentile bootstrap by correcting for:
- *
- * - bias in the bootstrap distribution
- * - skewness through jackknife acceleration
- *
- * This is useful because width statistics for financial returns are typically
- * asymmetric and not well described by simple Gaussian assumptions.
- *
- * ---------------------------------------------------------------------------
- * CONSERVATIVE SHORT-SIDE BOUNDS
- * ---------------------------------------------------------------------------
- *
- * For SHORT positions, the interpretation of upside and downside is reversed:
- *
- * - Profit comes from downside movement
- * - Risk comes from upside movement
- *
- * Therefore the function uses:
- *
- * - Profit Target Width = lower bound of the downside-width distribution
- *   -> conservative estimate of achievable downside
- *
- * - Stop Width = upper bound of the upside-width distribution
- *   -> conservative estimate of adverse upside risk
- *
- * This produces SHORT-side widths that are intentionally conservative:
- *
- * - profit targets are not overly optimistic
- * - stops are not unrealistically tight
- *
- * ---------------------------------------------------------------------------
- * QUANTILE CHOICES
- * ---------------------------------------------------------------------------
- *
- * Widths are based on:
- *
- * - q10
- * - q50
- * - q90
- *
- * rather than more extreme tail quantiles. This provides a more stable estimate
- * of distribution width while still capturing the relevant shape of upside and
- * downside movement.
- *
- * ---------------------------------------------------------------------------
- * MINIMUM DATA REQUIREMENTS
- * ---------------------------------------------------------------------------
- *
- * - Absolute minimum: 30 ROC observations after the lookback-period offset
- * - Practical requirement: comfortably more data for stable width estimation
- *   and adaptive block-length selection
- *
- * If data are insufficient or the bootstrap fails, the function returns
- * near-zero epsilon values.
- *
- * ---------------------------------------------------------------------------
- * COMPUTATIONAL COST
- * ---------------------------------------------------------------------------
- *
- * This function is computationally heavier than a simple historical quantile
- * method because it includes:
- *
- * - adaptive dependence estimation
- * - stationary block bootstrap resampling
- * - 10,000 BCa bootstrap replications
- * - jackknife-based acceleration
- *
- * It is suitable for research and batch workflows, and can also be used in
- * production if results are cached or computed offline.
- *
- * @tparam Decimal Numeric type (for example num::DefaultNumber or double)
- *
- * @param series OHLC time series to analyze
- *
- * @param period Lookback period used to compute the ROC series
- *
- * @return std::pair<Decimal, Decimal> containing:
- *         - profit target width
- *         - stop width
- *
- * Both are returned in decimal form.
- *
- * For SHORT positions:
- * - target is applied below entry
- * - stop is applied above entry
- *
- * @throws std::domain_error If the input series is too small
- * @throws std::domain_error If the derived ROC series is too small
- *
- * @note Returns {eps, eps} where eps = 1e-8 in degenerate cases such as:
- *       - insufficient data
- *       - degenerate bootstrap samples
- *       - bootstrap failure
- *
- * @warning Short-side widths should be interpreted together with any additional
- *          short-selling constraints not modeled here, such as borrow costs,
- *          dividend effects, or execution frictions.
- *
- * @see ComputeBootstrappedLongStopAndTarget
- * @see detail::ComputeBootstrappedWidths
- * @see BCaBootStrap
- * @see StationaryBlockResampler
- */
+   * @brief Computes SHORT-side profit target and stop widths using a BCa
+   *        stationary block bootstrap of ROC width statistics.
+   *
+   * Same engine as ComputeBootStrappedLongStopAndTarget(); for SHORT trades
+   * profit comes from downside movement and risk from upside movement.
+   *
+   * Conservative SHORT assignment:
+   *   - Profit target width = LOWER bound of the downside width
+   *   - Stop width          = UPPER bound of the upside width
+   *
+   * UNITS: both values are in PERCENT, matching RocSeries(): 1.20 means 1.20%.
+   *
+   * REPRODUCIBILITY, parameters, and exceptions: as for
+   * ComputeBootStrappedLongStopAndTarget(). Note that the LONG and SHORT functions
+   * run the same two bootstraps with the same seed, so calling both on the same
+   * series gives mutually consistent bounds.
+   *
+   * @return {profit target width, stop width}, both in percent.
+   */
   template <typename Decimal>
   std::pair<Decimal, Decimal>
   ComputeBootStrappedShortStopAndTarget(const OHLCTimeSeries<Decimal>& series,
-                                      uint32_t period)
+                                        uint32_t period,
+                                        std::optional<std::uint64_t> seed = std::nullopt,
+                                        std::ostream* diag = nullptr)
   {
-    if (series.getNumEntries() < 3)
-      throw std::domain_error("ComputeBootStrappedShortStopAndTarget: input series too small");
+    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
+                                                       "ComputeBootStrappedShortStopAndTarget");
 
-    // RocSeries is in TimeSeriesIndicators.h
-    auto rocSeries = RocSeries(series.CloseTimeSeries(), period);
-    auto rocVec    = rocSeries.getTimeSeriesAsVector();
-    if (rocVec.size() < 3)
-      throw std::domain_error("ComputeBootStrappedShortStopAndTarget: ROC series too small");
+    const Decimal profitWidth = bounds.downside_lower_bound;
+    const Decimal stopWidth   = bounds.upside_upper_bound;
 
-    // Get all 4 bounds from the bootstrap helper
-    auto bounds = detail::ComputeBootstrappedWidths<Decimal>(rocVec);
-
-    // For SHORT trades:
-    // Profit = Conservative Downside = Lower Bound of Downside Width
-    // Stop   = Conservative Upside   = Upper Bound of Upside Width
-    Decimal profitWidth = bounds.downside_lower_bound;
-    Decimal stopWidth   = bounds.upside_upper_bound;
-
-    // Ensure non-degenerate widths
-    const Decimal eps = DecimalConstants<Decimal>::createDecimal("1e-8");
-    if (profitWidth <= DecimalConstants<Decimal>::DecimalZero)
-      profitWidth = eps;
-    if (stopWidth   <= DecimalConstants<Decimal>::DecimalZero)
-      stopWidth   = eps;
+    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
+        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
+      throw std::runtime_error("ComputeBootStrappedShortStopAndTarget: "
+                               "non-positive width (degenerate return distribution)");
 
     return {profitWidth, stopWidth};
   }
