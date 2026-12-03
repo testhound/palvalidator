@@ -6,7 +6,11 @@
 #include <algorithm>
 #include <utility>
 #include <ostream>
-#include <stdexcept>  // for std::domain_error
+#include <stdexcept>  // for std::domain_error, std::runtime_error
+#include <sstream>
+#include <optional>
+#include <cstdint>
+#include <cmath>
 
 // Project headers
 #include "TimeSeriesIndicators.h"
@@ -1621,21 +1625,164 @@ TEST_CASE("TimeSeriesIndicators Tests", "[TimeSeriesIndicators]")
       REQUIRE_THROWS_AS(ComputeBootStrappedShortStopAndTarget<DecimalType>(tiny, 1),
                         std::domain_error);
       
-      // --- Test 3: > 3 bars but < kMinBootstrapSize (returns eps) ---
+      // --- Test 3: > 3 bars but < kMinBootstrapSize (30) ---
+      // The bootstrap cannot run, so the functions now throw std::runtime_error
+      // instead of silently returning a 1e-8 sentinel width.
       OHLCTimeSeries<DecimalType> small(TimeFrame::DAILY, TradingVolume::SHARES);
-      for (int i = 1; i <= 15; ++i) { // 15 bars < 30 (kMinBootstrapSize)
+      for (int i = 1; i <= 15; ++i) { // 15 bars -> 14 ROC values < 30
 	std::string day = (i < 10 ? "0" + std::to_string(i) : std::to_string(i));
 	small.addEntry(*createEquityEntry("202305" + day, "100", "101", "99", "100", 1000));
       }
 
-      auto [L_target, L_stop] = ComputeBootStrappedLongStopAndTarget<DecimalType>(small, 1);
-      auto [S_target, S_stop] = ComputeBootStrappedShortStopAndTarget<DecimalType>(small, 1);
-      
-      // Should return the degenerate epsilon bounds
-      REQUIRE(L_target == decimalApprox(eps, TEST_DEC_TOL_INDICATORS));
-      REQUIRE(L_stop   == decimalApprox(eps, TEST_DEC_TOL_INDICATORS));
-      REQUIRE(S_target == decimalApprox(eps, TEST_DEC_TOL_INDICATORS));
-      REQUIRE(S_stop   == decimalApprox(eps, TEST_DEC_TOL_INDICATORS));
+      REQUIRE_THROWS_AS(ComputeBootStrappedLongStopAndTarget<DecimalType>(small, 1),
+                        std::runtime_error);
+      REQUIRE_THROWS_AS(ComputeBootStrappedShortStopAndTarget<DecimalType>(small, 1),
+                        std::runtime_error);
+
+      // The internal helper reports the same condition as std::nullopt.
+      auto rocVec = RocSeries(small.CloseTimeSeries(), 1).getTimeSeriesAsVector();
+      REQUIRE_FALSE(mkc_timeseries::detail::ComputeBootstrappedWidths<DecimalType>(rocVec)
+                    .has_value());
+
+      // --- Test 4: period == 0 is rejected ---
+      REQUIRE_THROWS_AS(ComputeBootStrappedLongStopAndTarget<DecimalType>(small, 0),
+                        std::domain_error);
+      (void)eps;
+    }
+
+  SECTION("BootstrappedIndicators — reproducibility, seeding, diagnostics, block length")
+    {
+      using mkc_timeseries::ComputeBootStrappedLongStopAndTarget;
+      using mkc_timeseries::ComputeBootStrappedShortStopAndTarget;
+      using mkc_timeseries::WidthBoundMethod;
+      namespace det = mkc_timeseries::detail;
+      using DC = DecimalConstants<DecimalType>;
+
+      // 80-bar series with mixed moves and a few shocks (same shape as the
+      // negative-skew test above, kept local so this section is self-contained).
+      OHLCTimeSeries<DecimalType> series(TimeFrame::DAILY, TradingVolume::SHARES);
+      double close = 100.0;
+      boost::gregorian::date d(2023, 1, 2);
+      for (int i = 1; i <= 80; ++i) {
+        double r = (i % 2 == 0 ? +0.005 : -0.005);
+        if (i == 20 || i == 50 || i == 70) r = -0.030;
+        if (i == 40) r = +0.015;
+        r += static_cast<double>(i) * 0.00001;
+
+        const double open  = close;
+        const double nextC = close * (1.0 + r);
+        series.addEntry(*createEquityEntry(boost::gregorian::to_iso_string(d),
+                                           std::to_string(open),
+                                           std::to_string(std::max(open, nextC) * 1.002),
+                                           std::to_string(std::min(open, nextC) * 0.998),
+                                           std::to_string(nextC),
+                                           1000));
+        close = nextC;
+        d += boost::gregorian::days(1);
+      }
+
+      const auto rocVec = RocSeries(series.CloseTimeSeries(), 1).getTimeSeriesAsVector();
+
+      SECTION("Same input gives bit-identical results (default seed)") {
+        auto [L_t1, L_s1] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1);
+        auto [L_t2, L_s2] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1);
+        auto [S_t1, S_s1] = ComputeBootStrappedShortStopAndTarget<DecimalType>(series, 1);
+        auto [S_t2, S_s2] = ComputeBootStrappedShortStopAndTarget<DecimalType>(series, 1);
+
+        // Exact equality: the CRN provider makes every replicate a pure function
+        // of (key, replicate index), independent of thread scheduling.
+        REQUIRE(L_t1 == L_t2);
+        REQUIRE(L_s1 == L_s2);
+        REQUIRE(S_t1 == S_t2);
+        REQUIRE(S_s1 == S_s2);
+      }
+
+      SECTION("Default seed equals hash of the ROC series") {
+        const std::uint64_t h = det::hashSeries(rocVec);
+
+        auto [L_def_t, L_def_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1);
+        auto [L_exp_t, L_exp_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1, h);
+        REQUIRE(L_def_t == L_exp_t);
+        REQUIRE(L_def_s == L_exp_s);
+
+        auto bounds = det::ComputeBootstrappedWidths<DecimalType>(rocVec);
+        REQUIRE(bounds.has_value());
+        REQUIRE(bounds->master_seed == h);
+      }
+
+      SECTION("Explicit seeds: same seed reproduces, different seed changes streams") {
+        const std::uint64_t seedA = 0x123456789ABCDEF0ull;
+        const std::uint64_t seedB = 0x0FEDCBA987654321ull;
+
+        auto [a1_t, a1_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1, seedA);
+        auto [a2_t, a2_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1, seedA);
+        auto [b_t,  b_s ] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1, seedB);
+
+        REQUIRE(a1_t == a2_t);
+        REQUIRE(a1_s == a2_s);
+
+        // A different seed may land on the same bootstrap order statistic
+        // (quantile widths are discrete-valued), so equality is not tested.
+        // It must, however, give materially the same answer.
+        INFO("seedA: target=" << a1_t << " stop=" << a1_s
+             << "  seedB: target=" << b_t << " stop=" << b_s);
+        REQUIRE(b_t > DC::DecimalZero);
+        REQUIRE(b_s > DC::DecimalZero);
+        const double relT = std::fabs(num::to_double(b_t) / num::to_double(a1_t) - 1.0);
+        const double relS = std::fabs(num::to_double(b_s) / num::to_double(a1_s) - 1.0);
+        REQUIRE(relT < 0.25);
+        REQUIRE(relS < 0.25);
+      }
+
+      SECTION("Long and short functions share one set of bounds") {
+        auto bounds = det::ComputeBootstrappedWidths<DecimalType>(rocVec);
+        REQUIRE(bounds.has_value());
+
+        auto [L_t, L_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(series, 1);
+        auto [S_t, S_s] = ComputeBootStrappedShortStopAndTarget<DecimalType>(series, 1);
+
+        REQUIRE(L_t == bounds->upside_lower_bound);
+        REQUIRE(L_s == bounds->downside_upper_bound);
+        REQUIRE(S_t == bounds->downside_lower_bound);
+        REQUIRE(S_s == bounds->upside_upper_bound);
+
+        // Lower bound of an interval never exceeds its upper bound.
+        REQUIRE(L_t <= S_s);   // upside:   lower <= upper
+        REQUIRE(S_t <= L_s);   // downside: lower <= upper
+
+        // Method is always one of the two supported paths.
+        REQUIRE((bounds->upside_method == WidthBoundMethod::BCa ||
+                 bounds->upside_method == WidthBoundMethod::Percentile));
+        REQUIRE((bounds->downside_method == WidthBoundMethod::BCa ||
+                 bounds->downside_method == WidthBoundMethod::Percentile));
+      }
+
+      SECTION("Diagnostics go to the supplied stream") {
+        std::ostringstream diag;
+        auto [L_t, L_s] = ComputeBootStrappedLongStopAndTarget<DecimalType>(
+            series, 1, std::nullopt, &diag);
+        (void)L_t; (void)L_s;
+
+        const std::string out = diag.str();
+        INFO(out);
+        REQUIRE(out.find("Final block length used") != std::string::npos);
+        REQUIRE(out.find("CRN master seed") != std::string::npos);
+        REQUIRE(out.find("Upside width") != std::string::npos);
+        REQUIRE(out.find("Downside width") != std::string::npos);
+      }
+
+      SECTION("Block length is raised to minBlockLength (overlapping ROC guard)") {
+        // n = 79 < 100 -> floor(cbrt(79)) = 4 before the guard.
+        auto base = det::ComputeBootstrappedWidths<DecimalType>(rocVec);
+        REQUIRE(base.has_value());
+        REQUIRE(base->block_length == 4);
+
+        auto raised = det::ComputeBootstrappedWidths<DecimalType>(rocVec, 15);
+        REQUIRE(raised.has_value());
+        REQUIRE(raised->block_length == 15);
+        REQUIRE(raised->upside_lower_bound   > DC::DecimalZero);
+        REQUIRE(raised->downside_upper_bound > DC::DecimalZero);
+      }
     }
 SECTION("BootstrappedIndicators — Positive Skew (Bullish Asymmetry)")
   {
