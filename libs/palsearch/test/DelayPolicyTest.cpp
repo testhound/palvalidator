@@ -29,9 +29,10 @@ namespace
 TEST_CASE("palsetup profitability threshold", "[AcceptanceFilter]")
 {
   // DESIGN.md 3.7 / fixtures/*_palsetup.txt: DIA long 72.04542098%, short 66.91972159%;
-  // UNG long 69.43621842%, short 69.94339072%. palsetup computes these from its unrounded target
-  // and stop, so recomputing from the printed values (as the reference generator does) differs
-  // by up to 5e-8: 72.0454209592, 66.9197216285, 69.4362183709, 69.9433906225.
+  // UNG long 69.43621842%, short 69.94339072%. palsetup uses the same target and stop but computes
+  // 100*2/(2 + T/S) in decimal<8> (T/S and each step rounded to 8 decimals, half up); in double (as
+  // here and in the reference generator) the values differ by up to 5e-8:
+  // 72.0454209592, 66.9197216285, 69.4362183709, 69.9433906225.
   REQUIRE_THAT(profitabilityThreshold(1.08202, 1.394308), WithinAbs(72.0454209592, 1e-10));
   REQUIRE_THAT(profitabilityThreshold(1.08202, 1.394308), WithinAbs(72.04542098, 1e-7));
   REQUIRE_THAT(profitabilityThreshold(1.197429, 1.211169), WithinAbs(66.91972159, 1e-7));

@@ -1,5 +1,6 @@
-// ThresholdAgreementTest.cpp - palsetup's printed minimum profitability and the value recomputed
-// from its printed target and stop (as the reference generator does) differ by up to 5e-8.
+// ThresholdAgreementTest.cpp - palsetup's printed minimum profitability (computed in decimal<8>)
+// and the value computed in double from the same target and stop (as the reference generator
+// does) differ by up to 5e-8.
 // This test proves, by exhaustive enumeration, that the difference cannot change any acceptance
 // decision for up to 2,000 trades: for every achievable win % (100 * wins / trades), the
 // AcceptanceFilter's comparison gives the same answer with either threshold.

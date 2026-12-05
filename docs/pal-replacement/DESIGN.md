@@ -692,3 +692,62 @@ hold up better, drop the window from production use. This was impractical with P
    existing `libs/timeseries` code and feed them into the search configuration.
 10. **Backtester agreement** (Section 8.6 decision, then test 10).
 11. **Candidate-window options** (Section 5.10) and the out-of-sample study (Section 8.7).
+
+### 9.1 Step 9 design addendum (draft for review)
+
+**Structure.** palsetup's computing code (loading with symbol-aware rounding, the quantization-aware
+clean start, the split, the bootstrapped target/stop, the thresholds, the output files) moves into a
+library (`libs/palsetup`, namespace `mkc_palsetup`). The `palsetup` command becomes a thin wrapper
+around it and keeps its options and outputs; a golden test checks its files are byte-identical before
+and after the move. `palsearch` and palvalidator's self-contained mode (SURVEY.md §7 decisions 3 and 7)
+call the same library: data → setup → search (in memory) → `AstBuilder` → validation. The
+self-contained mode still writes the export, `<SYM>_config.csv` and `<SYM>_ALL.txt`; validation itself
+is unchanged.
+
+**Target, stop and threshold: one value each, made once.**
+- Target and stop are `decimal<8>` values produced once by the library, at the precision palsetup
+  prints. Every consumer receives that same value: the search, the export (printed exactly), the AST,
+  the settings file. Nothing re-derives them from a double or from text at a different precision.
+- The pattern hash covers target and stop through `num::toString` of the value
+  (`ProfitTargetInPercentExpression::hashCode`, `StopLossInPercentExpression::hashCode`), so an in-memory
+  pattern and its parsed export hash identically. The step 7 test checks every pattern's target, stop,
+  their hashes and the whole-pattern hash, and the system's hash keys (12,838 DIA patterns).
+- The threshold is computed once, from those values, by one function: palsetup's
+  `100·Pf/(Pf + T/S)` in `decimal<8>` (T/S and each step rounded to 8 decimals, half up). This
+  reproduces all four fixture values exactly (an earlier note blaming unrounded T/S was wrong). The search takes that value as its minimum win %; `profitabilityThreshold()` (double)
+  remains only for comparison with the Python reference.
+- Target and stop are used beyond the exit rules and the hash:
+  the validation policies (`MonteCarloTestPolicy.h`: expected PAL profitability, log payoff ratio),
+  palvalidator's `calculateTheoreticalPALProfitability` and `PatternReporter`, `MetaStrategyAnalyzer`'s
+  slippage floor, the code generators, palholdinganalysis and palcodegen. With one value at the source,
+  all of them see the same numbers for in-memory and parsed patterns. **Open:** the policies and
+  palvalidator compute the threshold as `(Pf/(Pf + R))·100` in `decimal<8>`, which differs from
+  palsetup's by up to 4×10⁻⁷ (DIA long 72.04542100 vs 72.04542098). Making them call the shared
+  function changes validation output, so it needs the owner's approval.
+
+**Settings file.** Every run (palsetup, palsearch, self-contained palvalidator) writes
+`<SYM>_settings.json`: program and git version; data file, format, timeframe, symbol and a content hash;
+clean-start bar; the split method and its parameters; the **actual** first and last bar and bar count of
+each period (in-sample, out-of-sample, reserved); per side the target, stop and threshold (exact text)
+with Pf and the holding period; the bootstrap master seed actually used (`BootStrapIndicators`
+reports it); and, for a search, the catalog file and fingerprint and the search settings.
+
+**In-sample split.** Exactly one of:
+- `--is-percent P` (default, today's behaviour: 60/40/0 of the bars after the clean start);
+- `--is-end YYYYMMDD`: inclusive, snapped to the last bar on or before that date (for intraday, the
+  last bar of that day);
+- `--is-end YYYYMMDDTHHMMSS` (intraday): snapped to the last bar at or before that time.
+
+Optional `--is-start` (default: the clean start), snapped to the first bar on or after it. The
+out-of-sample period runs from the next bar to the end, less any reserved percentage. Errors: a date
+outside the data (before the clean start or after the last bar), start after end, an empty period.
+Warnings: a period shorter than a configurable minimum (proposed defaults: in-sample 1,000 bars,
+out-of-sample 250 bars). The dates used are printed and recorded in the settings file.
+
+**Intraday.** The search and validation read the in-memory series with real bar times. Nothing on the
+new path reads palsetup's bar-numbered `<SYM>_IS.txt`; that file is still written for PAL itself.
+
+**Questions for the owner.** (1) Library name and location. (2) Settings file format (JSON proposed; the
+catalog already uses RapidJSON). (3) Minimum period lengths for the warnings. (4) Whether the reserved
+percentage still applies with a date split. (5) Approval to make the validation policies use the shared
+threshold function.

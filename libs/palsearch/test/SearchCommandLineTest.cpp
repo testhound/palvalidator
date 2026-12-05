@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -229,6 +230,20 @@ TEST_CASE("The AST list handed to palvalidator equals the parse of the export", 
     }
   INFO("first difference: " << first);
   REQUIRE(differences == 0);
+
+  // The pattern hashes (which include target and stop) agree as a whole: the system's long and
+  // short maps are keyed by them.
+  auto keys = [](auto begin, auto end) {
+    std::vector<unsigned long long> k;
+    for (auto it = begin; it != end; ++it)
+      k.push_back(it->first);
+    std::sort(k.begin(), k.end());
+    return k;
+  };
+  REQUIRE(keys(built->patternLongsBegin(), built->patternLongsEnd()) ==
+          keys(parsed->patternLongsBegin(), parsed->patternLongsEnd()));
+  REQUIRE(keys(built->patternShortsBegin(), built->patternShortsEnd()) ==
+          keys(parsed->patternShortsBegin(), parsed->patternShortsEnd()));
   std::filesystem::remove_all(dir);
 }
 

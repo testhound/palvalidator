@@ -200,8 +200,10 @@ reference has the matching `pal_percents()`.
   delay only if `win% > best + 1e-9`. Both match the reference exactly; don't change one without the
   other.
 - **Threshold:** in production palsetup supplies the minimum profitability. Its printed values
-  differ from `profitabilityThreshold()` recomputed from the printed target and stop by up to 5e-8,
-  because palsetup uses the unrounded target and stop. The golden tests use the recomputed value, as
+  differ from `profitabilityThreshold()` by up to 5e-8. Both use the same target and stop (palsetup's
+  are `decimal<8>` and printed exactly); palsetup computes `100·2/(2 + T/S)` in `decimal<8>`, rounding
+  T/S and each step to 8 decimals (half up), while `profitabilityThreshold()` uses `double`. That
+  reproduces all four fixture values exactly. The golden tests use the `double` value, as
   the reference does. `ThresholdAgreementTest` proves by enumeration that, for both fixtures and
   sides, no win % achievable with up to 2,000 trades is accepted by one value and rejected by the
   other.

@@ -109,6 +109,10 @@ namespace palsearch_test
     if (a.getPatternExpression()->hashCode() != b.getPatternExpression()->hashCode())
       return "expression hash";
     if (da->hashCode() != db->hashCode()) return "description hash";
+    if (a.getProfitTargetAsDecimal() != b.getProfitTargetAsDecimal()) return "profit target";
+    if (a.getStopLossAsDecimal() != b.getStopLossAsDecimal()) return "stop loss";
+    if (a.getProfitTarget()->hashCode() != b.getProfitTarget()->hashCode()) return "profit target hash";
+    if (a.getStopLoss()->hashCode() != b.getStopLoss()->hashCode()) return "stop loss hash";
     if (a.hashCode() != b.hashCode()) return "pattern hash";
     return "";
   }
