@@ -1,8 +1,11 @@
 # palsearch — PAL replacement search engine
 
 `libs/palsearch` (namespace `mkc_palsearch`) is a C++ replacement for the pattern search in
-Price Action Lab (PAL). The goal is to find the same patterns PAL finds, with the same statistics,
-on the same data, without running PAL itself.
+Price Action Lab (PAL). Given in-sample OHLC data and a profit target and stop per side, it
+searches a catalog of templates for price-action patterns that pass PAL's acceptance rules. It
+reports each one with the same statistics PAL would (Trades, PL/PS, CL, Index Date) and writes
+them in PAL's export format, so the existing validation pipeline can consume them without running
+PAL.
 
 - **Specification:** [`docs/pal-replacement/DESIGN.md`](../../docs/pal-replacement/DESIGN.md).
   Read it before changing anything here.
@@ -20,23 +23,53 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | Step | Content | State |
 |------|---------|-------|
 | 1 | Codebase survey (SURVEY.md) | done |
-| 2 | `OutcomeTable` + delay-aware simulator; acceptance test 2 | **done** |
+| 2 | Simulation core: `OutcomeTable` + delay-aware simulator; acceptance test 2 | **done** |
 | 3+ | Template catalog, ranking search, acceptance filter, export writer, CLI, palvalidator integration | not started |
 
-At this stage the library can evaluate a pattern parsed from a PAL export and reproduce PAL's
-trade statistics for it exactly. It does not search yet.
+Step 2 built the **simulation core the search uses to score candidates**. It was built first
+(DESIGN.md §9) and checked against PAL's own exported patterns, because that isolates the data
+loading and every trade rule before any search code exists. The search itself is not implemented
+yet.
 
-## What the library does (so far)
+## How the search works (DESIGN.md §5.2)
 
-Given in-sample OHLC data and a pattern, i.e. a chain of strict comparisons such as
-`CLOSE OF 3 BARS AGO > HIGH OF 5 BARS AGO > ...`, the library:
+For each template (an ordered set of `(field, offset)` price points) in the catalog:
 
-1. finds every bar on which the pattern holds (`ConditionPattern`);
-2. looks up the outcome of a trade signalled on each of those bars (`OutcomeTable`);
-3. replays the signals one position at a time, honouring PAL's delay rule
-   (`PalTradeSimulator`), to produce **Trades**, **win %** and **CL** (maximum consecutive
-   losses);
-4. formats the win % the way PAL prints it (`PalPercent.h`).
+1. **Ranking signatures.** On every bar, rank the template's prices from highest to lowest. Bars
+   with tied prices are skipped, since no strict chain can hold on them. Bars with the same ranking
+   satisfy exactly the same `P1 > P2 > ... > Pk` pattern, so grouping bars by ranking yields, in
+   one pass, every pattern the template can produce together with every bar on which it formed.
+2. **Candidates.** A ranking is a candidate if it occurs in the candidate window (PAL's Search
+   Depth). Its Index Date is the latest bar in the window on which it occurs.
+3. **Scoring.** For each candidate and each delay `d = 0..5`, simulate it with the shared
+   `OutcomeTable` for its side, starting from the ranking's formation bars
+   (`PalTradeSimulator`). This gives Trades, win % and CL for every delay. Evaluation always uses
+   the whole in-sample history, not just the window.
+4. **Acceptance.** Apply the filters (profitability threshold, minimum trades, maximum CL) and
+   choose the delay (`DelayPolicy`).
+5. **Output.** Build an AST for each accepted pattern and write the PAL-format export.
+
+There is no per-pattern scan of the history and no per-bar evaluation of conditions. The
+`OutcomeTable` makes each trade an O(1) lookup.
+
+### What exists today
+
+| Component | Role in the search | Step |
+|-----------|--------------------|------|
+| `PriceMatrix` | The price data every template is ranked on | 2 |
+| `OutcomeTable` | Trade outcomes for every bar, computed once per side and shared by all candidates (step 3 above) | 2 |
+| `PalTradeSimulator` | Scores one candidate at one delay (step 3 above) | 2 |
+| `PalPercent.h` | Win % as PAL rounds it, for the acceptance comparison and the export text | 2 |
+| `ConditionPattern` | **Verification aid, not part of the search core** (see below) | 2 |
+| Catalog, ranking signatures, filters, delay policy, writer | Steps 1, 2, 4 and 5 above | 3+ |
+
+**`ConditionPattern`** reads a pattern from a parsed PAL export (`fromAst()`) and evaluates it
+condition by condition. The search never does this, since it works from ranking groups. It exists
+so PAL's own patterns can be fed through the search's simulator: the golden tests for acceptance
+test 2 (simulation) and test 3 (Index Date) today, and later the comparison of search output with
+PAL's export and the writer round-trip. A "verify this export" CLI mode or palvalidator could also
+use it. It is the only class that depends on the priceactionlab AST, and the search core must not
+depend on it.
 
 ## Files
 
@@ -46,7 +79,7 @@ Given in-sample OHLC data and a pattern, i.e. a chain of strict comparisons such
 | `PriceMatrix.h/.cpp` | Read-only OHLC data as four contiguous `double` arrays plus timestamps. `fromTimeSeries()` builds one from an `OHLCTimeSeries`. It also looks up bars by timestamp or date. |
 | `OutcomeTable.h/.cpp` | For one (side, target %, stop %), the outcome (Win / Loss / Unresolved) and exit bar of a trade signalled on every bar. It is computed once and shared by every pattern with those settings. DESIGN.md §3.6 rules 1–5. |
 | `PalTradeSimulator.h` | One-position-at-a-time simulation from a pattern's formation bars and delay, producing `TradeStatistics` (trades, wins, max consecutive losses). DESIGN.md §3.6 rules 6–7. |
-| `ConditionPattern.h/.cpp` | A pattern as a list of `GreaterThanCondition`s plus side, target and stop. `fromAst()` reads a parsed `PriceActionLabPattern` from `libs/priceactionlab`. It also provides the delay, firing bars and formation bars, and `withoutDelay()`. |
+| `ConditionPattern.h/.cpp` | *Verification aid.* A pattern as a list of `GreaterThanCondition`s plus side, target and stop. `fromAst()` reads a parsed `PriceActionLabPattern` from `libs/priceactionlab`. It also provides the delay, firing bars and formation bars, and `withoutDelay()`. |
 | `PalPercent.h` | PAL's win-percentage rounding and formatting, using exact integer arithmetic. |
 | `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab` and `timeseries`, and the `palsearch_unit_tests` target. |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
@@ -54,7 +87,7 @@ Given in-sample OHLC data and a pattern, i.e. a chain of strict comparisons such
 | `test/PalTradeSimulatorTest.cpp` | Position blocking, delay blocking on the formation bar, unresolved trades, max consecutive losses. |
 | `test/ConditionPatternTest.cpp` | Strict `>` evaluation, delay handling, reading parsed long and short patterns. |
 | `test/PalPercentTest.cpp` | Half-up rounding and formatting. |
-| `test/PalExportFixtureTest.cpp` | Golden acceptance tests 2 and 3 on the DIA and UNG PAL exports. |
+| `test/PalExportFixtureTest.cpp` | Golden acceptance tests 2 and 3: PAL's exported DIA and UNG patterns, simulated by the search's simulation core. |
 
 ## Rules maintainers must preserve
 
@@ -154,8 +187,8 @@ make -j 10 tests                    # all suites through ctest
 - Namespace `mkc_palsearch`.
 - Classes in `CamelCase` files, one main class per header.
 - The AST classes from `libs/priceactionlab` are in the global namespace. `PalParseDriver` and
-  `AstResourceManager` are in `mkc_palast`. Only `ConditionPattern.cpp` depends on the AST. Keep the search core
-  independent of it.
+  `AstResourceManager` are in `mkc_palast`. Only `ConditionPattern.cpp` reads the AST. Keep the
+  search core independent of it; the future `AstBuilder` will only produce ASTs.
 - Public functions throw `std::invalid_argument` on invalid input (non-positive target or stop,
   empty pattern, unsupported AST nodes).
 - Do not use, extend or copy code from the removed legacy pattern-discovery libraries
