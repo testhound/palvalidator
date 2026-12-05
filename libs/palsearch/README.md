@@ -46,9 +46,15 @@ the PAL-format export palvalidator reads today, and the run summary.
 Step 9d adds `palsearch --setup`: from the whole data file, palsearch does what palsetup does,
 through `libs/palsetup` (symbol-aware rounding, clean start, split by percentages or dates,
 bootstrapped target/stop and threshold), searches the in-sample bars with their real times (also
-intraday) and writes the settings file (`<SYM>_settings.json` with a `search` section: catalog and
-its fingerprint, sides, target multiple, search parameters, outputs). Everything comes from the
-command line; it never prompts. Without `--setup` the command is unchanged.
+intraday) and writes what palvalidator reads, as palsetup + PAL would: under `--output-dir`
+(default `.`) palsetup's `<SYM>_Validation/<timeframe>/Roc<N>/Validation_Files` tree with the same
+files palsetup writes there (in each `Risk_Reward_*`: `<SYM>_config.csv` and `<SYM>_ALL.txt`; then
+`<SYM>_OOS.txt`, `<SYM>_reserved.txt`, `<SYM>_Palsetup_Details.txt`) through the library's writers,
+the export of the searched sides as `<SYM>_IR.txt` in the target multiple's `Risk_Reward_*`
+directory (the file the config CSV names), and `<SYM>_settings.json` with a `search` section
+(catalog and fingerprint, sides, target multiple, search parameters, outputs). There are no
+`PAL_Files` (PAL's inputs). Everything comes from the command line; it never prompts. Without
+`--setup` the command is unchanged.
 
 ```
 palsearch --setup --data QQQ.txt --catalog template_catalog.json --split 60,30,10 --out QQQ_IR.txt
@@ -62,7 +68,9 @@ palsearch --setup --data SSO_Hourly.txt --format tradestation --timeframe Intrad
 bootstrap seed) equals palsetup's golden settings file for the same request, that the target
 multiples match palsetup's `.TRS` values, that nothing reads standard input, and that the exports
 are byte-identical to the classic command given the same target/stop, threshold and period by hand
-(daily and intraday).
+(daily and intraday). `palsetup_golden_test` runs each palsetup golden case through
+`palsearch --setup` too: every validation file must have palsetup's SHA-256, and the settings file
+must equal palsetup's apart from `program` and `search`.
 
 ## How the search works (DESIGN.md §5.2)
 

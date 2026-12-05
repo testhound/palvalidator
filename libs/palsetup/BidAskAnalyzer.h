@@ -1,4 +1,5 @@
 #pragma once
+#include <ostream>
 
 #include "PalSetupTypes.h"
 #include "TimeSeries.h"
@@ -20,6 +21,8 @@ class BidAskAnalyzer
 {
 public:
   BidAskAnalyzer();
+  /// The analysis diagnostics (zero spreads) go to `log` instead of standard output.
+  explicit BidAskAnalyzer(std::ostream& log);
   ~BidAskAnalyzer() = default;
   
   /**
@@ -73,6 +76,8 @@ private:
     std::ostream& outputStream,
     const SpreadEstimationResults& results,
     bool verbose);
+private:
+  std::ostream* log_;
 };
 
 } // namespace mkc_palsetup

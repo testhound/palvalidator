@@ -10,7 +10,10 @@
 #include "PalSetupTypes.h"
 #include "SplitDates.h"
 #include "SplitPlan.h"
+#include <filesystem>
 #include <memory>
+#include <optional>
+#include <rapidjson/document.h>
 #include <ostream>
 #include <string>
 
@@ -38,6 +41,29 @@ PreparedSetup prepareSetup(const SetupConfiguration& config, std::ostream& log);
 
 /// The bootstrapped long and short target/stop of the in-sample period.
 CombinedStatisticsResults computeTargetsAndStops(const PreparedSetup& setup);
+
+/// palsetup's directory tree under `root` (DirectoryManager); PAL_Files only with `palFiles`.
+DirectoryPaths createOutputDirectories(const PreparedSetup& setup, const std::filesystem::path& root,
+                                       bool palFiles);
+
+/// What writeValidationOutputs() produced.
+struct ValidationOutputs
+{
+    BidAskSpreadAnalysis spreads;            ///< of the out-of-sample period (in the details file)
+    std::filesystem::path settingsFile;
+};
+
+/**
+ * @brief Writes palsetup's validation files with its writers: in each Risk_Reward_* directory
+ *        <SYM>_ALL.txt and <SYM>_config.csv, then <SYM>_OOS.txt, <SYM>_reserved.txt (if any),
+ *        <SYM>_Palsetup_Details.txt and the settings file (default <SYM>_settings.json in
+ *        Validation_Files). The bid/ask diagnostics go to `log`.
+ */
+ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const CombinedStatisticsResults& stats,
+                                         const DirectoryPaths& paths, std::ostream& log,
+                                         const std::string& program,
+                                         const rapidjson::Value* search = nullptr,
+                                         const std::optional<std::filesystem::path>& settingsFile = std::nullopt);
 
 /// palsetup's default ticker for a data file: the leading letters of its name (QQQ_daily.txt -> QQQ).
 std::string defaultTickerForFile(const std::string& fileName);

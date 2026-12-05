@@ -9,7 +9,9 @@
 namespace mkc_palsetup
 {
 
-BidAskAnalyzer::BidAskAnalyzer() = default;
+BidAskAnalyzer::BidAskAnalyzer() : log_(&std::cout) {}
+
+BidAskAnalyzer::BidAskAnalyzer(std::ostream& log) : log_(&log) {}
 
 BidAskSpreadAnalysis BidAskAnalyzer::analyzeSpreads(const mkc_timeseries::OHLCTimeSeries<Num>& series,
 						    const Num& securityTick,
@@ -64,9 +66,9 @@ BidAskSpreadAnalysis BidAskAnalyzer::analyzeSpreads(const mkc_timeseries::OHLCTi
 
       double zeroPercentage = (static_cast<double>(zeroCount) / edgeSpreads.size()) * 100.0;
 
-      std::cout << "\n[Diagnostic] Edge Estimator Zero Spreads:" << std::endl;
-      std::cout << "  Total spreads calculated: " << edgeSpreads.size() << std::endl;
-      std::cout << "  Zero spreads: " << zeroCount
+      *log_ << "\n[Diagnostic] Edge Estimator Zero Spreads:" << std::endl;
+      *log_ << "  Total spreads calculated: " << edgeSpreads.size() << std::endl;
+      *log_ << "  Zero spreads: " << zeroCount
                 << " (" << std::fixed << std::setprecision(2)
                 << zeroPercentage << "%)" << std::endl;
 

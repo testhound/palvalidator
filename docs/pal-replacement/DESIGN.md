@@ -782,6 +782,9 @@ changes.
   The search's minimum win % is the library's `decimal<8>` threshold converted to double. Choices
   made: `--intraday-minutes` is required for intraday data (palsetup's prompt defaults to 90);
   `--target-multiple 0.5|1.0|2.0` selects the `.TRS` variant (default 1.0); the settings file defaults
-  to `<SYM>_settings.json` next to the first export. palsearch writes no config CSV or `_ALL.txt` yet
-  (not needed until palvalidator's self-contained mode).
+  to `<SYM>_settings.json` in `Validation_Files`. Follow-up (owner): `--setup` also writes palsetup's
+  validation files through the same library writers (`writeValidationOutputs()`, which palsetup now
+  calls too) and the export as `<SYM>_IR.txt` in the target multiple's `Risk_Reward_*` directory, so
+  one palsearch run replaces palsetup + PAL for palvalidator's file-based workflow; the golden test
+  checks those files equal palsetup's byte for byte.
 - 9e: threshold unification in validation (with the before/after palvalidator comparison).

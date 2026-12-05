@@ -1,5 +1,9 @@
 #include "SetupPipeline.h"
+#include "BidAskAnalyzer.h"
+#include "DirectoryManager.h"
+#include "FileOperations.h"
 #include "SecurityAttributesFactory.h"
+#include "SettingsFile.h"
 #include "StatisticsCalculator.h"
 #include "TimeSeriesProcessor.h"
 
@@ -37,6 +41,37 @@ CombinedStatisticsResults computeTargetsAndStops(const PreparedSetup& setup)
 {
     StatisticsCalculator calculator;
     return calculator.calculateSeparateStopAndTarget(setup.split.getInSample(), setup.config.getHoldingPeriod());
+}
+
+DirectoryPaths createOutputDirectories(const PreparedSetup& setup, const std::filesystem::path& root,
+                                       bool palFiles)
+{
+    DirectoryManager directories;
+    return directories.createDirectoryStructure(setup.config, root, palFiles);
+}
+
+ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const CombinedStatisticsResults& stats,
+                                         const DirectoryPaths& paths, std::ostream& log,
+                                         const std::string& program, const rapidjson::Value* search,
+                                         const std::optional<std::filesystem::path>& settingsFile)
+{
+    const SetupConfiguration& config = setup.config;
+    BidAskAnalyzer bidAsk(log);
+    ValidationOutputs out;
+    out.spreads = bidAsk.analyzeSpreads(setup.split.getOutOfSample(), config.getSecurityTick());
+
+    FileOperations files;
+    files.writeValidationFiles(paths, setup.split, config, *setup.series, setup.dates);
+    files.writeSeparateDetailsFile(paths.getValDir(), config, stats, setup.selection.cleanStart,
+                                   setup.split, out.spreads);
+    SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search};
+    if (settingsFile) {
+        writeSetupSettingsFileAs(*settingsFile, record);
+        out.settingsFile = *settingsFile;
+    } else {
+        out.settingsFile = writeSetupSettingsFile(paths.getValDir(), record);
+    }
+    return out;
 }
 
 std::string defaultTickerForFile(const std::string& fileName)

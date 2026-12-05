@@ -9,8 +9,9 @@
 // With --setup (DESIGN.md 9.1, step 9d) palsearch reads the whole data file and does what palsetup
 // does, through libs/palsetup: symbol-aware rounding, clean start, split (percentages or dates), and
 // the bootstrapped target/stop and threshold. It then searches the in-sample bars (with their real
-// times, also intraday) and writes the settings file. Everything comes from the command line;
-// palsearch never prompts.
+// times, also intraday) and writes the files palvalidator reads, as palsetup + PAL would: palsetup's
+// validation files (config CSV, <SYM>_ALL.txt, ...), the settings file and <SYM>_IR.txt. Everything
+// comes from the command line; palsearch never prompts.
 
 #pragma once
 
@@ -63,7 +64,11 @@ namespace mkc_palsearch
     std::string targetMultiple = "1.0";        ///< 0.5, 1.0 or 2.0 x the base target (palsetup's .TRS files)
     bool searchLong = true;
     bool searchShort = true;
-    std::string settingsFile;                  ///< "" = <SYM>_settings.json next to the first export
+    std::string settingsFile;                  ///< "" = <SYM>_settings.json in Validation_Files
+    /// Root of palsetup's <SYM>_Validation/... tree: the validation files palsetup writes, and the
+    /// export of both searched sides as <SYM>_IR.txt in the Risk_Reward_* directory of the target
+    /// multiple (the IR file the config CSV names). No PAL_Files: the search replaces PAL.
+    std::string outputDir = ".";
   };
 
   struct SearchCommand

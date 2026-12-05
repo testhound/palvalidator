@@ -11,4 +11,6 @@ target_link_libraries(palsetup PRIVATE palsetup_lib)
 # Golden test: palsetup's output files must stay byte-identical (DESIGN.md 9.1).
 add_test(NAME palsetup_golden_test
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test/golden_test.sh $<TARGET_FILE:palsetup>
-                 ${CMAKE_SOURCE_DIR}/dataset ${CMAKE_CURRENT_SOURCE_DIR}/test/golden)
+                 ${CMAKE_SOURCE_DIR}/dataset ${CMAKE_CURRENT_SOURCE_DIR}/test/golden
+                 --palsearch $<TARGET_FILE:palsearch_cli>
+                 ${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json)

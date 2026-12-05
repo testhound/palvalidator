@@ -31,7 +31,6 @@ int main(int argc, char** argv)
   try {
     // 1. Initialize components
     UserInterface ui;
-    DirectoryManager dirManager;
     FileOperations fileOps;
         
     // 2. Parse command line and collect user input to build configuration
@@ -74,7 +73,7 @@ int main(int argc, char** argv)
     // Create directory structure (only if not in stats-only mode)
     DirectoryPaths paths(fs::path(), fs::path(), fs::path(), fs::path(), fs::path(), {}, {});
     if (!config.isStatsOnlyMode()) {
-      paths = dirManager.createDirectoryStructure(config);
+      paths = createOutputDirectories(prepared, fs::path(), true);
     }
         
     // Branch based on mode
@@ -92,21 +91,14 @@ int main(int argc, char** argv)
 	// 8. Calculate separate long and short stop and target statistics
 	auto combinedStats = computeTargetsAndStops(prepared);
             
-	// 9. Analyze bid/ask spreads on out-of-sample data
-	BidAskAnalyzer bidAskAnalyzer;
-	auto spreadAnalysis = bidAskAnalyzer.analyzeSpreads(
-							    splitData.getOutOfSample(),
-							    config.getSecurityTick());
-            
-	// 10. Write all output files. The config CSVs and the settings file take their dates from
-	// the same record.
-	const SplitDates& splitDates = prepared.dates;
+	// 9-10. PAL's inputs (.TRS and in-sample files), then the validation files, bid/ask analysis
+	// of the out-of-sample data, details and settings file (the library's writers, shared with
+	// palsearch --setup). The config CSVs and the settings file take their dates from the same record.
 	fileOps.writeSeparateTargetStopFiles(paths.getPalSubDirs(), config.getTickerSymbol(), combinedStats);
 	fileOps.writeDataFiles(paths.getPalSubDirs(), splitData, config);
-	fileOps.writeValidationFiles(paths, splitData, config, *timeSeries, splitDates);
-	fileOps.writeSeparateDetailsFile(paths.getValDir(), config, combinedStats, cleanStart, splitData, spreadAnalysis);
-	writeSetupSettingsFile(paths.getValDir(),
-			       SetupRunRecord{"palsetup", config, *timeSeries, selection, splitDates, combinedStats, plan});
+	const ValidationOutputs outputs =
+	  writeValidationOutputs(prepared, combinedStats, paths, std::cout, "palsetup");
+	const BidAskSpreadAnalysis& spreadAnalysis = outputs.spreads;
             
 	// 11. Display final results
 	std::cout << "In-sample% = " << config.getInsamplePercent() << "%\n";

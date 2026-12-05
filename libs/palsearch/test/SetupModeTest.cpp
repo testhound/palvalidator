@@ -153,11 +153,26 @@ TEST_CASE("palsearch --setup matches palsetup and never prompts", "[cli][setup]"
   std::streambuf* saved = std::cin.rdbuf(&counter);
   // the request of palsetup's golden case QQQ: 60/30/10, holding period 1
   const SearchSummary s = runSearchCommand(
-    parseSearchCommandLine(qqq({"--split", "60,30,10", "--out", (dir / "qqq.txt").string()})), log);
+    parseSearchCommandLine(qqq({"--split", "60,30,10", "--out", (dir / "qqq.txt").string(),
+                                "--output-dir", dir.string()})), log);
   std::cin.rdbuf(saved);
   CHECK(counter.reads == 0);
 
-  const rapidjson::Document mine = readJson(dir / "QQQ_settings.json");
+  // palsetup's validation tree, without PAL_Files; the IR file is the export of both sides.
+  const auto valDir = dir / "QQQ_Validation" / "Daily" / "Roc1" / "Validation_Files";
+  CHECK_FALSE(std::filesystem::exists(dir / "QQQ_Validation" / "Daily" / "Roc1" / "PAL_Files"));
+  for (const char* rr : {"Risk_Reward_0_5", "Risk_Reward_1_1", "Risk_Reward_2_1"})
+    {
+      CHECK(std::filesystem::exists(valDir / rr / "QQQ_ALL.txt"));
+      CHECK(readText(valDir / rr / "QQQ_config.csv") ==
+            "QQQ,./QQQ_IR.txt,./QQQ_ALL.txt,PAL,20210827,20231019,20231020,20241115,Daily\n");
+    }
+  CHECK(readText(valDir / "Risk_Reward_1_1" / "QQQ_IR.txt") == readText(dir / "qqq.txt"));
+  CHECK_FALSE(std::filesystem::exists(valDir / "Risk_Reward_0_5" / "QQQ_IR.txt"));
+  for (const char* f : {"QQQ_OOS.txt", "QQQ_reserved.txt", "QQQ_Palsetup_Details.txt"})
+    CHECK(std::filesystem::exists(valDir / f));
+
+  const rapidjson::Document mine = readJson(valDir / "QQQ_settings.json");
   const rapidjson::Document golden = readJson(kPalsetupGoldenDir + "/QQQ.settings.json");
   CHECK(text(mine["program"]["name"]) == "palsearch");
   for (const char* section : {"cleanStart", "split", "holdingPeriod", "long", "short"})
@@ -184,6 +199,7 @@ TEST_CASE("palsearch --setup matches palsetup and never prompts", "[cli][setup]"
   CHECK(text(search["catalog"]["contentHashFnv1a64"]) == "fb34fbc0421a3684");   // catalog_fingerprint.txt
   CHECK(search["sides"].Size() == 2);
   CHECK(text(search["outputs"]["out"]) == (dir / "qqq.txt").string());
+  CHECK(text(search["outputs"]["irFile"]) == (valDir / "Risk_Reward_1_1" / "QQQ_IR.txt").string());
   CHECK(search["candidateWindowBars"].GetUint() == 0);
 
   const std::string summary = log.str();
@@ -200,7 +216,8 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   std::ostringstream log;
   const SearchSummary s = runSearchCommand(
     parseSearchCommandLine(qqq({"--split", "60,30,10", "--side", "long", "--target-multiple", "2.0",
-                                "--modes", "Close", "--settings", (dir / "s.json").string()})), log);
+                                "--modes", "Close", "--settings", (dir / "s.json").string(),
+                                "--output-dir", dir.string()})), log);
   // palsetup's QQQ_2_0_LONG.TRS (golden settings: long.targetMultiples[2])
   const rapidjson::Document golden = readJson(kPalsetupGoldenDir + "/QQQ.settings.json");
   const auto& two = golden["long"]["targetMultiples"][2];
@@ -212,6 +229,10 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   CHECK_FALSE(s.result.shortResult);
   const rapidjson::Document mine = readJson(dir / "s.json");
   CHECK(text(mine["search"]["targetMultiple"]) == "2.0");
+  // the IR file goes where palsetup's 2:1 config CSV expects it
+  const auto valDir = dir / "QQQ_Validation" / "Daily" / "Roc1" / "Validation_Files";
+  CHECK(std::filesystem::exists(valDir / "Risk_Reward_2_1" / "QQQ_IR.txt"));
+  CHECK_FALSE(std::filesystem::exists(valDir / "Risk_Reward_1_1" / "QQQ_IR.txt"));
   std::filesystem::remove_all(dir);
 }
 
@@ -226,7 +247,7 @@ namespace
     std::ostringstream log;
     for (const std::string& o : std::vector<std::string>{
            "--out-long", (dir / "setup_long.txt").string(), "--out-short", (dir / "setup_short.txt").string(),
-           "--settings", (dir / "settings.json").string(), "--single-threaded"})
+           "--settings", (dir / "settings.json").string(), "--output-dir", dir.string(), "--single-threaded"})
       setupArgs.push_back(o);
     const SearchSummary s = runSearchCommand(parseSearchCommandLine(setupArgs), log);
     REQUIRE(s.result.longResult->patterns.size() + s.result.shortResult->patterns.size() > 0);

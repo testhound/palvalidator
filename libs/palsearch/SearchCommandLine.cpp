@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -17,6 +18,7 @@
 #include "ProfitabilityThreshold.h"
 #include "SettingsFile.h"
 #include "SetupPipeline.h"
+#include "DirectoryManager.h"
 #include "IndexDate.h"
 #include "ParallelExecutors.h"
 #include "PalExportFormat.h"
@@ -165,16 +167,9 @@ namespace mkc_palsearch
       return p;
     }
 
-    std::string defaultSettingsFile(const SearchCommand& command, const std::string& symbol)
-    {
-      for (const std::string* out : {&command.outFile, &command.outLongFile, &command.outShortFile})
-        if (!out->empty())
-          return (boost::filesystem::path(*out).parent_path() / (symbol + "_settings.json")).string();
-      return symbol + "_settings.json";
-    }
-
     /// The "search" section of the settings file.
-    rapidjson::Document searchSettings(const SearchCommand& command, const SearchConfiguration& config)
+    rapidjson::Document searchSettings(const SearchCommand& command, const SearchConfiguration& config,
+                                       const std::string& irFile)
     {
       rapidjson::Document d;
       d.SetObject();
@@ -210,6 +205,7 @@ namespace mkc_palsearch
       outputs.AddMember("outLong", str(command.outLongFile), alloc);
       outputs.AddMember("outShort", str(command.outShortFile), alloc);
       outputs.AddMember("summary", str(command.summaryFile), alloc);
+      outputs.AddMember("irFile", str(irFile), alloc);
       d.AddMember("outputs", outputs, alloc);
       return d;
     }
@@ -250,8 +246,12 @@ namespace mkc_palsearch
       "  --holding-period N        ROC period of the target/stop bootstrap (default 1)\n"
       "  --side long|short|both    sides to search (default both)\n"
       "  --target-multiple M       0.5, 1.0 (default) or 2.0 x the base target, as palsetup's .TRS files\n"
-      "  --settings FILE           settings file (default <SYM>_settings.json next to the first export,\n"
-      "                            or in the current directory)\n"
+      "  --output-dir DIR          where to write palsetup's <SYM>_Validation/... tree (default .):\n"
+      "                            the validation files palsetup writes (config CSV, <SYM>_ALL.txt,\n"
+      "                            out-of-sample, reserved, details, settings) and the export of the\n"
+      "                            searched sides as <SYM>_IR.txt in the target multiple's Risk_Reward_*\n"
+      "                            directory, ready for palvalidator\n"
+      "  --settings FILE           settings file (default <SYM>_settings.json in Validation_Files)\n"
       "\n"
       "Sides (at least one, without --setup), from palsetup:\n"
       "  --long T,S                long base profit target and stop, percent\n"
@@ -497,6 +497,11 @@ namespace mkc_palsearch
             setup.settingsFile = v;
             setupOptions.push_back(a);
           }
+        else if (a == "--output-dir")
+          {
+            setup.outputDir = v;
+            setupOptions.push_back(a);
+          }
         else
           throw CommandLineError("unknown option '" + a + "'");
       }
@@ -644,11 +649,20 @@ namespace mkc_palsearch
     const TemplateCatalog catalog =
       TemplateCatalog::loadFromFile(command.catalogFile).restrictedTo(config.searchModes);
 
-    std::string settingsFile;
+    // --setup: palsetup's tree (validation part); the IR file goes in the target multiple's directory.
+    std::optional<mkc_palsetup::DirectoryPaths> paths;
+    std::string settingsFile, irFile;
     if (prepared)
       {
+        paths = mkc_palsetup::createOutputDirectories(*prepared, command.setup->outputDir, false);
+        const std::string symbol = prepared->config.getTickerSymbol();
         settingsFile = command.setup->settingsFile.empty()
-          ? defaultSettingsFile(command, prepared->config.getTickerSymbol()) : command.setup->settingsFile;
+          ? (paths->getValDir() / (symbol + "_settings.json")).string() : command.setup->settingsFile;
+        irFile = (paths->getValDir() /
+                  mkc_palsetup::DirectoryManager::riskRewardDirectoryName(command.setup->targetMultiple) /
+                  (symbol + "_IR.txt")).string();
+        setupLines.push_back("validation files: " + paths->getValDir().string());
+        setupLines.push_back("IR file: " + irFile);
         setupLines.push_back("settings file: " + settingsFile);
       }
 
@@ -685,11 +699,10 @@ namespace mkc_palsearch
 
     if (prepared)
       {
-        const rapidjson::Document search = searchSettings(command, config);
-        mkc_palsetup::writeSetupSettingsFileAs(
-          settingsFile, mkc_palsetup::SetupRunRecord{"palsearch", prepared->config, *prepared->series,
-                                                     prepared->selection, prepared->dates, *stats,
-                                                     prepared->plan, &search});
+        writeExport(irFile, summary.result.allPatterns());
+        const rapidjson::Document search = searchSettings(command, config, irFile);
+        mkc_palsetup::writeValidationOutputs(*prepared, *stats, *paths, log, "palsearch", &search,
+                                             std::filesystem::path(settingsFile));
       }
 
     if (command.summaryFile.empty())

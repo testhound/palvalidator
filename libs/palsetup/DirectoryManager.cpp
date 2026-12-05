@@ -1,5 +1,6 @@
 #include "DirectoryManager.h"
 #include <iostream>
+#include <stdexcept>
 
 namespace mkc_palsetup
 {
@@ -7,8 +8,20 @@ namespace mkc_palsetup
 DirectoryManager::DirectoryManager() = default;
 
 DirectoryPaths DirectoryManager::createDirectoryStructure(const SetupConfiguration& config) {
+    return createDirectoryStructure(config, fs::path(), true);
+}
+
+std::string DirectoryManager::riskRewardDirectoryName(const std::string& targetMultiple) {
+    if (targetMultiple == "0.5") return "Risk_Reward_0_5";
+    if (targetMultiple == "1.0") return "Risk_Reward_1_1";
+    if (targetMultiple == "2.0") return "Risk_Reward_2_1";
+    throw std::invalid_argument("No Risk_Reward directory for target multiple " + targetMultiple);
+}
+
+DirectoryPaths DirectoryManager::createDirectoryStructure(const SetupConfiguration& config,
+                                                          const fs::path& root, bool palFiles) {
     // Create base directory structure
-    fs::path baseDir = config.getTickerSymbol() + "_Validation";
+    fs::path baseDir = root / (config.getTickerSymbol() + "_Validation");
     
     // Create timeframe-specific subdirectory
     std::string timeFrameDirName = createTimeFrameDirectoryName(config.getTimeFrameStr(), config.getIntradayMinutes());
@@ -20,14 +33,17 @@ DirectoryPaths DirectoryManager::createDirectoryStructure(const SetupConfigurati
     fs::path valDir = rocDir / "Validation_Files";
     
     // Ensure all directories exist
-    ensureDirectoryExists(palDir);
+    if (palFiles)
+        ensureDirectoryExists(palDir);
     ensureDirectoryExists(valDir);
     
     // Create risk-reward subdirectories
     auto riskRewardDirs = createRiskRewardDirectories(valDir);
     
     // Create PAL subdirectories for parallel processing
-    auto palSubDirs = createPalSubdirectories(palDir);
+    std::vector<fs::path> palSubDirs;
+    if (palFiles)
+        palSubDirs = createPalSubdirectories(palDir);
     
     return DirectoryPaths(
         baseDir,
