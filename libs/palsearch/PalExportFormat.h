@@ -50,8 +50,9 @@ namespace mkc_palsearch
     /**
      * @brief True if the existing PAL parser can read `name` as the "File:" field.
      *
-     * The lexer accepts [_a-zA-Z][_a-zA-Z0-9]*\.[a-zA-Z]* (e.g. DIA_IS.txt). Names that start
-     * with a digit or contain '-', '^', spaces or a path cannot be read back.
+     * The lexer reads the file name as one run of characters other than space, tab, CR and LF
+     * (e.g. DIA_IS.txt, BRK-B_IS.txt, ^GSPC_IS.txt). An empty name or one containing those
+     * characters cannot be read back.
      */
     bool isParsableFileName(const std::string& name);
   } // namespace pal_export

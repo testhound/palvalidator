@@ -120,7 +120,7 @@ TEST_CASE("AstBuilder can share a resource manager", "[AstBuilder]")
 TEST_CASE("AstBuilder rejects invalid patterns", "[AstBuilder]")
 {
   DiscoveredPattern p = samples()[0];
-  p.sourceFile = "BRK-B_IS.txt";
+  p.sourceFile = "BRK B_IS.txt";
   REQUIRE_THROWS_AS(AstBuilder().build(p), std::invalid_argument);
 }
 
@@ -148,4 +148,31 @@ TEST_CASE("The AST comparison catches description-only differences", "[AstBuilde
   p = base;
   p.conditions.back().rhs.offset = 5;
   REQUIRE(astDifference(*a, *builder.build(p)) != "");
+}
+
+TEST_CASE("File names with any non-whitespace characters round-trip through the parser", "[AstBuilder]")
+{
+  std::vector<DiscoveredPattern> patterns;
+  for (const char* name : {"BRK-B_IS.txt", "^GSPC_IS.txt", "1QQQ_IS.txt", "data/SPY_IS.txt",
+                           "ES#F_IS.txt", "NOEXTENSION", "a:b}.txt"})
+    {
+      DiscoveredPattern p = samples()[0];
+      p.sourceFile = name;
+      patterns.push_back(p);
+    }
+  std::ostringstream text;
+  PalExportWriter::write(text, patterns);
+
+  auto parsed = parsePalText(text.str());
+  auto built = AstBuilder().buildSystem(patterns);
+  REQUIRE(parsed->getNumPatterns() == patterns.size());
+
+  auto b = built->allPatternsBegin();
+  std::size_t i = 0;
+  for (auto p = parsed->allPatternsBegin(); p != parsed->allPatternsEnd(); ++p, ++b, ++i)
+    {
+      INFO(patterns[i].sourceFile);
+      REQUIRE((*p)->getPatternDescription()->getFileName() == patterns[i].sourceFile);
+      REQUIRE(astDifference(**p, **b) == "");
+    }
 }

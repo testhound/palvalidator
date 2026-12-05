@@ -33,7 +33,7 @@ namespace mkc_palsearch
     if (!pal_export::isParsableFileName(sourceFile))
       throw std::invalid_argument("DiscoveredPattern: file name '" + sourceFile +
                                   "' cannot be read by the PAL parser "
-                                  "(expected letters, digits and '_', then '.' and an extension)");
+                                  "(it must be non-empty and contain no whitespace)");
     if (conditions.empty())
       throw std::invalid_argument("DiscoveredPattern: no conditions");
     for (std::size_t i = 1; i < conditions.size(); ++i)

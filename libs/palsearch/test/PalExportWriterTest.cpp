@@ -132,15 +132,15 @@ TEST_CASE("Writer rejects patterns the parser could not read back", "[PalExportW
 {
   SECTION("file names")
   {
-    for (const char* bad : {"", "BRK-B_IS.txt", "^GSPC_IS.txt", "1QQQ_IS.txt", "DIA IS.txt", "DIA_IS",
-                            "data/DIA_IS.txt"})
+    for (const char* bad : {"", "DIA IS.txt", "DIA\tIS.txt", "DIA_IS.txt\r", "DIA\nIS.txt"})
       {
         INFO(bad);
         DiscoveredPattern p = longPattern();
         p.sourceFile = bad;
         REQUIRE_THROWS_AS(PalExportWriter::formatPattern(p), std::invalid_argument);
       }
-    for (const char* good : {"DIA_IS.txt", "_X.txt", "QQQ_IS.", "SPY2_IS.csv"})
+    for (const char* good : {"DIA_IS.txt", "BRK-B_IS.txt", "^GSPC_IS.txt", "1QQQ_IS.txt", "DIA_IS",
+                             "data/DIA_IS.txt", "ES#F_IS.txt"})
       {
         INFO(good);
         REQUIRE(pal_export::isParsableFileName(good));

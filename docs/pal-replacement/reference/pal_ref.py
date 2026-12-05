@@ -11,6 +11,7 @@ Contents
   Pattern helpers: delay, template shape, family
 """
 import re
+from decimal import Decimal
 import numpy as np
 from dataclasses import dataclass, field
 
@@ -125,6 +126,18 @@ def parse_export(path):
                            conds=conds, source_file=h.group(1)))
     return out
 
+def _fmt_pct_value(x):
+    """
+    Target/stop percentage exactly as supplied, without trailing zeros or a bare
+    point, and never in exponent form: 1.08202 -> '1.08202', 2.5 -> '2.5',
+    3.0 -> '3', 1e-05 -> '0.00001'. (repr() gives the shortest text that reads
+    back as the same float, i.e. the value as supplied.)
+    """
+    s = format(Decimal(repr(float(x))), 'f')
+    if '.' in s:
+        s = s.rstrip('0').rstrip('.')
+    return s
+
 def _fmt_trim(x):
     """PAL prints the opposite side's percentage with trailing zeros removed."""
     s = f"{x:.2f}".rstrip('0').rstrip('.')
@@ -137,7 +150,8 @@ def format_pattern(p):
         with trailing zeros trimmed (e.g. 'PL:76.00%  PS:24%')
       * conditions always use 'BARS AGO' (PAL sometimes writes 'DAYS AGO' for
         the right-hand operand; parsers must accept both)
-      * target/stop percentages are printed exactly as supplied by palsetup
+      * target/stop percentages are printed exactly as supplied by palsetup,
+        without trailing zeros (a whole number has no '.0')
     """
     if p.side == 'L':
         pl, ps = f"{p.pl:.2f}", _fmt_trim(p.ps)
@@ -150,12 +164,12 @@ def format_pattern(p):
         lines.append(f"{kw} {FNAME[f1]} OF {o1} BARS AGO > {FNAME[f2]} OF {o2} BARS AGO")
     if p.side == 'L':
         lines += ["THEN BUY NEXT BAR ON THE OPEN WITH",
-                  f"PROFIT TARGET AT ENTRY PRICE + {p.target_pct} %",
-                  f"AND STOP LOSS AT ENTRY PRICE - {p.stop_pct} %"]
+                  f"PROFIT TARGET AT ENTRY PRICE + {_fmt_pct_value(p.target_pct)} %",
+                  f"AND STOP LOSS AT ENTRY PRICE - {_fmt_pct_value(p.stop_pct)} %"]
     else:
         lines += ["THEN SELL NEXT BAR ON THE OPEN WITH",
-                  f"PROFIT TARGET AT ENTRY PRICE - {p.target_pct} %",
-                  f"AND STOP LOSS AT ENTRY PRICE + {p.stop_pct} %"]
+                  f"PROFIT TARGET AT ENTRY PRICE - {_fmt_pct_value(p.target_pct)} %",
+                  f"AND STOP LOSS AT ENTRY PRICE + {_fmt_pct_value(p.stop_pct)} %"]
     lines.append('-' * 130)
     return '\n'.join(lines)
 

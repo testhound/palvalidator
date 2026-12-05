@@ -2,7 +2,6 @@
 
 #include "PalExportFormat.h"
 
-#include <cctype>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -59,22 +58,8 @@ namespace mkc_palsearch
 
     bool isParsableFileName(const std::string& name)
     {
-      // [_a-zA-Z][_a-zA-Z0-9]*\.[a-zA-Z]*
-      std::size_t i = 0;
-      auto isAlpha = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
-      auto isAlnum = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
-
-      if (i >= name.size() || !(name[i] == '_' || isAlpha(name[i])))
-        return false;
-      ++i;
-      while (i < name.size() && (name[i] == '_' || isAlnum(name[i])))
-        ++i;
-      if (i >= name.size() || name[i] != '.')
-        return false;
-      ++i;
-      while (i < name.size() && isAlpha(name[i]))
-        ++i;
-      return i == name.size();
+      // lexer.ll, start condition FILE_NAME: [^ \t\r\n]+
+      return !name.empty() && name.find_first_of(" \t\r\n") == std::string::npos;
     }
   } // namespace pal_export
 } // namespace mkc_palsearch

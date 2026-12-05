@@ -159,14 +159,16 @@ reference has the matching `pal_percents()`.
 - **PL/PS:** see the rounding rule above. The traded side has two decimals and the other side is
   trimmed (`PL:76.00%  PS:24%`).
 - **Target and stop** are printed exactly from the decimal value, with trailing zeros removed
-  (`1.08202`, `2.5`, `3`). Never format them through `double`.
+  (`1.08202`, `2.5`, `3`). Never format them through `double`. The Python reference prints them
+  the same way (`_fmt_pct_value`).
 - **AST shape:** AND chains nest to the left (`And(And(c1, c2), c3)`), nodes come from an
   `AstResourceManager`, and a decimal written without a point goes through
   `getDecimalNumber(int)`, as the grammar does. The system uses `SmallestVolatilityTieBreaker`
   with the tie-breaker off, as `PalParseDriver` does.
-- **File names:** the parser's lexer accepts the `File:` field only if it matches
-  `[_a-zA-Z][_a-zA-Z0-9]*\.[a-zA-Z]*`. A symbol such as `BRK-B` or `^GSPC`, or a name starting with
-  a digit, can't be read back, so `validate()` rejects it.
+- **File names:** after `File:` the parser's lexer reads any run of characters other than space,
+  tab, CR and LF as the file name (`BRK-B_IS.txt`, `^GSPC_IS.txt` and `1QQQ_IS.txt` are all
+  fine). `validate()` rejects an empty name or one containing whitespace, since it couldn't be
+  read back.
 - **Index Date:** the AST stores `YYYYMMDD` for daily data and `YYYYMMDDHHMMSS` for intraday data,
   as a 64-bit integer (`PatternDescription::getIndexDate()` returns `unsigned long long`). The
   export writes intraday dates as `YYYYMMDDTHHMMSS`, which the lexer reads as one token.
