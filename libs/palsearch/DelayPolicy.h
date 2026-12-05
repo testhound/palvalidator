@@ -49,4 +49,26 @@ namespace mkc_palsearch
       return best;
     }
   };
+
+  /**
+   * @brief An alternative policy: the smallest delay that passes (DESIGN.md 3.8, "delay 0 if it
+   *        passes"). It matches PAL less often than PalCompatibleDelayPolicy.
+   *
+   * (PalCompatibleDelayPolicy is itself "the highest win %, the smallest delay on a tie", so no
+   * separate maximum-win % policy exists.)
+   */
+  class FirstPassingDelayPolicy : public DelayPolicy
+  {
+  public:
+    std::optional<std::uint32_t> choose(const std::vector<TradeStatistics>& perDelay,
+                                        const AcceptanceFilter& filter) const override
+    {
+      for (std::uint32_t d = 0; d < perDelay.size(); ++d)
+        {
+          if (filter.passes(perDelay[d]))
+            return d;
+        }
+      return std::nullopt;
+    }
+  };
 } // namespace mkc_palsearch

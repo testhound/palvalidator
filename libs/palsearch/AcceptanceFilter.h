@@ -1,11 +1,12 @@
 // AcceptanceFilter.h
 //
 // PAL's acceptance filters for one side (DESIGN.md 3.7, 5.5): minimum profitability (win %),
-// minimum trades and maximum consecutive losers.
+// minimum trades, maximum consecutive losers and (optionally) minimum profit factor.
 
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "PalTradeSimulator.h"
 
@@ -32,11 +33,28 @@ namespace mkc_palsearch
     std::uint32_t minTrades = 9;
     std::uint32_t maxConsecutiveLosses = 4;
 
+    /// Minimum profit factor; 0 = off (DESIGN.md 5.7). With fixed exits the profit factor is
+    /// wins * T / (losses * S), so the profitability threshold already implies PF >= Pf (2): a
+    /// setting at or below 2 does not bind.
+    double minProfitFactor = 0.0;
+
+    /// T / S of the side, for the profit factor.
+    double payoffRatio = 1.0;
+
+    /// wins * T / (losses * S); infinite with no losses.
+    double profitFactor(const TradeStatistics& s) const
+    {
+      if (s.losses() == 0)
+        return std::numeric_limits<double>::infinity();
+      return static_cast<double>(s.wins) * payoffRatio / static_cast<double>(s.losses());
+    }
+
     bool passes(const TradeStatistics& s) const
     {
       return s.trades >= minTrades &&
              s.maxConsecutiveLosses <= maxConsecutiveLosses &&
-             s.winPercent() >= minWinPercent - kTolerance;
+             s.winPercent() >= minWinPercent - kTolerance &&
+             (minProfitFactor <= 0.0 || profitFactor(s) >= minProfitFactor - kTolerance);
     }
   };
 } // namespace mkc_palsearch

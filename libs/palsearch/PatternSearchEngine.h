@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "DelayPolicy.h"
@@ -43,6 +44,21 @@ namespace mkc_palsearch
     std::uint64_t eligible = 0;
   };
 
+  /// The result of searching every configured side.
+  struct SearchResult
+  {
+    std::optional<SideSearchResult> longResult;
+    std::optional<SideSearchResult> shortResult;
+
+    /// Totals over the searched sides (in-sample diagnostics, DESIGN.md 8.8).
+    std::uint64_t tested() const;
+    std::uint64_t eligible() const;
+    std::size_t numPatterns() const;
+
+    /// All patterns: the long side's, then the short side's, each in palExportOrder.
+    std::vector<DiscoveredPattern> allPatterns() const;
+  };
+
   /**
    * @brief PAL's export order, as the reference generator sorts: Index Date newest first, then
    *        field family, then Index, then the conditions (field, offset, field, offset; O < H < L < C).
@@ -65,6 +81,9 @@ namespace mkc_palsearch
 
     /// Searches one side. @throws std::invalid_argument if that side is not configured.
     SideSearchResult searchSide(Side side) const;
+
+    /// Searches every configured side (long first).
+    SearchResult search() const;
 
     const SearchConfiguration& configuration() const { return mConfig; }
 

@@ -33,6 +33,10 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE timeseries)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE Catch2::Catch2WithMain)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE ${Boost_LIBRARIES})
 
+# The full-catalog reference outputs (acceptance test 6) are stored gzipped.
+find_package(ZLIB REQUIRED)
+target_link_libraries(${LIB_NAME}_unit_tests PRIVATE ZLIB::ZLIB)
+
 # Golden PAL fixtures are read in place (the DIA export alone is 7 MB).
 target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
     PALSEARCH_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/docs/pal-replacement/fixtures"

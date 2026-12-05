@@ -171,3 +171,48 @@ TEST_CASE("Field family as the reference computes it", "[DiscoveredPattern]")
   REQUIRE(familyOf({P(H, 0), P(L, 0), P(C, 1)}) == "HLC:C/HL");
   REQUIRE(familyOf({P(O, 2), P(H, 2), P(L, 2), P(C, 2), P(C, 3)}) == "OHLC:C/OHLC");
 }
+
+TEST_CASE("search() runs every configured side", "[PatternSearchEngine]")
+{
+  const auto prices = series(300);
+  const TemplateCatalog catalog({Template{SearchMode::Close, 3, {P(C, 0), P(C, 1), P(C, 2), P(C, 3)}, 0},
+                                 Template{SearchMode::HighLow, 9, {P(H, 0), P(L, 0), P(H, 1), P(L, 1)}, 0}});
+  auto config = looseConfig();
+  const PatternSearchEngine engine(prices, catalog, config);
+  const SearchResult both = engine.search();
+  const auto longOnly = engine.searchSide(Side::Long);
+  const auto shortOnly = engine.searchSide(Side::Short);
+
+  REQUIRE(both.longResult.has_value());
+  REQUIRE(both.shortResult.has_value());
+  REQUIRE(both.longResult->patterns.size() == longOnly.patterns.size());
+  REQUIRE(both.shortResult->patterns.size() == shortOnly.patterns.size());
+  REQUIRE(both.tested() == longOnly.tested + shortOnly.tested);
+  REQUIRE(both.eligible() == longOnly.eligible + shortOnly.eligible);
+  REQUIRE(both.numPatterns() == longOnly.patterns.size() + shortOnly.patterns.size());
+
+  const auto all = both.allPatterns();
+  REQUIRE(all.size() == both.numPatterns());
+  for (std::size_t i = 0; i < all.size(); ++i)
+    REQUIRE(all[i].side == (i < longOnly.patterns.size() ? Side::Long : Side::Short));
+
+  config.shortSide.reset();
+  const SearchResult longSideOnly = PatternSearchEngine(prices, catalog, config).search();
+  REQUIRE(longSideOnly.longResult.has_value());
+  REQUIRE_FALSE(longSideOnly.shortResult.has_value());
+  REQUIRE(longSideOnly.tested() == longOnly.tested);
+}
+
+TEST_CASE("A minimum profit factor removes patterns, never adds them", "[PatternSearchEngine]")
+{
+  const auto prices = series(300);
+  const TemplateCatalog catalog({Template{SearchMode::Close, 3, {P(C, 0), P(C, 1), P(C, 2), P(C, 3)}, 0}});
+  auto config = looseConfig();
+  const auto base = PatternSearchEngine(prices, catalog, config).searchSide(Side::Long);
+  config.minProfitFactor = 3.0;
+  const auto strict = PatternSearchEngine(prices, catalog, config).searchSide(Side::Long);
+  REQUIRE(strict.tested == base.tested);
+  REQUIRE(strict.patterns.size() <= base.patterns.size());
+  for (const auto& p : strict.patterns)
+    REQUIRE(p.winPercentHundredths >= 7500);   // PF = w/(1-w) * T/S >= 3 with T/S = 1
+}

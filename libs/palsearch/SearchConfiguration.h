@@ -45,6 +45,9 @@ namespace mkc_palsearch
     std::uint32_t minTrades = 9;
     std::uint32_t maxConsecutiveLosers = 4;
 
+    /// Minimum profit factor, 0 = off (PAL setting; does not bind at or below 2).
+    double minProfitFactor = 0.0;
+
     /// Search modes to run (PAL Deep search = all four).
     std::set<SearchMode> searchModes = allSearchModes();
 

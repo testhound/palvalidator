@@ -69,8 +69,12 @@ namespace mkc_palsearch
 
     const OutcomeTable table(mPrices, side, num::to_double(params.targetPercent),
                              num::to_double(params.stopPercent));
-    const AcceptanceFilter filter{params.minProfitabilityPercent, mConfig.minTrades,
-                                  mConfig.maxConsecutiveLosers};
+    AcceptanceFilter filter;
+    filter.minWinPercent = params.minProfitabilityPercent;
+    filter.minTrades = mConfig.minTrades;
+    filter.maxConsecutiveLosses = mConfig.maxConsecutiveLosers;
+    filter.minProfitFactor = mConfig.minProfitFactor;
+    filter.payoffRatio = num::to_double(params.targetPercent) / num::to_double(params.stopPercent);
 
     // First bar of the candidate window.
     const std::size_t windowStart =
@@ -137,5 +141,42 @@ namespace mkc_palsearch
 
     std::sort(result.patterns.begin(), result.patterns.end(), palExportOrder);
     return result;
+  }
+
+  SearchResult PatternSearchEngine::search() const
+  {
+    SearchResult result;
+    if (mConfig.longSide)
+      result.longResult = searchSide(Side::Long);
+    if (mConfig.shortSide)
+      result.shortResult = searchSide(Side::Short);
+    return result;
+  }
+
+  std::uint64_t SearchResult::tested() const
+  {
+    return (longResult ? longResult->tested : 0) + (shortResult ? shortResult->tested : 0);
+  }
+
+  std::uint64_t SearchResult::eligible() const
+  {
+    return (longResult ? longResult->eligible : 0) + (shortResult ? shortResult->eligible : 0);
+  }
+
+  std::size_t SearchResult::numPatterns() const
+  {
+    return (longResult ? longResult->patterns.size() : 0) + (shortResult ? shortResult->patterns.size() : 0);
+  }
+
+  std::vector<DiscoveredPattern> SearchResult::allPatterns() const
+  {
+    std::vector<DiscoveredPattern> all;
+    all.reserve(numPatterns());
+    for (const auto* side : {&longResult, &shortResult})
+      {
+        if (*side)
+          all.insert(all.end(), (*side)->patterns.begin(), (*side)->patterns.end());
+      }
+    return all;
   }
 } // namespace mkc_palsearch

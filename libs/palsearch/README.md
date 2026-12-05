@@ -25,16 +25,18 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 1 | Codebase survey (SURVEY.md) | done |
 | 2 | Simulation core: `OutcomeTable` + delay-aware simulator; acceptance test 2 | done |
 | 3 | Outputs: `PalExportWriter` + `AstBuilder` from one `DiscoveredPattern`; acceptance tests 4 and 5 | done |
-| 4 | Catalog loader + ranking-signature search, one side at a time; equals the reference generator for Close mode | **done** |
-| 5+ | All four modes and both sides against the reference (test 6), PAL recall (test 7), parallelism, CLI, palvalidator integration | not started |
+| 4 | Catalog loader + ranking-signature search, one side at a time; equals the reference generator for Close mode | done |
+| 5 | All four modes, both sides, delay policy, filters: exact match with the reference (test 6), PAL recall tracked (test 7) | **done** |
+| 6+ | Parallelism and determinism, CLI, palvalidator integration | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the
 same `DiscoveredPattern` record. Both came first (DESIGN.md §9) and were checked against PAL's own
 exported patterns, which isolated the data loading, every trade rule and the output formats
-before any search code existed. Step 4 built **the search** (`PatternSearchEngine`). The code
-handles any search mode; so far it is verified against the Python reference for Close mode only
-(both sides, DIA and UNG, 500-bar and whole-history windows).
+before any search code existed. Step 4 built **the search** (`PatternSearchEngine`) and checked it
+against the Python reference for Close mode. Step 5 checks all four search modes and both sides
+against the reference (acceptance test 6, exact) and tracks how many of PAL's own patterns the
+search recovers (test 7).
 
 ## How the search works (DESIGN.md §5.2)
 
@@ -67,8 +69,8 @@ There is no per-pattern scan of the history and no per-bar evaluation of conditi
 | `PalPercent.h` | Win % as PAL rounds it, for the acceptance comparison and the export text | 2 |
 | `TemplateCatalog` | The templates, loaded from `template_catalog.json`, in (mode, Index) order | 4 |
 | `RankingSignatures` | Step 1 above: one template's rankings and their bars | 4 |
-| `PatternSearchEngine` | Steps 2–4 above for one side; `SearchConfiguration` holds the settings | 4 |
-| `AcceptanceFilter`, `DelayPolicy` | Step 4 above: PAL's filters and the PAL-compatible delay choice | 4 |
+| `PatternSearchEngine` | Steps 2–4 above, one side (`searchSide`) or every configured side (`search`); `SearchConfiguration` holds the settings | 4, 5 |
+| `AcceptanceFilter`, `DelayPolicy` | Step 4 above: PAL's filters and the pluggable delay choice | 4, 5 |
 | `DiscoveredPattern` | The record of one accepted pattern, the single source of both outputs (step 5 above) | 3 |
 | `PalExportWriter` | The PAL-format text export (step 5 above) | 3 |
 | `AstBuilder` | The priceactionlab AST for validation, identical to what the parser builds (step 5 above) | 3 |
@@ -100,10 +102,10 @@ too, but only to produce it.)
 | `PalExportWriter.h/.cpp` | Writes the PAL "Code For Selected Patterns" export (DESIGN.md §3.9), in the order given. |
 | `TemplateCatalog.h/.cpp` | `SearchMode`, `Template` and the catalog: loads `template_catalog.json` (RapidJSON), validates it (2–16 points, no repeated point, smallest offset 0, unique (mode, Index)) and orders it by (mode, Index). `classifySearchMode()` recognises a mode from a set of points. |
 | `RankingSignature.h/.cpp` | `RankingSignatures`: for one template, every bar's strict ranking of the points (4 bits per position in a `RankingKey`), bars with ties skipped, grouped by ranking. `chainConditions()` turns a ranking into conditions with a delay. |
-| `AcceptanceFilter.h` | Minimum win %, minimum trades, maximum consecutive losers; `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
-| `DelayPolicy.h` | `DelayPolicy` interface and `PalCompatibleDelayPolicy` (DESIGN.md §3.8). |
+| `AcceptanceFilter.h` | Minimum win %, minimum trades, maximum consecutive losers, optional minimum profit factor (`wins·T / (losses·S)`; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
+| `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
 | `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, minimum trades, maximum consecutive losers, search modes. |
-| `PatternSearchEngine.h/.cpp` | The search for one side, producing `SideSearchResult` (patterns in PAL's export order, plus the tested and eligible hypothesis counts). `palExportOrder()` is the output order. |
+| `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order, plus the tested and eligible hypothesis counts); `search()` runs every configured side into a `SearchResult` with totals. `palExportOrder()` is the output order. |
 | `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
 | `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab` and `timeseries`, and the `palsearch_unit_tests` target. |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
@@ -119,10 +121,11 @@ too, but only to produce it.)
 | `test/PalExportRoundTripTest.cpp` | Golden acceptance tests 4 and 5 on the DIA and UNG exports. |
 | `test/TemplateCatalogTest.cpp` | Loading the real catalog (521 templates, per-mode counts, order, mode classification) and rejecting invalid catalogs. |
 | `test/RankingSignatureTest.cpp` | Rankings and groups on synthetic data, ties skipped, groups cross-checked with `ConditionPattern`. |
-| `test/DelayPolicyTest.cpp` | Profitability threshold, acceptance filter, PAL-compatible delay choice. |
-| `test/PatternSearchEngineTest.cpp` | Shared shapes evaluated once under the lower Index, the candidate window, configured values, intraday Index Dates, field family. |
+| `test/DelayPolicyTest.cpp` | Profitability threshold, acceptance filter and profit factor, both delay policies. |
+| `test/PatternSearchEngineTest.cpp` | Shared shapes evaluated once under the lower Index, the candidate window, configured values, intraday Index Dates, field family, both sides, profit factor. |
 | `test/ThresholdAgreementTest.cpp` | palsetup's printed thresholds and the recomputed ones accept the same win percentages (up to 2,000 trades). |
 | `test/ReferenceGeneratorTest.cpp` | Golden step 4 test: Close-mode search vs the reference generator's output (as a set, plus tested/eligible counts and the whole export text). |
+| `test/FullCatalogTest.cpp` | Step 5. Acceptance test 6: all modes, both sides, DIA and UNG, 500-bar window, exactly equal to the reference (gzipped golden files, read with zlib). Acceptance test 7: recall of PAL's patterns, which must not fall below the reference's figures (DESIGN.md §3.10), with identical statistics wherever ranking and delay agree; prints a summary line per case. |
 
 ## Rules maintainers must preserve
 
@@ -260,10 +263,10 @@ make -j 10 tests                    # all suites through ctest
 
   Test 4 compares against PAL's file with `DAYS AGO` replaced by `BARS AGO`. Test 5 compares the
   built AST both with the parse of PAL's file and with the parse of the writer's own output.
-- **Reference generator outputs** (step 4, Close mode) are in
+- **Reference generator outputs** (step 4 Close mode as text; step 5 all modes as `.txt.gz`) are in
   `docs/pal-replacement/fixtures/reference_output/`, made by `regenerate.sh` there. Rerun it after
   changing the catalog or the reference generator, and update the counts in
-  `ReferenceGeneratorTest.cpp`. `regenerate.sh` also records a fingerprint of
+  `ReferenceGeneratorTest.cpp` and `FullCatalogTest.cpp`. `regenerate.sh` also records a fingerprint of
   `template_catalog.json` (`catalog_fingerprint.txt`); the test fails, naming `regenerate.sh`, if
   the catalog has changed since.
 
@@ -277,6 +280,18 @@ make -j 10 tests                    # all suites through ctest
   | UNG short (min trades 10) | 500 | 820 | 70,128 | 11,779 |
   | UNG long (min trades 10) | whole history | 574 | 253,698 | 12,469 |
   | UNG short (min trades 10) | whole history | 897 | 253,698 | 12,469 |
+
+  All modes, 500-bar window (test 6), and recall of PAL's patterns (test 7):
+
+  | Case | Patterns | Tested | Eligible | PAL rankings recovered | Same ranking and delay | Not in PAL |
+  |------|----------|--------|----------|------------------------|------------------------|------------|
+  | DIA long | 8,050 | 944,358 | 148,219 | 6,208 / 6,243 (99.4%) | 5,809 (93.0%) | 1,842 |
+  | DIA short | 4,788 | 944,358 | 148,219 | 4,506 / 4,529 (99.5%) | 4,355 (96.2%) | 282 |
+  | UNG long | 3,523 | 683,250 | 83,171 | 1,828 / 1,853 (98.7%) | 1,645 (88.8%) | 1,695 |
+  | UNG short | 5,321 | 683,250 | 83,171 | 4,266 / 4,387 (97.2%) | 3,775 (86.0%) | 1,055 |
+
+  UNG short includes the 52 PAL patterns below palsetup's threshold (expected mismatches; 48 of
+  them are not recovered).
 
   The DIA export uses three (side, target, stop) combinations. 1,288 short patterns were
   exported with the long target and stop, and the test builds one `OutcomeTable` per
@@ -307,7 +322,6 @@ make -j 10 tests                    # all suites through ctest
 
 SURVEY.md §5 proposes the rest of the layout:
 
-- Both sides in one run and a `SearchSummary` (step 5).
 - `CandidateWindow` (the window forms of DESIGN.md §5.10) and `TieExpansion` (PAL-compatible tie
   mode).
 - Parallel search over templates with an injected executor (step 6).
