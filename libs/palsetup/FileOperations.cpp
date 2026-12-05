@@ -2,6 +2,7 @@
 #include "TimeSeriesCsvWriter.h"
 #include "DecimalConstants.h"
 #include "BidAskAnalyzer.h"
+#include "ProfitabilityThreshold.h"
 #include <fstream>
 #include <iostream>
 #include <boost/date_time/gregorian/gregorian.hpp>
@@ -16,8 +17,7 @@ FileOperations::FileOperations() = default;
 
 void FileOperations::writeConfigFile(const std::string& outputDir,
                                     const std::string& tickerSymbol,
-                                    const OHLCTimeSeries<Num>& insampleSeries,
-                                    const OHLCTimeSeries<Num>& outOfSampleSeries,
+                                    const SplitDates& splitDates,
                                     const std::string& timeFrame) {
     
     fs::path configFileName = fs::path(outputDir) / (tickerSymbol + "_config.csv");
@@ -31,12 +31,12 @@ void FileOperations::writeConfigFile(const std::string& outputDir,
     std::string dataPath = "./" + tickerSymbol + "_ALL.txt";
     std::string fileFormat = (timeFrame == "Intraday") ? "INTRADAY::TRADESTATION" : "PAL";
 
-    // Format dates based on timeframe
-    bool isIntraday = (timeFrame == "Intraday");
-    std::string isDateStart = formatDateForConfig(insampleSeries.getFirstDateTime(), isIntraday);
-    std::string isDateEnd = formatDateForConfig(insampleSeries.getLastDateTime(), isIntraday);
-    std::string oosDateStart = formatDateForConfig(outOfSampleSeries.getFirstDateTime(), isIntraday);
-    std::string oosDateEnd = formatDateForConfig(outOfSampleSeries.getLastDateTime(), isIntraday);
+    // The dates come from the split record that the settings file also holds.
+    bool isIntraday = splitDates.intraday;
+    std::string isDateStart = formatSplitDate(splitDates.inSample.first, isIntraday);
+    std::string isDateEnd = formatSplitDate(splitDates.inSample.last, isIntraday);
+    std::string oosDateStart = formatSplitDate(splitDates.outOfSample.first, isIntraday);
+    std::string oosDateEnd = formatSplitDate(splitDates.outOfSample.last, isIntraday);
 
     // Write CSV line: Symbol,IRPath,DataPath,FileFormat,ISDateStart,ISDateEnd,OOSDateStart,OOSDateEnd,TimeFrame
     configFile << tickerSymbol << ","
@@ -92,7 +92,8 @@ void FileOperations::writeDataFiles(const std::vector<fs::path>& palSubDirs,
 void FileOperations::writeValidationFiles(const DirectoryPaths& paths,
                                          const SplitTimeSeriesData& splitData,
                                          const SetupConfiguration& config,
-                                         const mkc_timeseries::OHLCTimeSeries<Num>& completeTimeSeries) {
+                                         const mkc_timeseries::OHLCTimeSeries<Num>& completeTimeSeries,
+                                         const SplitDates& splitDates) {
     
     // Write ALL.txt files to each risk-reward subdirectory
     for (const auto& rrDir : paths.getRiskRewardDirs()) {
@@ -101,8 +102,7 @@ void FileOperations::writeValidationFiles(const DirectoryPaths& paths,
                                completeTimeSeries, config);
         
         // Write config file to each risk-reward subdirectory
-        writeConfigFile(rrDir.string(), config.getTickerSymbol(),
-                       splitData.getInSample(), splitData.getOutOfSample(),
+        writeConfigFile(rrDir.string(), config.getTickerSymbol(), splitDates,
                        config.getTimeFrameStr());
     }
 
@@ -204,14 +204,7 @@ void FileOperations::writeValidationDataFile(const fs::path& filePath,
 }
 
 std::string FileOperations::formatDateForConfig(const boost::posix_time::ptime& dateTime, bool isIntraday) {
-    if (isIntraday) {
-        // For intraday data, use full DateTime to avoid overlapping date ranges
-        // Format as YYYYMMDDTHHMMSS for ptime
-        return boost::posix_time::to_iso_string(dateTime);
-    } else {
-        // For EOD data, use Date methods
-        return boost::gregorian::to_iso_string(dateTime.date());
-    }
+    return formatSplitDate(dateTime, isIntraday);
 }
 
 void FileOperations::validateFileWrite(const fs::path& filePath) {
@@ -290,9 +283,8 @@ void FileOperations::writeSeparateDetailsFile(const fs::path& outputPath,
     
     // Calculate and display long profitability
     // Profitability = 100 × PF / (PF + R), where PF = 2.0 and R = ProfitTarget/Stop
-    Num longPF = DecimalConstants<Num>::DecimalTwo;
-    Num longR = stats.getLongResults().getProfitTargetValue() / stats.getLongResults().getStopValue();
-    Num longProfitability = DecimalConstants<Num>::DecimalOneHundred * longPF / (longPF + longR);
+    Num longProfitability = profitabilityThreshold(stats.getLongResults().getProfitTargetValue(),
+                                                    stats.getLongResults().getStopValue());
     detailsFile << "Long Profitability = " << longProfitability << "%" << std::endl;
     
     detailsFile << "Long Profit Target = " << stats.getLongResults().getProfitTargetValue() << std::endl;
@@ -310,9 +302,8 @@ void FileOperations::writeSeparateDetailsFile(const fs::path& outputPath,
     
     // Calculate and display short profitability
     // Profitability = 100 × PF / (PF + R), where PF = 2.0 and R = ProfitTarget/Stop
-    Num shortPF = DecimalConstants<Num>::DecimalTwo;
-    Num shortR = stats.getShortResults().getProfitTargetValue() / stats.getShortResults().getStopValue();
-    Num shortProfitability = DecimalConstants<Num>::DecimalOneHundred * shortPF / (shortPF + shortR);
+    Num shortProfitability = profitabilityThreshold(stats.getShortResults().getProfitTargetValue(),
+                                                    stats.getShortResults().getStopValue());
     detailsFile << "Short Profitability = " << shortProfitability << "%" << std::endl;
     
     detailsFile << "Short Profit Target = " << stats.getShortResults().getProfitTargetValue() << std::endl;

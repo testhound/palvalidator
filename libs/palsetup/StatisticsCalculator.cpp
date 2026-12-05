@@ -111,7 +111,9 @@ LongStatisticsResults StatisticsCalculator::computeLongStopAndTarget(
     using namespace mkc_timeseries;
     
     // Calculate long stop and target using partitioned distributions
-    auto [profitWidth, stopWidth] = ComputeBootStrappedLongStopAndTarget(series, static_cast<uint32_t>(holdingPeriod));
+    const auto widths = ComputeBootStrappedLongStopAndTargetDetailed(series, static_cast<uint32_t>(holdingPeriod));
+    const Num& profitWidth = widths.profitWidth;
+    const Num& stopWidth = widths.stopWidth;
     
     // Calculate partitioned statistics (following displayStatisticsOnly pattern)
     auto rocSeries = RocSeries(series.CloseTimeSeries(), static_cast<uint32_t>(holdingPeriod));
@@ -153,12 +155,14 @@ LongStatisticsResults StatisticsCalculator::computeLongStopAndTarget(
         negSkew = RobustSkewMedcouple(negRocSeries);
     }
     
-    return LongStatisticsResults(
+    LongStatisticsResults results(
         profitWidth, stopWidth,
         posMedian, posQn, posSkew,
         negMedian, negSkew,
         positiveRocs.size(), negativeRocs.size()
     );
+    results.setBootstrap(BootstrapRecord{widths.blockLength, widths.masterSeed});
+    return results;
 }
 
 ShortStatisticsResults StatisticsCalculator::computeShortStopAndTarget(
@@ -168,7 +172,9 @@ ShortStatisticsResults StatisticsCalculator::computeShortStopAndTarget(
     using namespace mkc_timeseries;
     
     // Calculate short stop and target using partitioned distributions
-    auto [profitWidth, stopWidth] = ComputeBootStrappedShortStopAndTarget(series, static_cast<uint32_t>(holdingPeriod));
+    const auto widths = ComputeBootStrappedShortStopAndTargetDetailed(series, static_cast<uint32_t>(holdingPeriod));
+    const Num& profitWidth = widths.profitWidth;
+    const Num& stopWidth = widths.stopWidth;
     
     // Calculate partitioned statistics (following displayStatisticsOnly pattern)
     auto rocSeries = RocSeries(series.CloseTimeSeries(), static_cast<uint32_t>(holdingPeriod));
@@ -210,12 +216,14 @@ ShortStatisticsResults StatisticsCalculator::computeShortStopAndTarget(
         negSkew = RobustSkewMedcouple(negRocSeries);
     }
     
-    return ShortStatisticsResults(
+    ShortStatisticsResults results(
         profitWidth, stopWidth,
         negMedian, negQn, negSkew,
         posMedian, posSkew,
         negativeRocs.size(), positiveRocs.size()
     );
+    results.setBootstrap(BootstrapRecord{widths.blockLength, widths.masterSeed});
+    return results;
 }
 
 } // namespace mkc_palsetup

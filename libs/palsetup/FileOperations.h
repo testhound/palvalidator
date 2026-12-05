@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PalSetupTypes.h"
+#include "SplitDates.h"
 #include "TimeSeries.h"
 #include <filesystem>
 #include <vector>
@@ -23,8 +24,7 @@ public:
      */
     void writeConfigFile(const std::string& outputDir,
                         const std::string& tickerSymbol,
-                        const mkc_timeseries::OHLCTimeSeries<Num>& insampleSeries,
-                        const mkc_timeseries::OHLCTimeSeries<Num>& outOfSampleSeries,
+                        const SplitDates& splitDates,
                         const std::string& timeFrame);
     
     /**
@@ -54,7 +54,8 @@ public:
     void writeValidationFiles(const DirectoryPaths& paths,
                              const SplitTimeSeriesData& splitData,
                              const SetupConfiguration& config,
-                             const mkc_timeseries::OHLCTimeSeries<Num>& completeTimeSeries);
+                             const mkc_timeseries::OHLCTimeSeries<Num>& completeTimeSeries,
+                             const SplitDates& splitDates);
     
     /**
      * @brief Write setup details file with all configuration and results

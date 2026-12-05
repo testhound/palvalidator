@@ -1,0 +1,115 @@
+{
+  "settingsVersion": 1,
+  "program": {
+    "name": "palsetup",
+    "version": "<VERSION>",
+    "git": "<GIT>"
+  },
+  "data": {
+    "file": "<DATASET>/SSO_Hourly.txt",
+    "contentHashFnv1a64": "973d4fa8ef76ed52",
+    "fileType": 3,
+    "format": "tradestation",
+    "timeFrame": "Intraday",
+    "intradayMinutes": 60,
+    "symbol": "SSO",
+    "securityTick": "0.01000000",
+    "bars": 249,
+    "first": "20120402T090000",
+    "last": "20120522T120000"
+  },
+  "cleanStart": {
+    "index": 70,
+    "bar": "20120417T090000",
+    "tick": 0.01,
+    "tickSource": "SecurityAttributes_or_CLI"
+  },
+  "split": {
+    "method": "percent",
+    "inSamplePercent": 70.0,
+    "outOfSamplePercent": 30.0,
+    "reservedPercent": 0.0,
+    "inSample": {
+      "bars": 125,
+      "first": "20120417T090000",
+      "last": "20120510T140000"
+    },
+    "outOfSample": {
+      "bars": 54,
+      "first": "20120510T150000",
+      "last": "20120522T120000"
+    },
+    "reserved": {
+      "bars": 0,
+      "first": null,
+      "last": null
+    }
+  },
+  "holdingPeriod": 2,
+  "long": {
+    "target": "0.61981460",
+    "stop": "1.71116140",
+    "profitFactor": "2.00000000",
+    "threshold": "84.66616683",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "SSO_0_5_LONG.TRS",
+        "target": "0.30990730",
+        "stop": "1.71116140",
+        "threshold": "91.69645797"
+      },
+      {
+        "multiple": "1.0",
+        "file": "SSO_1_0_LONG.TRS",
+        "target": "0.61981460",
+        "stop": "1.71116140",
+        "threshold": "84.66616683"
+      },
+      {
+        "multiple": "2.0",
+        "file": "SSO_2_0_LONG.TRS",
+        "target": "1.23962920",
+        "stop": "1.71116140",
+        "threshold": "73.40965336"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 3,
+      "masterSeed": "10283386770434047889"
+    }
+  },
+  "short": {
+    "target": "0.92987600",
+    "stop": "1.22985380",
+    "profitFactor": "2.00000000",
+    "threshold": "72.56665975",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "SSO_0_5_SHORT.TRS",
+        "target": "0.46493800",
+        "stop": "1.22985380",
+        "threshold": "84.10275757"
+      },
+      {
+        "multiple": "1.0",
+        "file": "SSO_1_0_SHORT.TRS",
+        "target": "0.92987600",
+        "stop": "1.22985380",
+        "threshold": "72.56665975"
+      },
+      {
+        "multiple": "2.0",
+        "file": "SSO_2_0_SHORT.TRS",
+        "target": "1.85975200",
+        "stop": "1.22985380",
+        "threshold": "56.94479923"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 3,
+      "masterSeed": "10283386770434047889"
+    }
+  }
+}

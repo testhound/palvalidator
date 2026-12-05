@@ -13,6 +13,8 @@
 #include "StatisticsCalculator.h"
 #include "FileOperations.h"
 #include "BidAskAnalyzer.h"
+#include "SplitDates.h"
+#include "SettingsFile.h"
 
 // Library includes
 #include "SecurityAttributesFactory.h"
@@ -102,11 +104,15 @@ int main(int argc, char** argv)
 							    splitData.getOutOfSample(),
 							    config.getSecurityTick());
             
-	// 10. Write all output files
+	// 10. Write all output files. The config CSVs and the settings file take their dates from
+	// the same record.
+	const SplitDates splitDates = describeSplit(splitData, config.getTimeFrameStr() == "Intraday");
 	fileOps.writeSeparateTargetStopFiles(paths.getPalSubDirs(), config.getTickerSymbol(), combinedStats);
 	fileOps.writeDataFiles(paths.getPalSubDirs(), splitData, config);
-	fileOps.writeValidationFiles(paths, splitData, config, *timeSeries);
+	fileOps.writeValidationFiles(paths, splitData, config, *timeSeries, splitDates);
 	fileOps.writeSeparateDetailsFile(paths.getValDir(), config, combinedStats, cleanStart, splitData, spreadAnalysis);
+	writeSetupSettingsFile(paths.getValDir(),
+			       SetupRunRecord{"palsetup", config, *timeSeries, selection, splitDates, combinedStats});
             
 	// 11. Display final results
 	std::cout << "In-sample% = " << config.getInsamplePercent() << "%\n";

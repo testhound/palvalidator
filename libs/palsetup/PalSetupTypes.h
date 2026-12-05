@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <cstddef>
 #include <string>
 #include <vector>
 #include <filesystem>
@@ -329,6 +331,14 @@ private:
 };
 
 /**
+ * @brief The bootstrap settings actually used for one side's target/stop (recorded in the settings file).
+ */
+struct BootstrapRecord {
+    std::size_t blockLength = 0;      ///< stationary bootstrap mean block length
+    std::uint64_t masterSeed = 0;     ///< CRN master seed (default: hash of the in-sample ROC series)
+};
+
+/**
  * @brief Statistical results for long position calculations
  */
 class LongStatisticsResults {
@@ -362,6 +372,8 @@ public:
     const Num& getNegSkew() const { return negSkew_; }
     size_t getPosCount() const { return posCount_; }
     size_t getNegCount() const { return negCount_; }
+    const BootstrapRecord& getBootstrap() const { return bootstrap_; }
+    void setBootstrap(const BootstrapRecord& bootstrap) { bootstrap_ = bootstrap; }
 
 private:
     Num profitTargetValue_;
@@ -373,6 +385,7 @@ private:
     Num negSkew_;
     size_t posCount_;
     size_t negCount_;
+    BootstrapRecord bootstrap_;
 };
 
 /**
@@ -409,6 +422,8 @@ public:
     const Num& getPosSkew() const { return posSkew_; }
     size_t getNegCount() const { return negCount_; }
     size_t getPosCount() const { return posCount_; }
+    const BootstrapRecord& getBootstrap() const { return bootstrap_; }
+    void setBootstrap(const BootstrapRecord& bootstrap) { bootstrap_ = bootstrap; }
 
 private:
     Num profitTargetValue_;
@@ -420,6 +435,7 @@ private:
     Num posSkew_;
     size_t negCount_;
     size_t posCount_;
+    BootstrapRecord bootstrap_;
 };
 
 /**

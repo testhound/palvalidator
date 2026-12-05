@@ -1,0 +1,114 @@
+{
+  "settingsVersion": 1,
+  "program": {
+    "name": "palsetup",
+    "version": "<VERSION>",
+    "git": "<GIT>"
+  },
+  "data": {
+    "file": "<DATASET>/QQQ.txt",
+    "contentHashFnv1a64": "6db2d4c9e14eff85",
+    "fileType": 5,
+    "format": "pal",
+    "timeFrame": "Daily",
+    "symbol": "QQQ",
+    "securityTick": "0.01000000",
+    "bars": 906,
+    "first": "20210820",
+    "last": "20250331"
+  },
+  "cleanStart": {
+    "index": 5,
+    "bar": "20210827",
+    "tick": 0.01,
+    "tickSource": "SecurityAttributes_or_CLI"
+  },
+  "split": {
+    "method": "percent",
+    "inSamplePercent": 60.0,
+    "outOfSamplePercent": 30.0,
+    "reservedPercent": 10.0,
+    "inSample": {
+      "bars": 540,
+      "first": "20210827",
+      "last": "20231019"
+    },
+    "outOfSample": {
+      "bars": 271,
+      "first": "20231020",
+      "last": "20241115"
+    },
+    "reserved": {
+      "bars": 90,
+      "first": "20241118",
+      "last": "20250331"
+    }
+  },
+  "holdingPeriod": 1,
+  "long": {
+    "target": "1.87603240",
+    "stop": "2.17048480",
+    "profitFactor": "2.00000000",
+    "threshold": "69.82416279",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "QQQ_0_5_LONG.TRS",
+        "target": "0.93801620",
+        "stop": "2.17048480",
+        "threshold": "82.23112853"
+      },
+      {
+        "multiple": "1.0",
+        "file": "QQQ_1_0_LONG.TRS",
+        "target": "1.87603240",
+        "stop": "2.17048480",
+        "threshold": "69.82416279"
+      },
+      {
+        "multiple": "2.0",
+        "file": "QQQ_2_0_LONG.TRS",
+        "target": "3.75206480",
+        "stop": "2.17048480",
+        "threshold": "53.63834355"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 4,
+      "masterSeed": "12660583975532475022"
+    }
+  },
+  "short": {
+    "target": "1.72498140",
+    "stop": "2.28641100",
+    "profitFactor": "2.00000000",
+    "threshold": "72.60979272",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "QQQ_0_5_SHORT.TRS",
+        "target": "0.86249070",
+        "stop": "2.28641100",
+        "threshold": "84.13171881"
+      },
+      {
+        "multiple": "1.0",
+        "file": "QQQ_1_0_SHORT.TRS",
+        "target": "1.72498140",
+        "stop": "2.28641100",
+        "threshold": "72.60979272"
+      },
+      {
+        "multiple": "2.0",
+        "file": "QQQ_2_0_SHORT.TRS",
+        "target": "3.44996280",
+        "stop": "2.28641100",
+        "threshold": "56.99793923"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 4,
+      "masterSeed": "12660583975532475022"
+    }
+  }
+}

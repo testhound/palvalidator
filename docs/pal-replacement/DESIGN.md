@@ -762,7 +762,12 @@ changes.
 **Commits, each stopping for review:**
 - 9a: pure extraction into `libs/palsetup` (namespace `mkc_palsetup`); palsetup's output files
   byte-identical (golden test `palsetup_golden_test`).
-- 9b: the settings JSON, and the config CSV written from the same dates.
+- 9b: the settings JSON, and the config CSV written from the same dates. Done: palsetup writes
+  `Validation_Files/<SYM>_settings.json` (fields in `libs/palsetup/README.md`); every file it wrote
+  before is byte-identical and its stdout unchanged. The data content hash is FNV-1a 64 (no new
+  dependency). The threshold is `profitabilityThreshold()`, which the details file now also uses
+  (same expression, same text). `BootStrapIndicators.h` gained `...StopAndTargetDetailed()` variants
+  returning the block length and seed; the existing functions call them and return the same values.
 - 9c: date-based split.
 - 9d: `palsearch` uses the library.
 - 9e: threshold unification in validation (with the before/after palvalidator comparison).
