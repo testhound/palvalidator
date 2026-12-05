@@ -25,18 +25,7 @@ This library forms the foundation of the simulation engine. It is responsible fo
 
 This library provides utilities for parallel task execution, optimizing the performance of computationally intensive operations within the framework, such as Monte Carlo simulations.
 
-### 3. Price Action Search Algorithm Library (`libs/pasearchalgo`)
-
-This component implements algorithms for discovering and evaluating Price Action Lab patterns. Its functionalities include:
-
-- Processing and generating comparisons between patterns.
-  
-- Matching patterns against historical data.
-  
-- Managing the parameters and execution of pattern search runs.
-  
-
-### 4. Price Action Lab (PAL) Code Processing Library (`libs/priceactionlab`)
+### 3. Price Action Lab (PAL) Code Processing Library (`libs/priceactionlab`)
 
 This crucial library handles the core logic for working with PAL patterns:
 
@@ -47,7 +36,7 @@ This crucial library handles the core logic for working with PAL patterns:
 - **Code Generation**: Translates the AST into executable trading strategy code for multiple platforms, including EasyLanguage, QuantConnect, TradingBlox, and WealthLab.
   
 
-### 5. Statistics Library (`libs/statistics`)
+### 4. Statistics Library (`libs/statistics`)
 
 Dedicated to the statistical validation and robustness testing of trading strategies, this library offers:
 
@@ -58,7 +47,7 @@ Dedicated to the statistical validation and robustness testing of trading strate
 - Utilities for calculating key statistical measures (e.g., Profit Factor, Profitability).
   
 
-### 6. Time Series Library (`libs/timeseries`)
+### 5. Time Series Library (`libs/timeseries`)
 
 This foundational library provides robust mechanisms for handling time series data, especially OHLC (Open-High-Low-Close) financial data. It includes:
 
@@ -69,7 +58,7 @@ This foundational library provides robust mechanisms for handling time series da
 - Functions for calculating common technical indicators.
   
 
-### 7. Source Applications (`src/`)
+### 6. Source Applications (`src/`)
 
 - **`src/palcodegen`**: Contains the main application for generating trading strategy code from PAL pattern definitions.
   
@@ -78,7 +67,7 @@ This foundational library provides robust mechanisms for handling time series da
 - **`src/palvalidator`**: Houses the primary application logic for validating strategies, managing policy configurations, and dynamically selecting validation methods based on user input or predefined settings.
   
 
-### 8. Data and Examples
+### 7. Data and Examples
 
 - **`data/` and `dataset/`**: These directories contain various sample financial data files (e.g., daily and hourly data for different symbols like QQQ, SSO, MSFT, AMZN, GILD) used for testing, development, and demonstrating the framework's capabilities.
   

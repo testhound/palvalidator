@@ -121,10 +121,8 @@ add_subdirectory(libs/timeseries)
 add_subdirectory(libs/testinfra)
 add_subdirectory(libs/backtesting)
 add_subdirectory(libs/concurrency)
-add_subdirectory(libs/pasearchalgo)
 add_subdirectory(libs/statistics)
 add_subdirectory(libs/priceactionlab)
-add_subdirectory(libs/patterndiscovery)
 add_subdirectory(src/palvalidator)
 add_executable(bcastats src/bcastats/main.cpp)
 target_include_directories(bcastats PRIVATE ${CMAKE_SOURCE_DIR}/libs/timeseries ${CMAKE_SOURCE_DIR}/libs/statistics)
@@ -133,8 +131,6 @@ add_subdirectory(src/palsetup)
 add_subdirectory(src/palcodegen)
 add_subdirectory(src/palfilecompare)
 add_subdirectory(src/paldatafilecompare)
-add_subdirectory(src/pattern_universe_generator)
-add_subdirectory(src/palanalyzer)
 add_subdirectory(src/paltradehistory)
 add_subdirectory(src/palholdinganalysis)
 
@@ -151,7 +147,7 @@ add_library(Catch INTERFACE)
 
 add_custom_target(tests
     COMMAND ${CMAKE_CTEST_COMMAND}
-    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests patterndiscovery_unit_tests palvalidator_unit_tests pattern_generator_unit_tests palanalyzer_unit_tests concurrency_unit_tests palholdinganalysis_unit_tests
+    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests palvalidator_unit_tests concurrency_unit_tests palholdinganalysis_unit_tests
 )
 
 install(TARGETS PalValidator DESTINATION bin)
@@ -159,8 +155,6 @@ install(TARGETS palsetup DESTINATION bin)
 install(TARGETS palcodegen DESTINATION bin)
 install(TARGETS palfilecompare DESTINATION bin)
 install(TARGETS paldatafilecompare DESTINATION bin)
-install(TARGETS pattern_generator DESTINATION bin)
-install(TARGETS palanalyzer DESTINATION bin)
 install(TARGETS paltradehistory DESTINATION bin)
 install(TARGETS palholdinganalysis DESTINATION bin)
 install(PROGRAMS "${CMAKE_SOURCE_DIR}/src/palholdingcomparison/holding_comparison.py"
