@@ -23,13 +23,15 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | Step | Content | State |
 |------|---------|-------|
 | 1 | Codebase survey (SURVEY.md) | done |
-| 2 | Simulation core: `OutcomeTable` + delay-aware simulator; acceptance test 2 | **done** |
-| 3+ | Template catalog, ranking search, acceptance filter, export writer, CLI, palvalidator integration | not started |
+| 2 | Simulation core: `OutcomeTable` + delay-aware simulator; acceptance test 2 | done |
+| 3 | Outputs: `PalExportWriter` + `AstBuilder` from one `DiscoveredPattern`; acceptance tests 4 and 5 | **done** |
+| 4+ | Template catalog, ranking search, acceptance filter, delay policy, CLI, palvalidator integration | not started |
 
-Step 2 built the **simulation core the search uses to score candidates**. It was built first
-(DESIGN.md §9) and checked against PAL's own exported patterns, because that isolates the data
-loading and every trade rule before any search code exists. The search itself is not implemented
-yet.
+Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
+**outputs**: the PAL-format text export and the AST handed to validation, both produced from the
+same `DiscoveredPattern` record. Both steps came first (DESIGN.md §9) and were checked against
+PAL's own exported patterns, because that isolates the data loading, every trade rule and the
+output formats before any search code exists. The search itself is not implemented yet.
 
 ## How the search works (DESIGN.md §5.2)
 
@@ -60,16 +62,21 @@ There is no per-pattern scan of the history and no per-bar evaluation of conditi
 | `OutcomeTable` | Trade outcomes for every bar, computed once per side and shared by all candidates (step 3 above) | 2 |
 | `PalTradeSimulator` | Scores one candidate at one delay (step 3 above) | 2 |
 | `PalPercent.h` | Win % as PAL rounds it, for the acceptance comparison and the export text | 2 |
+| `DiscoveredPattern` | The record of one accepted pattern, the single source of both outputs (step 5 above) | 3 |
+| `PalExportWriter` | The PAL-format text export (step 5 above) | 3 |
+| `AstBuilder` | The priceactionlab AST for validation, identical to what the parser builds (step 5 above) | 3 |
+| `IndexDate` | Daily (`YYYYMMDD`) and intraday (`YYYYMMDDTHHMMSS`) Index Dates (step 2 above) | 3 |
 | `ConditionPattern` | **Verification aid, not part of the search core** (see below) | 2 |
-| Catalog, ranking signatures, filters, delay policy, writer | Steps 1, 2, 4 and 5 above | 3+ |
+| Catalog, ranking signatures, filters, delay policy | Steps 1, 2 and 4 above | 4+ |
 
 **`ConditionPattern`** reads a pattern from a parsed PAL export (`fromAst()`) and evaluates it
 condition by condition. The search never does this, since it works from ranking groups. It exists
 so PAL's own patterns can be fed through the search's simulator: the golden tests for acceptance
-test 2 (simulation) and test 3 (Index Date) today, and later the comparison of search output with
-PAL's export and the writer round-trip. A "verify this export" CLI mode or palvalidator could also
-use it. It is the only class that depends on the priceactionlab AST, and the search core must not
-depend on it.
+test 2 (simulation) and test 3 (Index Date), the writer round-trip (test 4, through the test helper
+`discoveredFromAst()`), and later the comparison of search output with PAL's export. A "verify
+this export" CLI mode or palvalidator could also use it. It is the only class that reads the
+priceactionlab AST, and the search core must not depend on it. (`AstBuilder` depends on the AST
+too, but only to produce it.)
 
 ## Files
 
@@ -81,13 +88,23 @@ depend on it.
 | `PalTradeSimulator.h` | One-position-at-a-time simulation from a pattern's formation bars and delay, producing `TradeStatistics` (trades, wins, max consecutive losses). DESIGN.md §3.6 rules 6–7. |
 | `ConditionPattern.h/.cpp` | *Verification aid.* A pattern as a list of `GreaterThanCondition`s plus side, target and stop. `fromAst()` reads a parsed `PriceActionLabPattern` from `libs/priceactionlab`. It also provides the delay, firing bars and formation bars, and `withoutDelay()`. |
 | `PalPercent.h` | PAL's win-percentage rounding and formatting, using exact integer arithmetic. |
+| `IndexDate.h/.cpp` | An Index Date as the 64-bit integer the AST stores: `YYYYMMDD` (daily) or `YYYYMMDDHHMMSS` (intraday, written `YYYYMMDDTHHMMSS`). Encodes from a bar's date or timestamp, validates, formats. |
+| `DiscoveredPattern.h/.cpp` | One accepted pattern: file name, template Index, Index Date, side, exact target and stop (`num::DefaultNumber`), the chain conditions with the delay applied, Trades, traded-side win % (hundredths) and CL. `validate()` rejects anything that could not be written and parsed back. |
+| `PalExportFormat.h/.cpp` | The export's text conventions, shared by the writer and `AstBuilder`: separator, field names, exact target/stop text, PL/PS text, and the check that a file name is readable by the parser. |
+| `PalExportWriter.h/.cpp` | Writes the PAL "Code For Selected Patterns" export (DESIGN.md §3.9), in the order given. |
+| `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
 | `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab` and `timeseries`, and the `palsearch_unit_tests` target. |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
+| `test/PalTestSupport.h` | Parsing PAL text or files with the existing parser, `discoveredFromAst()` (parsed pattern → `DiscoveredPattern`), and `astDifference()` (compares two ASTs including the description, which `operator==` ignores). |
 | `test/OutcomeTableTest.cpp` | Entry, target, stop, same-bar conflict, unresolved and short-side rules. |
 | `test/PalTradeSimulatorTest.cpp` | Position blocking, delay blocking on the formation bar, unresolved trades, max consecutive losses. |
 | `test/ConditionPatternTest.cpp` | Strict `>` evaluation, delay handling, reading parsed long and short patterns. |
 | `test/PalPercentTest.cpp` | Half-up rounding and formatting. |
 | `test/PalExportFixtureTest.cpp` | Golden acceptance tests 2 and 3: PAL's exported DIA and UNG patterns, simulated by the search's simulation core. |
+| `test/IndexDateTest.cpp` | Daily and intraday encoding, formatting and validation. |
+| `test/PalExportWriterTest.cpp` | Exact long and short blocks, PL/PS text, target/stop text, intraday Index Date, whole-file layout, rejected patterns. |
+| `test/AstBuilderTest.cpp` | Built AST equals the parse of the writer's text; left-nested AND; description values; `astDifference()` catches description-only differences. |
+| `test/PalExportRoundTripTest.cpp` | Golden acceptance tests 4 and 5 on the DIA and UNG exports. |
 
 ## Rules maintainers must preserve
 
@@ -129,6 +146,31 @@ PAL prints the traded side's win % with two decimals, **rounding exact halves up
 get this case wrong. Always use `palWinPercentHundredths()` and `formatPalPercent()`. The Python
 reference has the matching `pal_percents()`.
 
+### Export text and ASTs (DESIGN.md §3.9, §5.6)
+
+- **One source for both outputs.** The writer and `AstBuilder` take the same `DiscoveredPattern`
+  and get every printed value from `PalExportFormat`. Don't compute a value separately in either
+  one.
+- **Layout:** title line, 130-dash separator, a line holding one space, then per pattern: the
+  description line, an empty line, the conditions, the three entry/target/stop lines, the
+  separator and the one-space line. Line endings are `\n` (`writeFile()` opens the file in binary
+  mode so this holds on Windows too).
+- Conditions always say `BARS AGO`. PAL sometimes writes `DAYS AGO`, and the parser accepts both.
+- **PL/PS:** see the rounding rule above. The traded side has two decimals and the other side is
+  trimmed (`PL:76.00%  PS:24%`).
+- **Target and stop** are printed exactly from the decimal value, with trailing zeros removed
+  (`1.08202`, `2.5`, `3`). Never format them through `double`.
+- **AST shape:** AND chains nest to the left (`And(And(c1, c2), c3)`), nodes come from an
+  `AstResourceManager`, and a decimal written without a point goes through
+  `getDecimalNumber(int)`, as the grammar does. The system uses `SmallestVolatilityTieBreaker`
+  with the tie-breaker off, as `PalParseDriver` does.
+- **File names:** the parser's lexer accepts the `File:` field only if it matches
+  `[_a-zA-Z][_a-zA-Z0-9]*\.[a-zA-Z]*`. A symbol such as `BRK-B` or `^GSPC`, or a name starting with
+  a digit, can't be read back, so `validate()` rejects it.
+- **Index Date:** the AST stores `YYYYMMDD` for daily data and `YYYYMMDDHHMMSS` for intraday data,
+  as a 64-bit integer (`PatternDescription::getIndexDate()` returns `unsigned long long`). The
+  export writes intraday dates as `YYYYMMDDTHHMMSS`, which the lexer reads as one token.
+
 ### Numerics (DESIGN.md N3)
 
 - Prices are stored as `double`. The conversion from `num::DefaultNumber`
@@ -166,10 +208,13 @@ make -j 10 tests                    # all suites through ctest
   `YYYYMMDD,O,H,L,C` files and load through the existing `PALFormatCsvReader`.
 - **Expected golden results** (DESIGN.md §3.10):
 
-  | Fixture | Patterns | Test 2: simulation exact | Test 3: holds on Index Date |
-  |---------|----------|--------------------------|-----------------------------|
-  | DIA (`DIA_IR_1_1_Delay5.txt`) | 12,060 | 12,060 | 11,817 |
-  | UNG (`UNG_Patterns_1_1_Delay5.txt`) | 6,240 | 6,240 | 5,750 |
+  | Fixture | Patterns | Test 2: simulation exact | Test 3: holds on Index Date | Test 4: blocks written exactly | Test 5: ASTs equal |
+  |---------|----------|--------------------------|-----------------------------|--------------------------------|--------------------|
+  | DIA (`DIA_IR_1_1_Delay5.txt`) | 12,060 | 12,060 | 11,817 | 12,060 (and the whole file) | 12,060 |
+  | UNG (`UNG_Patterns_1_1_Delay5.txt`) | 6,240 | 6,240 | 5,750 | 6,240 (and the whole file) | 6,240 |
+
+  Test 4 compares against PAL's file with `DAYS AGO` replaced by `BARS AGO`. Test 5 compares the
+  built AST both with the parse of PAL's file and with the parse of the writer's own output.
 
   The DIA export uses three (side, target, stop) combinations. 1,288 short patterns were
   exported with the long target and stop, and the test builds one `OutcomeTable` per
@@ -187,8 +232,8 @@ make -j 10 tests                    # all suites through ctest
 - Namespace `mkc_palsearch`.
 - Classes in `CamelCase` files, one main class per header.
 - The AST classes from `libs/priceactionlab` are in the global namespace. `PalParseDriver` and
-  `AstResourceManager` are in `mkc_palast`. Only `ConditionPattern.cpp` reads the AST. Keep the
-  search core independent of it; the future `AstBuilder` will only produce ASTs.
+  `AstResourceManager` are in `mkc_palast`. Only `ConditionPattern.cpp` reads the AST and only
+  `AstBuilder.cpp` produces it. Keep the search core independent of both.
 - Public functions throw `std::invalid_argument` on invalid input (non-positive target or stop,
   empty pattern, unsupported AST nodes).
 - Do not use, extend or copy code from the removed legacy pattern-discovery libraries
@@ -204,8 +249,8 @@ SURVEY.md §5 proposes the rest of the layout:
   authoritative catalog.
 - `SearchConfiguration`, `CandidateWindow`, `RankingSignature`, `TieExpansion`, `DelayPolicy`,
   `AcceptanceFilter`.
-- `PatternSearchEngine`, `DiscoveredPattern`, `SearchSummary`.
-- `AstBuilder` and `PalExportWriter`, which must round-trip the export byte for byte (test 4).
+- `PatternSearchEngine`, `SearchSummary`. `DiscoveredPattern` may gain the search's provenance
+  (search mode, ranking, chosen delay) when the search produces it.
 - The CLI in `src/palsearch/`.
 
 Update this README as each step lands.

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ConditionPattern.h"
+#include "IndexDate.h"
 #include "OutcomeTable.h"
 #include "PalAst.h"
 #include "PalParseDriver.h"
@@ -109,9 +110,9 @@ namespace
           }
 
         // Test 3: the undelayed ranking on the Index Date
-        const unsigned int ymd = desc->getIndexDate();
-        const boost::gregorian::date indexDate(ymd / 10000, (ymd / 100) % 100, ymd % 100);
-        auto bar = prices.findFirstBarOnDate(indexDate);
+        const IndexDate indexDate = IndexDate::fromValue(desc->getIndexDate());
+        auto bar = indexDate.isIntraday() ? prices.findBar(indexDate.timestamp())
+                                          : prices.findFirstBarOnDate(indexDate.date());
         REQUIRE(bar.has_value());
         if (pattern.withoutDelay().holdsAt(prices, *bar))
           ++result.holdsOnIndexDate;

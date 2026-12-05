@@ -5,6 +5,11 @@ add_library(${LIB_NAME} STATIC
     PriceMatrix.cpp
     OutcomeTable.cpp
     ConditionPattern.cpp
+    IndexDate.cpp
+    DiscoveredPattern.cpp
+    PalExportFormat.cpp
+    PalExportWriter.cpp
+    AstBuilder.cpp
 )
 
 target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

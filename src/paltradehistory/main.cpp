@@ -116,7 +116,7 @@ void writeTradeHistoryCSV(const std::string& filename,
         // Get pattern information for this position
         auto pattern = closedHistory.getPatternForPosition(position);
         unsigned int patternIndex = 0;
-        unsigned int indexDate = 0;
+        unsigned long long indexDate = 0;
         
         if (pattern) {
             patternIndex = pattern->getpatternIndex();

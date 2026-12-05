@@ -2,15 +2,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <filesystem>
-#include <fstream>
 #include <string>
-
-#include <unistd.h>
 
 #include "ConditionPattern.h"
 #include "PalAst.h"
-#include "PalParseDriver.h"
+#include "PalTestSupport.h"
 #include "TestPriceData.h"
 
 using namespace mkc_palsearch;
@@ -23,22 +19,6 @@ namespace
   PricePoint C(std::uint32_t offset) { return PricePoint{PriceField::Close, offset}; }
   PricePoint H(std::uint32_t offset) { return PricePoint{PriceField::High, offset}; }
   PricePoint L(std::uint32_t offset) { return PricePoint{PriceField::Low, offset}; }
-
-  /// Writes `text` to a temporary file and parses it with the existing PAL parser.
-  std::shared_ptr<PriceActionLabSystem> parsePal(const std::string& text)
-  {
-    const auto path = std::filesystem::temp_directory_path() /
-                      ("palsearch_condition_pattern_test_" + std::to_string(::getpid()) + ".txt");
-    {
-      std::ofstream out(path);
-      out << text;
-    }
-    mkc_palast::PalParseDriver driver(path.string());
-    const int rc = driver.Parse();
-    std::filesystem::remove(path);
-    REQUIRE(rc == 0);
-    return driver.getPalStrategies();
-  }
 
   const char* kLongPattern =
     "Code For Selected Patterns\n"
@@ -117,7 +97,7 @@ TEST_CASE("ConditionPattern rejects empty patterns and non-positive percentages"
 
 TEST_CASE("ConditionPattern::fromAst reads a parsed long pattern (BARS and DAYS AGO)", "[ConditionPattern]")
 {
-  auto system = parsePal(kLongPattern);
+  auto system = palsearch_test::parsePalText(kLongPattern);
   REQUIRE(system->getNumPatterns() == 1);
 
   auto p = ConditionPattern::fromAst(**system->allPatternsBegin());
@@ -135,7 +115,7 @@ TEST_CASE("ConditionPattern::fromAst reads a parsed long pattern (BARS and DAYS 
 
 TEST_CASE("ConditionPattern::fromAst reads a parsed short pattern", "[ConditionPattern]")
 {
-  auto system = parsePal(kShortPattern);
+  auto system = palsearch_test::parsePalText(kShortPattern);
   REQUIRE(system->getNumPatterns() == 1);
 
   auto p = ConditionPattern::fromAst(**system->allPatternsBegin());

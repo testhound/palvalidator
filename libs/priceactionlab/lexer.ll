@@ -113,6 +113,13 @@
 "MOMERSION_FILTER" { return mkc_palast::PalParser::make_TOK_MOMERSION_FILTER(mkc_palast::location()); }
 "Volatility"       { return mkc_palast::PalParser::make_TOK_VOLATILITY(mkc_palast::location()); }
 "Portfolio"        { return mkc_palast::PalParser::make_TOK_PORTFOLIO(mkc_palast::location()); }
+[0-9]{8}"T"[0-9]{6} {
+                     /* Intraday Index Date YYYYMMDDTHHMMSS -> YYYYMMDDHHMMSS */
+                     std::string digits(yytext, 8);
+                     digits.append(yytext + 9, 6);
+                     return mkc_palast::PalParser::make_TOK_DATETIME_NUM(std::stoull(digits),
+                                                                         mkc_palast::location());
+                   }
 [0-9]+             {
                      return mkc_palast::PalParser::make_TOK_INT_NUM(std::atoi((const char *) yytext), 
                                                                     mkc_palast::location());
