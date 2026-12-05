@@ -29,6 +29,7 @@
 #include <memory>
 #include "number.h"
 #include "DecimalConstants.h"
+#include "PalProfitabilityThreshold.h"
 #include "PercentNumber.h"
 #include "BackTester.h"
 #include "StatUtils.h"
@@ -1052,11 +1053,8 @@ public:
 
                 if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-                    Decimal payoffRatio = target / stop;
                     Decimal desiredProfitFactor = DecimalConstants<Decimal>::DecimalTwo;
-                    Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-
-                    Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+                    Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 
                     // Calculate penalty for underperforming PAL
                     Decimal penaltyRatio = (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
@@ -1139,10 +1137,8 @@ public:
 
                 if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-                    Decimal payoffRatio = target / stop;
                     Decimal desiredProfitFactor = DecimalConstants<Decimal>::DecimalTwo;
-                    Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-                    expectedPAL = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+                    expectedPAL = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 
                     if (expectedPAL > DecimalConstants<Decimal>::DecimalZero)
                         penaltyRatio = palProfitability / expectedPAL;
@@ -1406,10 +1402,8 @@ public:
 
 	      if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-		  Decimal payoffRatio = target / stop;
 		  Decimal desiredProfitFactor = DecimalConstants<Decimal>::DecimalTwo;
-		  Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-		  Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+		  Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 		  Decimal penaltyRatio = (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
 		    ? (palProfitability / expectedPALProfitability)
 		    : DecimalConstants<Decimal>::DecimalOne;
@@ -1514,10 +1508,8 @@ public:
 
 	      if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-		  Decimal payoffRatio = target / stop;
 		  Decimal desiredProfitFactor = DecimalConstants<Decimal>::DecimalTwo;
-		  Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-		  Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+		  Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 		  Decimal penaltyRatio = (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
 		    ? (palProfitability / expectedPALProfitability)
 		    : DecimalConstants<Decimal>::DecimalOne;
@@ -1619,10 +1611,8 @@ public:
 
 	      if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-		  Decimal payoffRatio = target / stop;
 		  Decimal desiredProfitFactor = DecimalConstants<Decimal>::DecimalTwo;
-		  Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-		  Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+		  Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 
 		  if (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
                     {
@@ -1732,10 +1722,8 @@ public:
 
 	      if (stop > DecimalConstants<Decimal>::DecimalZero)
                 {
-		  Decimal payoffRatio = target / stop;
 		  Decimal desiredProfitFactor = getTargetProfitFactor();
-		  Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-		  Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+		  Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 
 		  if (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
                     {
@@ -1871,10 +1859,8 @@ template <class Decimal>
 
           if (stop > DecimalConstants<Decimal>::DecimalZero)
           {
-            Decimal payoffRatio = target / stop;
             Decimal desiredProfitFactor = getTargetProfitFactor();
-            Decimal oneHundred = DecimalConstants<Decimal>::DecimalOneHundred;
-            Decimal expectedPALProfitability = (desiredProfitFactor / (desiredProfitFactor + payoffRatio)) * oneHundred;
+            Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredProfitFactor);
 
             if (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
             {
@@ -1941,9 +1927,8 @@ template <class Decimal>
 	      Decimal stop = pattern->getStopLossAsDecimal();
 	      if (stop > DecimalConstants<Decimal>::DecimalZero)
 		{
-		  Decimal payoffRatio = target / stop;
 		  Decimal desiredPF = getTargetProfitFactor();
-		  Decimal expectedPALProfitability = (desiredPF / (desiredPF + payoffRatio)) * oneHundred;
+		  Decimal expectedPALProfitability = palProfitabilityThreshold(target, stop, desiredPF);
 		  if (expectedPALProfitability > DecimalConstants<Decimal>::DecimalZero)
 		    {
 		      profitabilityPerformanceRatio = profitability / expectedPALProfitability;

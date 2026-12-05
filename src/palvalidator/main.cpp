@@ -26,6 +26,7 @@
 #include "PermutationTestComputationPolicy.h"
 #include "PermutationTestResultPolicy.h"
 #include "MonteCarloTestPolicy.h"
+#include "PalProfitabilityThreshold.h"
 #include "PermutationStatisticsCollector.h"
 #include "LogPalPattern.h"
 #include "PalParseDriver.h"
@@ -104,13 +105,8 @@ Num calculateTheoreticalPALProfitability(std::shared_ptr<PalStrategy<Num>> strat
         return DecimalConstants<Num>::DecimalZero;
     }
     
-    Num payoffRatio = target / stop;
-    Num oneHundred = DecimalConstants<Num>::DecimalOneHundred;
-    
-    // Formula from BootStrappedProfitabilityPFPolicy::getPermutationTestStatistic
-    Num expectedPALProfitability = (targetProfitFactor / (targetProfitFactor + payoffRatio)) * oneHundred;
-    
-    return expectedPALProfitability;
+    // The threshold formula shared with palsetup and MonteCarloTestPolicy.
+    return palProfitabilityThreshold(target, stop, targetProfitFactor);
 }
 
 

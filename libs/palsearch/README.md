@@ -30,7 +30,8 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 6 | Parallelism and determinism: one task per template, ordered merge (tests 8, 9) | done |
 | 7 | `palsearch` command (export + run summary); AST list for palvalidator | **done** |
 | 9a–9d | palsetup as a library (`libs/palsetup`); settings file; date split; `palsearch --setup` | **done** |
-| 8, 9e+ | Catalog expansion, threshold unification in validation, palvalidator's self-contained mode, backtester agreement, window options | not started |
+| 9e | Threshold unification in validation | awaiting review |
+| 8, 9f+ | Catalog expansion, palvalidator's self-contained mode, backtester agreement, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the

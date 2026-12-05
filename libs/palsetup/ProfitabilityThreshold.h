@@ -15,8 +15,8 @@ Num defaultThresholdProfitFactor();
  *        100·Pf / (Pf + T/S), every step in decimal<8> (T/S and each step rounded to 8 decimals).
  *
  * This is exactly the value palsetup has always printed as "Long/Short Profitability" in its
- * details file (DIA long 72.04542098). The validation code computes (Pf/(Pf+R))·100, which can
- * differ in the last digits; unifying them is step 9e.
+ * details file (DIA long 72.04542098). Since step 9e validation uses the same function
+ * (mkc_timeseries::palProfitabilityThreshold).
  */
 Num profitabilityThreshold(const Num& target, const Num& stop,
                            const Num& profitFactor = defaultThresholdProfitFactor());

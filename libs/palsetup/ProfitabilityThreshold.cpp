@@ -1,5 +1,6 @@
 #include "ProfitabilityThreshold.h"
 #include "DecimalConstants.h"
+#include "PalProfitabilityThreshold.h"
 
 namespace mkc_palsetup
 {
@@ -11,9 +12,8 @@ Num defaultThresholdProfitFactor()
 
 Num profitabilityThreshold(const Num& target, const Num& stop, const Num& profitFactor)
 {
-    // Same expression, same evaluation order, as palsetup's details file before step 9b.
-    const Num ratio = target / stop;
-    return mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred * profitFactor / (profitFactor + ratio);
+    // The formula validation uses too (libs/timeseries/PalProfitabilityThreshold.h).
+    return mkc_timeseries::palProfitabilityThreshold(target, stop, profitFactor);
 }
 
 } // namespace mkc_palsetup

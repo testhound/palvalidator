@@ -7,6 +7,7 @@
 #include "BackTester.h"
 #include "Portfolio.h"
 #include "DecimalConstants.h"
+#include "PalProfitabilityThreshold.h"
 #include "utils/TimeUtils.h"
 #include "utils/OutputUtils.h"
 #include "reporting/PerformanceReporter.h"
@@ -327,13 +328,8 @@ Num PatternReporter::calculateTheoreticalPALProfitability(
         return DecimalConstants<Num>::DecimalZero;
     }
     
-    Num payoffRatio = target / stop;
-    Num oneHundred = DecimalConstants<Num>::DecimalOneHundred;
-    
-    // Formula from BootStrappedProfitabilityPFPolicy::getPermutationTestStatistic
-    Num expectedPALProfitability = (targetProfitFactor / (targetProfitFactor + payoffRatio)) * oneHundred;
-    
-    return expectedPALProfitability;
+    // The threshold formula shared with palsetup and MonteCarloTestPolicy.
+    return palProfitabilityThreshold(target, stop, targetProfitFactor);
 }
 
 } // namespace reporting

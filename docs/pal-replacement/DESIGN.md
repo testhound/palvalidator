@@ -788,3 +788,10 @@ changes.
   one palsearch run replaces palsetup + PAL for palvalidator's file-based workflow; the golden test
   checks those files equal palsetup's byte for byte.
 - 9e: threshold unification in validation (with the before/after palvalidator comparison).
+  Status: the formula is `mkc_timeseries::palProfitabilityThreshold()` (header-only,
+  `libs/timeseries/PalProfitabilityThreshold.h`): 100·Pf/(Pf+T/S) in `decimal<8>`, palsetup's
+  order. palsetup's `profitabilityThreshold()`, the eight target/stop sites in
+  `MonteCarloTestPolicy.h` and palvalidator's two `calculateTheoreticalPALProfitability()` now call
+  it. Validation's old order, (Pf/(Pf+T/S))·100, differed by up to a few 1e-7 (corn long 70.48265300
+  vs 70.48265319). The log-space expectation in `MonteCarloTestPolicy.h` (LPF/(LPF+LRWL)) is a
+  different quantity and is unchanged.
