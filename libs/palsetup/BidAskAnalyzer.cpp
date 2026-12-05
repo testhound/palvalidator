@@ -6,6 +6,9 @@
 #include <iostream>
 #include <iomanip>
 
+namespace mkc_palsetup
+{
+
 BidAskAnalyzer::BidAskAnalyzer() = default;
 
 BidAskSpreadAnalysis BidAskAnalyzer::analyzeSpreads(const mkc_timeseries::OHLCTimeSeries<Num>& series,
@@ -202,3 +205,5 @@ void BidAskAnalyzer::displayAnalysisToConsole(const BidAskSpreadAnalysis& analys
   
   std::cout << "\n================================" << std::endl;
 }
+
+} // namespace mkc_palsetup

@@ -124,6 +124,7 @@ add_subdirectory(libs/concurrency)
 add_subdirectory(libs/statistics)
 add_subdirectory(libs/priceactionlab)
 add_subdirectory(libs/palsearch)
+add_subdirectory(libs/palsetup)
 add_subdirectory(src/palvalidator)
 add_executable(bcastats src/bcastats/main.cpp)
 target_include_directories(bcastats PRIVATE ${CMAKE_SOURCE_DIR}/libs/timeseries ${CMAKE_SOURCE_DIR}/libs/statistics)
@@ -149,7 +150,7 @@ add_library(Catch INTERFACE)
 
 add_custom_target(tests
     COMMAND ${CMAKE_CTEST_COMMAND}
-    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests palsearch_unit_tests palvalidator_unit_tests concurrency_unit_tests palholdinganalysis_unit_tests
+    DEPENDS timeseries_unit_tests backtesting_unit_tests statistics_unit_tests priceactionlab_unit_tests palsearch_unit_tests palvalidator_unit_tests concurrency_unit_tests palholdinganalysis_unit_tests palsetup
 )
 
 install(TARGETS PalValidator DESTINATION bin)

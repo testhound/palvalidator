@@ -5,6 +5,9 @@
 #include "TimeSeries.h"
 #include <memory>
 
+namespace mkc_palsetup
+{
+
 /**
  * @brief Handles time series data processing including loading, splitting, and indicator calculations
  */
@@ -59,3 +62,5 @@ private:
      */
     size_t calculateSplitSize(size_t totalSize, double percentage);
 };
+
+} // namespace mkc_palsetup

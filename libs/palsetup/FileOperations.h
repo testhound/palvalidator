@@ -5,6 +5,9 @@
 #include <filesystem>
 #include <vector>
 
+namespace mkc_palsetup
+{
+
 namespace fs = std::filesystem;
 
 /**
@@ -102,3 +105,5 @@ private:
      */
     void validateFileWrite(const fs::path& filePath);
 };
+
+} // namespace mkc_palsetup

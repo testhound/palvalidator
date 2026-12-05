@@ -7,6 +7,9 @@
 
 using namespace mkc_timeseries;
 
+namespace mkc_palsetup
+{
+
 StatisticsCalculator::StatisticsCalculator() = default;
 
 StatisticsResults StatisticsCalculator::calculateRobustStopAndTarget(
@@ -214,3 +217,5 @@ ShortStatisticsResults StatisticsCalculator::computeShortStopAndTarget(
         negativeRocs.size(), positiveRocs.size()
     );
 }
+
+} // namespace mkc_palsetup

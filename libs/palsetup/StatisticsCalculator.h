@@ -3,6 +3,9 @@
 #include "PalSetupTypes.h"
 #include "TimeSeries.h"
 
+namespace mkc_palsetup
+{
+
 /**
  * @brief Handles statistical calculations for stop/target values and performance metrics
  */
@@ -69,3 +72,5 @@ private:
      */
     void checkStatisticalWarnings(const StatisticsResults& stats);
 };
+
+} // namespace mkc_palsetup

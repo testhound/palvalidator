@@ -16,6 +16,9 @@
 #include <cmath>
 #include <boost/date_time/gregorian/gregorian.hpp>
 
+namespace mkc_palsetup
+{
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -710,3 +713,5 @@ void UserInterface::displaySeparateResults(const CombinedStatisticsResults& stat
     std::cout << "\n=================================" << std::endl;
     std::cout << "Note: All values are percentage widths from median/center point." << std::endl;
 }
+
+} // namespace mkc_palsetup

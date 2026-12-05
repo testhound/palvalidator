@@ -1,6 +1,9 @@
 #include "DirectoryManager.h"
 #include <iostream>
 
+namespace mkc_palsetup
+{
+
 DirectoryManager::DirectoryManager() = default;
 
 DirectoryPaths DirectoryManager::createDirectoryStructure(const SetupConfiguration& config) {
@@ -84,3 +87,5 @@ void DirectoryManager::ensureDirectoryExists(const fs::path& path) {
         throw;
     }
 }
+
+} // namespace mkc_palsetup

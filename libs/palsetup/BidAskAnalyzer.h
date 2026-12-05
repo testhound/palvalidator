@@ -4,6 +4,9 @@
 #include "TimeSeries.h"
 #include <iosfwd>
 
+namespace mkc_palsetup
+{
+
 /**
  * @brief Analyzes bid/ask spreads using multiple estimation methods
  * 
@@ -71,3 +74,5 @@ private:
     const SpreadEstimationResults& results,
     bool verbose);
 };
+
+} // namespace mkc_palsetup

@@ -7,6 +7,9 @@
 #include <optional>
 #include <iterator>
 
+namespace mkc_palsetup
+{
+
 /**
  * @brief Handles quantization-aware analysis and clean start detection for time series data
  */
@@ -307,3 +310,5 @@ CleanStartResult QuantizationAnalyzer::findCleanStartIndex(const mkc_timeseries:
     // No qualifying window was found
     return CleanStartResult(0, 0.01, 0.0, 0.0, 0.0, 0.0, false);
 }
+
+} // namespace mkc_palsetup

@@ -9,6 +9,9 @@
 
 using namespace mkc_timeseries;
 
+namespace mkc_palsetup
+{
+
 FileOperations::FileOperations() = default;
 
 void FileOperations::writeConfigFile(const std::string& outputDir,
@@ -338,3 +341,5 @@ void FileOperations::writeSeparateDetailsFile(const fs::path& outputPath,
 
     detailsFile.close();
 }
+
+} // namespace mkc_palsetup

@@ -4,6 +4,9 @@
 #include <string>
 #include <vector>
 
+namespace mkc_palsetup
+{
+
 /**
  * @brief Handles all user interface operations including command-line parsing and interactive input
  */
@@ -76,3 +79,5 @@ private:
     bool statsOnlyMode_;
     std::vector<std::string> positionalArgs_;
 };
+
+} // namespace mkc_palsetup

@@ -2,6 +2,9 @@
 #include "TimeFrameUtility.h"
 #include <algorithm>
 
+namespace mkc_palsetup
+{
+
 void CleanStartConfig::adjustForTimeFrame(mkc_timeseries::TimeFrame::Duration timeFrame, size_t totalBars, int intradayMinutes) {
     switch (timeFrame) {
         case mkc_timeseries::TimeFrame::DAILY:
@@ -43,3 +46,5 @@ bool SetupConfiguration::validatePercentages() const {
     double total = insamplePercent_ + outOfSamplePercent_ + reservedPercent_;
     return total <= 100.0 && insamplePercent_ >= 0.0 && outOfSamplePercent_ >= 0.0 && reservedPercent_ >= 0.0;
 }
+
+} // namespace mkc_palsetup

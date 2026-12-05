@@ -9,6 +9,9 @@
 
 using namespace mkc_timeseries;
 
+namespace mkc_palsetup
+{
+
 namespace {
 
     // Shared error-handling for readFile() on a constructed reader.
@@ -197,3 +200,5 @@ void TimeSeriesProcessor::validateTimeSeries(const OHLCTimeSeries<Num>& series) 
 size_t TimeSeriesProcessor::calculateSplitSize(size_t totalSize, double percentage) {
     return static_cast<size_t>(totalSize * (percentage / 100.0));
 }
+
+} // namespace mkc_palsetup

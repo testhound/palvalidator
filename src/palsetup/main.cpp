@@ -9,7 +9,7 @@
 #include "UserInterface.h"
 #include "DirectoryManager.h"
 #include "TimeSeriesProcessor.h"
-#include "QuantizationAnalyzer.h"
+#include "CleanStartSelection.h"
 #include "StatisticsCalculator.h"
 #include "FileOperations.h"
 #include "BidAskAnalyzer.h"
@@ -20,7 +20,7 @@
 #include "TimeSeriesCsvWriter.h"
 
 using namespace mkc_timeseries;
-using Num = num::DefaultNumber;
+using namespace mkc_palsetup;
 
 int main(int argc, char** argv)
 {
@@ -29,7 +29,6 @@ int main(int argc, char** argv)
     UserInterface ui;
     DirectoryManager dirManager;
     TimeSeriesProcessor tsProcessor;
-    QuantizationAnalyzer quantAnalyzer;
     StatisticsCalculator statsCalculator;
     FileOperations fileOps;
         
@@ -52,43 +51,10 @@ int main(int argc, char** argv)
     // Note: setup summary will be displayed after quantization-aware trim
     // so that split date ranges reflect the cleanStart index.
         
-    // 5. Determine known tick (from CLI or SecurityAttributes)
-    std::optional<double> knownTick;
-    if (config.getSecurityTick().getAsDouble() > 0)
-      {
-	knownTick = config.getSecurityTick().getAsDouble();
-      }
-    else
-      {
-	// Try SecurityAttributesFactory if not provided via CLI
-	try {
-	  auto attrs = getSecurityAttributes<Num>(config.getTickerSymbol());
-	  knownTick = attrs->getTick().getAsDouble();
-	} catch (const SecurityAttributesFactoryException&) {
-	  // attributes not found; will infer from data
-	}
-      }
-        
-    // 6. Find clean start index using quantization analysis
-    CleanStartConfig trimCfg;
-    if (config.getTimeFrame() == TimeFrame::INTRADAY && config.getIntradayMinutes() >= 1) {
-      trimCfg.adjustForTimeFrame(config.getTimeFrame(), timeSeries->getNumEntries(), config.getIntradayMinutes());
-    }
-        
-    auto cleanStart = quantAnalyzer.findCleanStartIndex(*timeSeries, trimCfg, knownTick);
-        
-    if (!cleanStart.isFound())
-      {
-	std::ostringstream oss;
-	oss << "No clean start window found for symbol '" << config.getTickerSymbol() << "'. "
-        << "Bars=" << timeSeries->getNumEntries()
-        << ", windowBarsTried=" << trimCfg.getWindowBars()
-        << ", thresholds={maxRelTick=" << trimCfg.getMaxRelTick()
-        << ", maxZeroFrac=" << trimCfg.getMaxZeroFrac()
-        << ", minUniqueLevels=" << trimCfg.getMinUniqueLevels()
-        << ", maxDegenerateBarFrac=" << trimCfg.getMaxDegenerateBarFrac() << "}.";
-	throw std::runtime_error(oss.str());
-      }
+    // 5-6. Determine the known tick and find the clean start index (quantization analysis)
+    const CleanStartSelection selection = selectCleanStart(config, *timeSeries);
+    const CleanStartResult& cleanStart = selection.cleanStart;
+    const std::optional<double>& knownTick = selection.knownTick;
         
     // Display clean start information
     if (cleanStart.isFound() && cleanStart.getStartIndex() > 0)

@@ -9,6 +9,9 @@
 #include "TradingVolume.h"
 #include "number.h"
 
+namespace mkc_palsetup
+{
+
 namespace fs = std::filesystem;
 using Num = num::DefaultNumber;
 
@@ -495,3 +498,5 @@ struct BidAskSpreadAnalysis
   {
   }
 };
+
+} // namespace mkc_palsetup

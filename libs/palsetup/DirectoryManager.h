@@ -4,6 +4,9 @@
 #include <filesystem>
 #include <vector>
 
+namespace mkc_palsetup
+{
+
 namespace fs = std::filesystem;
 
 /**
@@ -41,3 +44,5 @@ private:
      */
     void ensureDirectoryExists(const fs::path& path);
 };
+
+} // namespace mkc_palsetup

@@ -5,6 +5,9 @@
 #include <unordered_set>
 #include <limits>
 
+namespace mkc_palsetup
+{
+
 QuantizationAnalyzer::QuantizationAnalyzer() = default;
 
 double QuantizationAnalyzer::estimateTickFromRange(std::vector<double>::const_iterator begin,
@@ -218,3 +221,5 @@ WindowParameters QuantizationAnalyzer::determineWindowParameters(mkc_timeseries:
         }
     }
 }
+
+} // namespace mkc_palsetup
