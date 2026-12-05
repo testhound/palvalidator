@@ -16,7 +16,7 @@ add_library(${LIB_NAME} STATIC
 )
 
 target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(${LIB_NAME} PUBLIC priceactionlab timeseries)
+target_link_libraries(${LIB_NAME} PUBLIC priceactionlab timeseries concurrency)
 
 ################################################################################
 # Unit tests

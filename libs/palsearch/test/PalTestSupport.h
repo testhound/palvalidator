@@ -9,6 +9,7 @@
 #include <string>
 
 #include <unistd.h>
+#include <zlib.h>
 
 #include "ConditionPattern.h"
 #include "DiscoveredPattern.h"
@@ -110,5 +111,21 @@ namespace palsearch_test
     if (da->hashCode() != db->hashCode()) return "description hash";
     if (a.hashCode() != b.hashCode()) return "pattern hash";
     return "";
+  }
+  /// The whole contents of a gzip file (the golden reference outputs).
+  inline std::string readGzipFile(const std::string& path)
+  {
+    gzFile f = gzopen(path.c_str(), "rb");
+    if (!f)
+      throw std::runtime_error("cannot open " + path);
+    std::string out;
+    char buf[1 << 16];
+    int n;
+    while ((n = gzread(f, buf, sizeof(buf))) > 0)
+      out.append(buf, static_cast<std::size_t>(n));
+    gzclose(f);
+    if (n < 0)
+      throw std::runtime_error("cannot decompress " + path);
+    return out;
   }
 } // namespace palsearch_test

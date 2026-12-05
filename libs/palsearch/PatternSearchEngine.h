@@ -1,19 +1,22 @@
 // PatternSearchEngine.h
 //
-// The pattern search (DESIGN.md 3.4, 5.2). For one side:
+// The pattern search (DESIGN.md 3.4, 5.2, 5.9):
 //
-//   for each template of the configured search modes, in (mode, Index) order:
-//     group the bars by ranking (RankingSignatures);
-//     for each ranking whose latest occurrence is in the candidate window:
-//       skip it if an earlier template already produced the same chain (shared shapes: the
-//         lower Index wins; the ranking is evaluated once);
+//   for each template of the configured search modes (one task per template):
+//     group the bars by ranking (RankingSignatures), once for both sides;
+//     for each ranking whose latest occurrence is in the candidate window, and each side:
 //       simulate it at every delay 0..maxDelay over the entire history;
 //       choose a delay with the DelayPolicy; keep the pattern if one passes the filters.
+//   merge the task results in (mode, Index) order: a chain already produced by an earlier
+//     template (a shape shared by two Indexes) is dropped and not counted, so the lower Index wins;
+//   sort each side into PAL's export order (palExportOrder).
 //
-// The Index Date is the ranking's latest occurrence. The result is sorted into PAL's export
-// order (palExportOrder).
+// The Index Date is the ranking's latest occurrence.
 //
-// Single-threaded for now (parallelism is DESIGN.md 9 step 6).
+// Templates run on an optional IParallelExecutor (inner parallelism); without one the search runs
+// on the calling thread (for an outer parallel loop, e.g. one market per task). Because the merge
+// is ordered and every task is independent, the output is identical for any executor and any
+// number of threads (DESIGN.md N1).
 
 #pragma once
 
@@ -21,6 +24,8 @@
 #include <memory>
 #include <optional>
 #include <vector>
+
+#include "IParallelExecutor.h"
 
 #include "DelayPolicy.h"
 #include "DiscoveredPattern.h"
@@ -79,15 +84,25 @@ namespace mkc_palsearch
                         SearchConfiguration config,
                         std::shared_ptr<const DelayPolicy> delayPolicy = nullptr);
 
-    /// Searches one side. @throws std::invalid_argument if that side is not configured.
-    SideSearchResult searchSide(Side side) const;
+    /**
+     * @brief Searches one side.
+     * @param executor  runs the templates in parallel; nullptr = on the calling thread
+     * @throws std::invalid_argument if that side is not configured
+     */
+    SideSearchResult searchSide(Side side, IParallelExecutor* executor = nullptr) const;
 
-    /// Searches every configured side (long first).
-    SearchResult search() const;
+    /**
+     * @brief Searches every configured side. Each template's rankings are computed once and
+     *        evaluated for both sides.
+     * @param executor  runs the templates in parallel; nullptr = on the calling thread
+     */
+    SearchResult search(IParallelExecutor* executor = nullptr) const;
 
     const SearchConfiguration& configuration() const { return mConfig; }
 
   private:
+    SearchResult run(bool searchLong, bool searchShort, IParallelExecutor* executor) const;
+
     const PriceMatrix& mPrices;
     const TemplateCatalog& mCatalog;
     SearchConfiguration mConfig;

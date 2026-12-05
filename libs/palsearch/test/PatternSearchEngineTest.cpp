@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "ParallelExecutors.h"
 #include "PatternSearchEngine.h"
 #include "TestPriceData.h"
 
@@ -69,6 +70,18 @@ TEST_CASE("A shape shared by two templates is evaluated once, under the lower In
   REQUIRE(b.eligible == a.eligible);
   for (const auto& p : b.patterns)
     REQUIRE(p.index == 5);
+
+  // With a thread pool, whichever template finishes first, the lower Index still wins.
+  concurrency::ThreadPoolExecutor<2> pool;
+  for (int run = 0; run < 20; ++run)
+    {
+      const auto c = PatternSearchEngine(prices, shared, looseConfig()).searchSide(Side::Long, &pool);
+      REQUIRE(c.patterns.size() == a.patterns.size());
+      REQUIRE(c.tested == a.tested);
+      REQUIRE(c.eligible == a.eligible);
+      for (const auto& p : c.patterns)
+        REQUIRE(p.index == 5);
+    }
 }
 
 TEST_CASE("The candidate window limits candidates, not evaluation", "[PatternSearchEngine]")

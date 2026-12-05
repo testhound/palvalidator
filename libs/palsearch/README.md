@@ -26,8 +26,9 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 2 | Simulation core: `OutcomeTable` + delay-aware simulator; acceptance test 2 | done |
 | 3 | Outputs: `PalExportWriter` + `AstBuilder` from one `DiscoveredPattern`; acceptance tests 4 and 5 | done |
 | 4 | Catalog loader + ranking-signature search, one side at a time; equals the reference generator for Close mode | done |
-| 5 | All four modes, both sides, delay policy, filters: exact match with the reference (test 6), PAL recall tracked (test 7) | **done** |
-| 6+ | Parallelism and determinism, CLI, palvalidator integration | not started |
+| 5 | All four modes, both sides, delay policy, filters: exact match with the reference (test 6), PAL recall tracked (test 7) | done |
+| 6 | Parallelism and determinism: one task per template, ordered merge (tests 8, 9) | **done** |
+| 7+ | CLI, palvalidator integration | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the
@@ -36,7 +37,8 @@ exported patterns, which isolated the data loading, every trade rule and the out
 before any search code existed. Step 4 built **the search** (`PatternSearchEngine`) and checked it
 against the Python reference for Close mode. Step 5 checks all four search modes and both sides
 against the reference (acceptance test 6, exact) and tracks how many of PAL's own patterns the
-search recovers (test 7).
+search recovers (test 7). Step 6 runs the templates in parallel with identical output for any
+thread count (tests 8 and 9).
 
 ## How the search works (DESIGN.md §5.2)
 
@@ -69,7 +71,7 @@ There is no per-pattern scan of the history and no per-bar evaluation of conditi
 | `PalPercent.h` | Win % as PAL rounds it, for the acceptance comparison and the export text | 2 |
 | `TemplateCatalog` | The templates, loaded from `template_catalog.json`, in (mode, Index) order | 4 |
 | `RankingSignatures` | Step 1 above: one template's rankings and their bars | 4 |
-| `PatternSearchEngine` | Steps 2–4 above, one side (`searchSide`) or every configured side (`search`); `SearchConfiguration` holds the settings | 4, 5 |
+| `PatternSearchEngine` | Steps 2–4 above, one side (`searchSide`) or every configured side (`search`), optionally on an executor; `SearchConfiguration` holds the settings | 4–6 |
 | `AcceptanceFilter`, `DelayPolicy` | Step 4 above: PAL's filters and the pluggable delay choice | 4, 5 |
 | `DiscoveredPattern` | The record of one accepted pattern, the single source of both outputs (step 5 above) | 3 |
 | `PalExportWriter` | The PAL-format text export (step 5 above) | 3 |
@@ -105,7 +107,7 @@ too, but only to produce it.)
 | `AcceptanceFilter.h` | Minimum win %, minimum trades, maximum consecutive losers, optional minimum profit factor (`wins·T / (losses·S)`; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
 | `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
 | `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, minimum trades, maximum consecutive losers, search modes. |
-| `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order, plus the tested and eligible hypothesis counts); `search()` runs every configured side into a `SearchResult` with totals. `palExportOrder()` is the output order. |
+| `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order, plus the tested and eligible hypothesis counts); `search()` runs every configured side into a `SearchResult` with totals. Both take an optional `IParallelExecutor*` (nullptr = the calling thread). `palExportOrder()` is the output order. |
 | `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
 | `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab` and `timeseries`, and the `palsearch_unit_tests` target. |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
@@ -125,6 +127,7 @@ too, but only to produce it.)
 | `test/PatternSearchEngineTest.cpp` | Shared shapes evaluated once under the lower Index, the candidate window, configured values, intraday Index Dates, field family, both sides, profit factor. |
 | `test/ThresholdAgreementTest.cpp` | palsetup's printed thresholds and the recomputed ones accept the same win percentages (up to 2,000 trades). |
 | `test/ReferenceGeneratorTest.cpp` | Golden step 4 test: Close-mode search vs the reference generator's output (as a set, plus tested/eligible counts and the whole export text). |
+| `test/DeterminismTest.cpp` | Step 6. Acceptance test 8: identical counts and export text for DIA and UNG on the calling thread, pools of 1, 2, 3, 8 and all hardware threads, `std::async` and repeated runs; the both-sides search equals the golden outputs. Errors in a task reach the caller. Acceptance test 9: DIA runtime, single-threaded vs all threads, printed, with identical output. |
 | `test/FullCatalogTest.cpp` | Step 5. Acceptance test 6: all modes, both sides, DIA and UNG, 500-bar window, exactly equal to the reference (gzipped golden files, read with zlib). Acceptance test 7: recall of PAL's patterns, which must not fall below the reference's figures (DESIGN.md §3.10), with identical statistics wherever ranking and delay agree; prints a summary line per case. |
 
 ## Rules maintainers must preserve
@@ -175,9 +178,17 @@ reference has the matching `pal_percents()`.
 - **Ties:** a bar where two of the template's prices are equal is skipped (the production tie mode;
   the PAL-compatible "permute ties" mode of DESIGN.md §3.5 is not implemented yet). The reference
   generator does the same.
-- **One evaluation per ranking.** Templates are searched in (mode, Index) order. A chain already
-  produced by an earlier template (a shape shared by two Indexes, e.g. Close 5 and 24) is skipped
-  and not counted again in `tested`/`eligible`, so the lower Index is reported.
+- **One evaluation per ranking.** A chain produced by two templates (a shape shared by two Indexes,
+  e.g. Close 5 and 24) is reported under the lower (mode, Index) and counted once in
+  `tested`/`eligible`. Only templates whose shape another selected template has can collide, so
+  only their candidates go through the de-duplication in the merge.
+- **Parallelism and determinism (DESIGN.md §5.9, N1).** One task per template (chunks of 2
+  templates), both sides in the same task from one ranking pass; the two `OutcomeTable`s are built
+  once and shared. Tasks write only their own result slot. The merge walks the templates in
+  (mode, Index) order, so the result never depends on which task finished first; each side is then
+  sorted into `palExportOrder`. Without an executor the search runs on the calling thread, which is
+  the mode for an outer parallel loop (e.g. one market per task); never nest the two. An exception
+  in a task is stored and rethrown after every task has finished.
 - **Counts:** `tested` = (ranking, delay) pairs simulated; `eligible` = those with at least
   `minTrades` signal bars inside the data.
 - **Tolerances:** the filter accepts `win% >= threshold - 1e-9`, and the delay policy replaces a
@@ -230,11 +241,19 @@ reference has the matching `pal_percents()`.
 
 ## Thread safety
 
-`PriceMatrix` and `OutcomeTable` are immutable after construction and can be shared freely
-between threads. `PalTradeSimulator` is stateless. The parallel search (DESIGN.md §5.9) is
-expected to take an injected executor from `libs/concurrency` rather than create its own
-threads. See SURVEY.md §3 for the hazards (the `BoostRunnerExecutor` singleton, chunk-size
-clamping).
+`PriceMatrix`, `OutcomeTable`, `TemplateCatalog` and the delay policies are immutable after
+construction and can be shared freely between threads. `PalTradeSimulator` is stateless. The
+search takes an injected executor from `libs/concurrency` and creates no threads of its own. It
+passes an explicit chunk size to `parallel_for_chunked`, whose automatic size is at least 512 and
+would put all ~520 templates in one task. See SURVEY.md §3 for the other hazards (the
+`BoostRunnerExecutor` singleton).
+
+Runtime of the full DIA search, both sides, all modes (test 9, 32 hardware threads under WSL2):
+
+| Window | Patterns | Hypotheses | Single-threaded | 32 threads |
+|--------|----------|------------|-----------------|------------|
+| 500 bars | 12,838 | 1,888,716 | 0.30 s | 0.034 s |
+| Whole history | 16,214 | 9,772,224 | 0.35 s | 0.042 s |
 
 ## Building and testing
 
@@ -324,7 +343,6 @@ SURVEY.md §5 proposes the rest of the layout:
 
 - `CandidateWindow` (the window forms of DESIGN.md §5.10) and `TieExpansion` (PAL-compatible tie
   mode).
-- Parallel search over templates with an injected executor (step 6).
 - The CLI in `src/palsearch/`.
 
 Update this README as each step lands.

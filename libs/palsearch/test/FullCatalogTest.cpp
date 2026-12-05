@@ -27,8 +27,6 @@
 #include <tuple>
 #include <vector>
 
-#include <zlib.h>
-
 #include "AcceptanceFilter.h"
 #include "PalExportWriter.h"
 #include "PalTestSupport.h"
@@ -75,21 +73,6 @@ namespace
     {"UNG", "UNG_IS.txt", "UNG_Patterns_1_1_Delay5.txt", Side::Short, "2.9244484", "3.4026765", 69.94339072, 10,
      "UNG_All_S_w500.txt.gz", 683250, 83171, 5321, /*PAL*/ 4387, 4266, 3775, 1055, 52},
   };
-
-  std::string readGzip(const std::string& path)
-  {
-    gzFile f = gzopen(path.c_str(), "rb");
-    REQUIRE(f != nullptr);
-    std::string out;
-    char buf[1 << 16];
-    int n;
-    while ((n = gzread(f, buf, sizeof(buf))) > 0)
-      out.append(buf, static_cast<std::size_t>(n));
-    const bool ok = n == 0;
-    gzclose(f);
-    REQUIRE(ok);
-    return out;
-  }
 
   using Key = std::vector<std::tuple<int, std::uint32_t, int, std::uint32_t>>;
 
@@ -206,7 +189,7 @@ TEST_CASE("Acceptance test 6: all modes equal the reference generator", "[fixtur
       {
         const SideSearchResult& result = fixture().result(i);
 
-        const std::string text = readGzip(kFixtureDir + "/reference_output/" + c.referenceFile);
+        const std::string text = palsearch_test::readGzipFile(kFixtureDir + "/reference_output/" + c.referenceFile);
         auto parsed = palsearch_test::parsePalText(text);
         std::map<Key, DiscoveredPattern> reference;
         for (auto p = parsed->allPatternsBegin(); p != parsed->allPatternsEnd(); ++p)
