@@ -739,15 +739,30 @@ reports it); and, for a search, the catalog file and fingerprint and the search 
 - `--is-end YYYYMMDDTHHMMSS` (intraday): snapped to the last bar at or before that time.
 
 Optional `--is-start` (default: the clean start), snapped to the first bar on or after it. The
-out-of-sample period runs from the next bar to the end, less any reserved percentage. Errors: a date
-outside the data (before the clean start or after the last bar), start after end, an empty period.
-Warnings: a period shorter than a configurable minimum (proposed defaults: in-sample 1,000 bars,
-out-of-sample 250 bars). The dates used are printed and recorded in the settings file.
+out-of-sample period runs from the next bar. The reserve is the final held-back slice (as today: in-sample,
+then out-of-sample, then reserved): with an optional `--oos-end` date or date-time (inclusive, snapped
+the same way) everything after it is the reserve; without it the reserve percentage applies as today.
+Errors: a date outside the data (before the clean start or after the last bar), start after end, an
+empty period. Warnings only: a period shorter than a configurable minimum (defaults: in-sample 1,000
+bars, out-of-sample 250 bars). The dates used are printed and recorded in the settings file.
 
 **Intraday.** The search and validation read the in-memory series with real bar times. Nothing on the
 new path reads palsetup's bar-numbered `<SYM>_IS.txt`; that file is still written for PAL itself.
 
-**Questions for the owner.** (1) Library name and location. (2) Settings file format (JSON proposed; the
-catalog already uses RapidJSON). (3) Minimum period lengths for the warnings. (4) Whether the reserved
-percentage still applies with a date split. (5) Approval to make the validation policies use the shared
-threshold function.
+**palvalidator's input stays the config CSV** (symbol, IR path, data path, format, IS start/end, OOS
+start/end, timeframe), unchanged. From step 9b `libs/palsetup` writes it from the same split dates it
+records in the settings JSON, so the dates are never typed by hand. palvalidator is not switched to the
+JSON without the owner's approval.
+
+**Decisions (owner).** `libs/palsetup`; JSON settings file; short periods only warn, with configurable
+minimums (1,000 / 250 bars); the reserve as above; threshold unification in validation approved in
+principle, as a separate commit after a before/after palvalidator run that lists every output that
+changes.
+
+**Commits, each stopping for review:**
+- 9a: pure extraction into `libs/palsetup` (namespace `mkc_palsetup`); palsetup's output files
+  byte-identical (golden test `palsetup_golden_test`).
+- 9b: the settings JSON, and the config CSV written from the same dates.
+- 9c: date-based split.
+- 9d: `palsearch` uses the library.
+- 9e: threshold unification in validation (with the before/after palvalidator comparison).
