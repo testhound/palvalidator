@@ -282,6 +282,9 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     double insamplePercent = 0.0, outOfSamplePercent = 0.0, reservedPercent = 0.0;
     if (!splitSpecification_.byDate()) {
         std::tie(insamplePercent, outOfSamplePercent, reservedPercent) = getDataSplitInput();
+        splitSpecification_.inSamplePercent = insamplePercent;
+        splitSpecification_.outOfSamplePercent = outOfSamplePercent;
+        splitSpecification_.reservedPercent = reservedPercent;
     } else if (!splitSpecification_.outOfSampleEnd) {
         splitSpecification_.reservedPercent = getValidatedDoubleInput(
             "Enter percent of data to reserve (0-100, default 0%): ", 0.0, 0.0, 100.0);

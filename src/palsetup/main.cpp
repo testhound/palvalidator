@@ -16,6 +16,7 @@
 #include "SplitDates.h"
 #include "SettingsFile.h"
 #include "SplitPlan.h"
+#include "SetupPipeline.h"
 
 // Library includes
 #include "SecurityAttributesFactory.h"
@@ -31,27 +32,23 @@ int main(int argc, char** argv)
     // 1. Initialize components
     UserInterface ui;
     DirectoryManager dirManager;
-    TimeSeriesProcessor tsProcessor;
-    StatisticsCalculator statsCalculator;
     FileOperations fileOps;
         
     // 2. Parse command line and collect user input to build configuration
     auto config = ui.parseCommandLineArgs(argc, argv);
         
-    auto timeSeries = tsProcessor.loadTimeSeries(config.getFileType(),
-    config.getHistoricDataFileName(),
-    config.getSecurityTick(),
-    config.getTimeFrame(),
-    config.getTickerSymbol());
-        
-    // Note: setup summary will be displayed after quantization-aware trim
-    // so that split date ranges reflect the cleanStart index.
-        
-    // 5-6. Determine the known tick and find the clean start index (quantization analysis)
-    const CleanStartSelection selection = selectCleanStart(config, *timeSeries);
+    // 3-7. Load, find the clean start, plan and make the split: the library's non-interactive
+    // pipeline (it prints only the [Rounding] line). Errors (also a split that cannot be made) stop here, before
+    // any directory is made. For a date split the configuration's percentages become the actual shares.
+    const PreparedSetup prepared = prepareSetup(config, std::cout);
+    config = prepared.config;
+    const auto& timeSeries = prepared.series;
+    const CleanStartSelection& selection = prepared.selection;
     const CleanStartResult& cleanStart = selection.cleanStart;
     const std::optional<double>& knownTick = selection.knownTick;
-        
+    const SplitPlan& plan = prepared.plan;
+    const SplitTimeSeriesData& splitData = prepared.split;
+
     // Display clean start information
     if (cleanStart.isFound() && cleanStart.getStartIndex() > 0)
       {
@@ -68,21 +65,11 @@ int main(int argc, char** argv)
 	else
 	  std::cout << "[Tick] inferred from data: " << cleanStart.getTick() << std::endl;
       }
-        
-    // 7. Plan the split (percentages or dates; errors stop here, before any directory is made),
-    // show it, and split. The summary, the split and the settings file all use this plan.
-    const SplitPlan plan = planSplit(*timeSeries, cleanStart.getStartIndex(), config);
-    if (config.getSplitSpecification().byDate()) {
-      const double usable = static_cast<double>(plan.usableBars());
-      config.setSplitPercents(100.0 * plan.inSampleBars() / usable,
-                              100.0 * plan.outOfSampleBars() / usable,
-                              100.0 * plan.reservedBars() / usable);
-    }
+
+    // The summary, the split and the settings file all use the same plan.
     ui.displaySetupSummary(config, *timeSeries, plan);
     for (const auto& warning : plan.warnings)
       std::cout << "[Warning] " << warning << std::endl;
-
-    auto splitData = tsProcessor.splitTimeSeries(*timeSeries, plan, config);
 
     // Create directory structure (only if not in stats-only mode)
     DirectoryPaths paths(fs::path(), fs::path(), fs::path(), fs::path(), fs::path(), {}, {});
@@ -103,8 +90,7 @@ int main(int argc, char** argv)
       {
 	// Existing file-writing mode
 	// 8. Calculate separate long and short stop and target statistics
-	auto combinedStats = statsCalculator.calculateSeparateStopAndTarget(
-									    splitData.getInSample(), config.getHoldingPeriod());
+	auto combinedStats = computeTargetsAndStops(prepared);
             
 	// 9. Analyze bid/ask spreads on out-of-sample data
 	BidAskAnalyzer bidAskAnalyzer;
@@ -114,7 +100,7 @@ int main(int argc, char** argv)
             
 	// 10. Write all output files. The config CSVs and the settings file take their dates from
 	// the same record.
-	const SplitDates splitDates = describeSplit(splitData, config.getTimeFrameStr() == "Intraday");
+	const SplitDates& splitDates = prepared.dates;
 	fileOps.writeSeparateTargetStopFiles(paths.getPalSubDirs(), config.getTickerSymbol(), combinedStats);
 	fileOps.writeDataFiles(paths.getPalSubDirs(), splitData, config);
 	fileOps.writeValidationFiles(paths, splitData, config, *timeSeries, splitDates);

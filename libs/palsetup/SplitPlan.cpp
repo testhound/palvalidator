@@ -145,8 +145,8 @@ SplitPlan planSplit(const mkc_timeseries::OHLCTimeSeries<Num>& series, std::size
     if (!spec.byDate()) {
         if (spec.outOfSampleEnd)
             throw SplitError("--oos-end needs --is-end (a percentage split sets the out-of-sample size)");
-        const std::size_t inSample = percentOf(usable, config.getInsamplePercent());
-        const std::size_t reserved = percentOf(usable, config.getReservedPercent());
+        const std::size_t inSample = percentOf(usable, spec.inSamplePercent);
+        const std::size_t reserved = percentOf(usable, spec.reservedPercent);
         const std::size_t outOfSample = usable > inSample + reserved ? usable - inSample - reserved : 0;
         plan.inSampleEnd = plan.inSampleFirst + inSample;
         plan.outOfSampleEnd = plan.inSampleEnd + outOfSample;
@@ -190,8 +190,8 @@ std::string describeSplitMethod(const SetupConfiguration& config)
     const SplitSpecification& spec = config.getSplitSpecification();
     std::ostringstream out;
     if (!spec.byDate()) {
-        out << config.getInsamplePercent() << "% / " << config.getOutOfSamplePercent() << "% / "
-            << config.getReservedPercent() << "%";
+        out << spec.inSamplePercent << "% / " << spec.outOfSamplePercent << "% / "
+            << spec.reservedPercent << "%";
     } else {
         out << "by date: --is-end " << spec.inSampleEnd->text;
         if (spec.outOfSampleEnd)

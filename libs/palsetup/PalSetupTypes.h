@@ -161,21 +161,36 @@ struct SplitBound {
 };
 
 /**
- * @brief How the bars after the clean start are split (DESIGN.md 9.1, step 9c).
+ * @brief The split request: how the bars after the clean start are split (DESIGN.md 9.1, steps 9c, 9d).
+ *        Complete without any prompt, for either method.
  *
- * Without inSampleEnd the split is by percentage (today's behaviour), from inSampleStart if given.
- * With inSampleEnd it is by date; with outOfSampleEnd everything after it is the reserve, otherwise
- * the reserved percentage applies.
+ * Without inSampleEnd the split is by percentage (palsetup's behaviour), from inSampleStart if
+ * given. With inSampleEnd it is by date; with outOfSampleEnd everything after it is the reserve,
+ * otherwise reservedPercent applies.
  */
 struct SplitSpecification {
+    double inSamplePercent = 60.0;               ///< percent split only
+    double outOfSamplePercent = 40.0;            ///< percent split only
+    double reservedPercent = 0.0;                ///< percent split, or date split without outOfSampleEnd
     std::optional<SplitBound> inSampleStart;     ///< snapped to the first bar on or after it
     std::optional<SplitBound> inSampleEnd;       ///< snapped to the last bar on or before it
     std::optional<SplitBound> outOfSampleEnd;    ///< snapped to the last bar on or before it
-    double reservedPercent = 0.0;                ///< date split without outOfSampleEnd: the reserve asked for
     std::size_t minInSampleBars = 1000;          ///< shorter periods only warn
     std::size_t minOutOfSampleBars = 250;
 
     bool byDate() const { return inSampleEnd.has_value(); }
+
+    /// A percent split; the three must add up to 100.
+    static SplitSpecification byPercent(double inSample, double outOfSample, double reserved) {
+        SplitSpecification spec;
+        spec.inSamplePercent = inSample;
+        spec.outOfSamplePercent = outOfSample;
+        spec.reservedPercent = reserved;
+        return spec;
+    }
+
+    /// @throws std::invalid_argument if the request is inconsistent (checked before any data is read)
+    void validate() const;
 };
 
 /**
@@ -210,7 +225,8 @@ public:
         , outOfSamplePercent_(outOfSamplePercent)
         , reservedPercent_(reservedPercent)
         , holdingPeriod_(holdingPeriod)
-        , statsOnlyMode_(statsOnlyMode) {}
+        , statsOnlyMode_(statsOnlyMode)
+        , splitSpecification_(SplitSpecification::byPercent(insamplePercent, outOfSamplePercent, reservedPercent)) {}
     
     // Getters
     const std::string& getTickerSymbol() const { return tickerSymbol_; }

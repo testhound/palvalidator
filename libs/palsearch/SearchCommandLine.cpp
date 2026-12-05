@@ -10,8 +10,13 @@
 #include <thread>
 
 #include <boost/filesystem.hpp>
+#include <rapidjson/document.h>
 
 #include "AcceptanceFilter.h"
+#include "DecimalConstants.h"
+#include "ProfitabilityThreshold.h"
+#include "SettingsFile.h"
+#include "SetupPipeline.h"
 #include "IndexDate.h"
 #include "ParallelExecutors.h"
 #include "PalExportFormat.h"
@@ -121,15 +126,103 @@ namespace mkc_palsearch
       if (!path.empty())
         PalExportWriter::writeFile(path, patterns);
     }
+
+    using mkc_palsetup::Num;
+
+    /// The palsetup configuration a --setup run asks the library for.
+    mkc_palsetup::SetupConfiguration setupConfiguration(const SearchCommand& command, std::ostream& log)
+    {
+      const SetupSource& setup = *command.setup;
+      const std::string symbol = command.data.symbol.value_or(mkc_palsetup::defaultTickerForFile(command.data.path));
+      std::optional<Num> tick = mkc_palsetup::securityTickFor(symbol);
+      if (!tick)
+        {
+          tick = mkc_timeseries::DecimalConstants<Num>::EquityTick;
+          log << "[Warning] Security '" << symbol << "' not found in SecurityAttributes. Using default EquityTick: "
+              << *tick << std::endl;
+        }
+      const bool intraday = command.data.timeFrame == mkc_timeseries::TimeFrame::INTRADAY;
+      mkc_palsetup::SetupConfiguration config(symbol, intraday ? "Intraday" : "Daily", command.data.timeFrame,
+                                              static_cast<int>(command.data.format), command.data.path, *tick,
+                                              setup.intradayMinutes, false, "",
+                                              setup.split.inSamplePercent, setup.split.outOfSamplePercent,
+                                              setup.split.reservedPercent, setup.holdingPeriod, false);
+      config.setSplitSpecification(setup.split);
+      return config;
+    }
+
+    /// The side palsetup's .TRS file of this multiple holds (same products as palsetup writes).
+    SideParameters setupSide(const Num& baseTarget, const Num& stop, const std::string& multiple)
+    {
+      using mkc_timeseries::DecimalConstants;
+      const Num target = multiple == "0.5" ? baseTarget * DecimalConstants<Num>::createDecimal("0.5")
+                       : multiple == "2.0" ? baseTarget * DecimalConstants<Num>::DecimalTwo
+                                           : baseTarget;
+      SideParameters p;
+      p.targetPercent = target;
+      p.stopPercent = stop;
+      p.minProfitabilityPercent = num::to_double(mkc_palsetup::profitabilityThreshold(target, stop));
+      return p;
+    }
+
+    std::string defaultSettingsFile(const SearchCommand& command, const std::string& symbol)
+    {
+      for (const std::string* out : {&command.outFile, &command.outLongFile, &command.outShortFile})
+        if (!out->empty())
+          return (boost::filesystem::path(*out).parent_path() / (symbol + "_settings.json")).string();
+      return symbol + "_settings.json";
+    }
+
+    /// The "search" section of the settings file.
+    rapidjson::Document searchSettings(const SearchCommand& command, const SearchConfiguration& config)
+    {
+      rapidjson::Document d;
+      d.SetObject();
+      auto& alloc = d.GetAllocator();
+      auto str = [&](const std::string& v) { return rapidjson::Value(v.c_str(), alloc); };
+      const SetupSource& setup = *command.setup;
+
+      rapidjson::Value catalog(rapidjson::kObjectType);
+      catalog.AddMember("file", str(command.catalogFile), alloc);
+      catalog.AddMember("contentHashFnv1a64", str(mkc_palsetup::fileContentHash(command.catalogFile)), alloc);
+      d.AddMember("catalog", catalog, alloc);
+
+      rapidjson::Value sides(rapidjson::kArrayType);
+      if (setup.searchLong) sides.PushBack(str("long"), alloc);
+      if (setup.searchShort) sides.PushBack(str("short"), alloc);
+      d.AddMember("sides", sides, alloc);
+      d.AddMember("targetMultiple", str(setup.targetMultiple), alloc);
+      d.AddMember("fileNameInExport", str(config.sourceFile), alloc);
+      d.AddMember("candidateWindowBars", config.candidateWindowBars, alloc);
+      d.AddMember("maxDelay", config.maxDelay, alloc);
+      d.AddMember("minTrades", config.minTrades, alloc);
+      d.AddMember("maxConsecutiveLosers", config.maxConsecutiveLosers, alloc);
+      d.AddMember("minProfitFactor", config.minProfitFactor, alloc);
+      rapidjson::Value modes(rapidjson::kArrayType);
+      for (SearchMode m : config.searchModes)
+        modes.PushBack(str(searchModeName(m)), alloc);
+      d.AddMember("searchModes", modes, alloc);
+      d.AddMember("ties", str("skipped"), alloc);
+      d.AddMember("delayPolicy", str("PAL-compatible"), alloc);
+
+      rapidjson::Value outputs(rapidjson::kObjectType);
+      outputs.AddMember("out", str(command.outFile), alloc);
+      outputs.AddMember("outLong", str(command.outLongFile), alloc);
+      outputs.AddMember("outShort", str(command.outShortFile), alloc);
+      outputs.AddMember("summary", str(command.summaryFile), alloc);
+      d.AddMember("outputs", outputs, alloc);
+      return d;
+    }
   } // namespace
 
   std::string searchUsage()
   {
     return
       "Usage: palsearch --data FILE --catalog FILE (--long T,S | --short T,S | both) [options]\n"
+      "       palsearch --setup --data FILE --catalog FILE [split and setup options] [options]\n"
       "\n"
       "Searches in-sample data for PAL price-action patterns (DESIGN.md) and writes them in PAL's\n"
-      "export format, which palvalidator reads.\n"
+      "export format, which palvalidator reads. palsearch never prompts.\n"
       "\n"
       "Data:\n"
       "  --data FILE               in-sample data, e.g. palsetup's <SYM>_IS.txt\n"
@@ -141,7 +234,26 @@ namespace mkc_palsearch
       "  --symbol SYM              round prices as palsetup does for SYM (not needed for <SYM>_IS.txt)\n"
       "  --name NAME               the File: name in the export (default: the data file's name)\n"
       "\n"
-      "Sides (at least one), from palsetup:\n"
+      "Setup (--setup: do what palsetup does, from the whole data file, through libs/palsetup):\n"
+      "  --setup                   compute the in-sample period, target, stop and threshold from --data\n"
+      "                            (symbol-aware rounding, clean start, split, bootstrap); not with\n"
+      "                            --long/--short, their minimum profitability, --from or --to\n"
+      "  --symbol SYM              (with --setup: default the leading letters of the file name)\n"
+      "  --intraday-minutes N      bar length; required for intraday data\n"
+      "  --split IS,OOS,RES        percentage split of the bars after the clean start (default 60,40,0)\n"
+      "  --is-end D                split by date: in-sample ends at the last bar on or before D\n"
+      "  --oos-end D               out-of-sample ends at the last bar on or before D; the rest is reserved\n"
+      "  --reserve P               date split without --oos-end: reserve P% at the end (default 0)\n"
+      "  --is-start D              in-sample starts at the first bar on or after D (default: clean start)\n"
+      "                            D is YYYYMMDD (a whole day) or, intraday, YYYYMMDDTHHMMSS\n"
+      "  --min-is-bars N, --min-oos-bars N  warn below N bars (default 1000, 250)\n"
+      "  --holding-period N        ROC period of the target/stop bootstrap (default 1)\n"
+      "  --side long|short|both    sides to search (default both)\n"
+      "  --target-multiple M       0.5, 1.0 (default) or 2.0 x the base target, as palsetup's .TRS files\n"
+      "  --settings FILE           settings file (default <SYM>_settings.json next to the first export,\n"
+      "                            or in the current directory)\n"
+      "\n"
+      "Sides (at least one, without --setup), from palsetup:\n"
       "  --long T,S                long base profit target and stop, percent\n"
       "  --short T,S               short base profit target and stop, percent\n"
       "  --long-min-profitability P, --short-min-profitability P\n"
@@ -176,6 +288,22 @@ namespace mkc_palsearch
     bool palCompatible = false;
     std::string name;
 
+    // --setup and the options that need it
+    bool setupMode = false;
+    SetupSource setup;
+    std::vector<std::string> setupOptions;   // given, for "needs --setup"
+    bool percentSplitGiven = false, reserveGiven = false;
+    auto bound = [](const std::string& option, const std::string& text) {
+      try
+        {
+          return mkc_palsetup::parseSplitBound(text, option);
+        }
+      catch (const std::invalid_argument& e)
+        {
+          throw CommandLineError(e.what());
+        }
+    };
+
     for (std::size_t i = 0; i < args.size(); ++i)
       {
         const std::string& a = args[i];
@@ -192,6 +320,11 @@ namespace mkc_palsearch
         if (a == "--single-threaded")
           {
             c.singleThreaded = true;
+            continue;
+          }
+        if (a == "--setup")
+          {
+            setupMode = true;
             continue;
           }
         if (a.rfind("--", 0) != 0)
@@ -287,6 +420,83 @@ namespace mkc_palsearch
           c.outShortFile = v;
         else if (a == "--summary")
           c.summaryFile = v;
+        else if (a == "--split")
+          {
+            std::vector<double> p;
+            std::stringstream ss(v);
+            std::string part;
+            while (std::getline(ss, part, ','))
+              p.push_back(parseReal(a, part));
+            if (p.size() != 3)
+              throw CommandLineError("--split: expected IS,OOS,RES percentages, got '" + v + "'");
+            setup.split.inSamplePercent = p[0];
+            setup.split.outOfSamplePercent = p[1];
+            setup.split.reservedPercent = p[2];
+            percentSplitGiven = true;
+            setupOptions.push_back(a);
+          }
+        else if (a == "--is-start" || a == "--is-end" || a == "--oos-end")
+          {
+            auto& target = a == "--is-start" ? setup.split.inSampleStart
+                         : a == "--is-end"   ? setup.split.inSampleEnd : setup.split.outOfSampleEnd;
+            target = bound(a, v);
+            setupOptions.push_back(a);
+          }
+        else if (a == "--reserve")
+          {
+            setup.split.reservedPercent = parseReal(a, v);
+            reserveGiven = true;
+            setupOptions.push_back(a);
+          }
+        else if (a == "--min-is-bars")
+          {
+            setup.split.minInSampleBars = parseCount(a, v, 100000000);
+            setupOptions.push_back(a);
+          }
+        else if (a == "--min-oos-bars")
+          {
+            setup.split.minOutOfSampleBars = parseCount(a, v, 100000000);
+            setupOptions.push_back(a);
+          }
+        else if (a == "--holding-period")
+          {
+            setup.holdingPeriod = static_cast<int>(parseCount(a, v, 1000));
+            if (setup.holdingPeriod < 1)
+              throw CommandLineError("--holding-period: must be at least 1");
+            setupOptions.push_back(a);
+          }
+        else if (a == "--intraday-minutes")
+          {
+            setup.intradayMinutes = static_cast<int>(parseCount(a, v, 1440));
+            if (setup.intradayMinutes < 1)
+              throw CommandLineError("--intraday-minutes: expected 1 to 1440");
+            setupOptions.push_back(a);
+          }
+        else if (a == "--side")
+          {
+            if (v != "long" && v != "short" && v != "both")
+              throw CommandLineError("--side: expected long, short or both, got '" + v + "'");
+            setup.searchLong = v != "short";
+            setup.searchShort = v != "long";
+            setupOptions.push_back(a);
+          }
+        else if (a == "--target-multiple")
+          {
+            if (v == "0.5")
+              setup.targetMultiple = "0.5";
+            else if (v == "1" || v == "1.0")
+              setup.targetMultiple = "1.0";
+            else if (v == "2" || v == "2.0")
+              setup.targetMultiple = "2.0";
+            else
+              throw CommandLineError("--target-multiple: expected 0.5, 1.0 or 2.0, got '" + v + "'");
+            setupOptions.push_back(a);
+          }
+        else if (a == "--settings")
+          {
+            setup.settingsFile = v;
+            setupOptions.push_back(a);
+          }
         else
           throw CommandLineError("unknown option '" + a + "'");
       }
@@ -295,8 +505,39 @@ namespace mkc_palsearch
       throw CommandLineError("--data is required");
     if (c.catalogFile.empty())
       throw CommandLineError("--catalog is required");
-    if (!c.config.longSide && !c.config.shortSide)
-      throw CommandLineError("give --long T,S, --short T,S or both");
+    if (!setupMode && !setupOptions.empty())
+      throw CommandLineError(setupOptions.front() + " needs --setup");
+    if (setupMode)
+      {
+        if (c.config.longSide || c.config.shortSide || longMin || shortMin)
+          throw CommandLineError("--setup computes the target, stop and threshold; do not give --long, --short "
+                                 "or a minimum profitability");
+        if (c.data.first || c.data.last)
+          throw CommandLineError("--setup takes the in-sample period from the split; give --is-start/--is-end "
+                                 "instead of --from/--to");
+        if (percentSplitGiven && setup.split.byDate())
+          throw CommandLineError("--split is a percentage split; with --is-end give --oos-end or --reserve instead");
+        if (reserveGiven && !setup.split.byDate())
+          throw CommandLineError("--reserve is for a date split (--is-end); for a percentage split give "
+                                 "--split IS,OOS,RES");
+        try
+          {
+            setup.split.validate();
+          }
+        catch (const std::invalid_argument& e)
+          {
+            throw CommandLineError(e.what());
+          }
+        if (c.data.timeFrame == mkc_timeseries::TimeFrame::INTRADAY && setup.intradayMinutes == 0)
+          throw CommandLineError("--intraday-minutes is required with --setup on intraday data");
+        if (!c.outLongFile.empty() && !setup.searchLong)
+          throw CommandLineError("--out-long needs the long side (--side long or both)");
+        if (!c.outShortFile.empty() && !setup.searchShort)
+          throw CommandLineError("--out-short needs the short side (--side short or both)");
+        c.setup = setup;
+      }
+    else if (!c.config.longSide && !c.config.shortSide)
+      throw CommandLineError("give --long T,S, --short T,S or both (or --setup)");
     if (longMin && !c.config.longSide)
       throw CommandLineError("--long-min-profitability needs --long");
     if (shortMin && !c.config.shortSide)
@@ -319,9 +560,9 @@ namespace mkc_palsearch
                              "(e.g. --format tradestation --timeframe Intraday --from ... --to ...)");
     if (!c.outFile.empty() && (c.outFile == c.outLongFile || c.outFile == c.outShortFile))
       throw CommandLineError("--out names the same file as --out-long or --out-short");
-    if (!c.outLongFile.empty() && !c.config.longSide)
+    if (!setupMode && !c.outLongFile.empty() && !c.config.longSide)
       throw CommandLineError("--out-long needs --long");
-    if (!c.outShortFile.empty() && !c.config.shortSide)
+    if (!setupMode && !c.outShortFile.empty() && !c.config.shortSide)
       throw CommandLineError("--out-short needs --short");
 
     c.config.candidateWindowBars = window ? *window : (palCompatible ? 500 : 0);
@@ -356,12 +597,64 @@ namespace mkc_palsearch
 
   SearchSummary runSearchCommand(const SearchCommand& command, std::ostream& log)
   {
-    const PriceMatrix prices = loadPrices(command.data);
+    SearchConfiguration config = command.config;
+    std::vector<std::string> setupLines;
+    std::optional<mkc_palsetup::PreparedSetup> prepared;
+    std::optional<mkc_palsetup::CombinedStatisticsResults> stats;
+
+    auto inSamplePrices = [&]() -> PriceMatrix {
+      if (!command.setup)
+        return loadPrices(command.data);
+
+      // --setup: palsetup's computation through the library, then search the in-sample bars.
+      const SetupSource& setup = *command.setup;
+      prepared = mkc_palsetup::prepareSetup(setupConfiguration(command, log), log);
+      stats = mkc_palsetup::computeTargetsAndStops(*prepared);
+      const auto& longStats = stats->getLongResults();
+      const auto& shortStats = stats->getShortResults();
+      if (setup.searchLong)
+        config.longSide = setupSide(longStats.getProfitTargetValue(), longStats.getStopValue(), setup.targetMultiple);
+      if (setup.searchShort)
+        config.shortSide = setupSide(shortStats.getProfitTargetValue(), shortStats.getStopValue(), setup.targetMultiple);
+
+      const auto& p = *prepared;
+      const bool intraday = p.dates.intraday;
+      auto period = [&](const char* name, const mkc_palsetup::PeriodRange& r) {
+        return std::string(name) + " " + (r.empty() ? std::string("none")
+          : mkc_palsetup::formatSplitDate(r.first, intraday) + " to " +
+            mkc_palsetup::formatSplitDate(r.last, intraday) + " (" + std::to_string(r.bars) + " bars)");
+      };
+      setupLines.push_back("setup: symbol " + p.config.getTickerSymbol() + ", clean start bar " +
+                           std::to_string(p.plan.inSampleFirst) + ", holding period " +
+                           std::to_string(p.config.getHoldingPeriod()) + ", target multiple " + setup.targetMultiple);
+      setupLines.push_back("split: " + mkc_palsetup::describeSplitMethod(p.config));
+      setupLines.push_back(period("  in-sample:", p.dates.inSample));
+      setupLines.push_back(period("  out-of-sample:", p.dates.outOfSample));
+      setupLines.push_back(period("  reserved:", p.dates.reserved));
+      for (const auto& warning : p.plan.warnings)
+        {
+          setupLines.push_back("warning: " + warning);
+          if (!command.summaryFile.empty())
+            log << "[Warning] " << warning << std::endl;
+        }
+      return PriceMatrix::fromTimeSeries(p.split.getInSample());
+    };
+
+    const PriceMatrix prices = inSamplePrices();
     const TemplateCatalog catalog =
-      TemplateCatalog::loadFromFile(command.catalogFile).restrictedTo(command.config.searchModes);
+      TemplateCatalog::loadFromFile(command.catalogFile).restrictedTo(config.searchModes);
+
+    std::string settingsFile;
+    if (prepared)
+      {
+        settingsFile = command.setup->settingsFile.empty()
+          ? defaultSettingsFile(command, prepared->config.getTickerSymbol()) : command.setup->settingsFile;
+        setupLines.push_back("settings file: " + settingsFile);
+      }
 
     SearchSummary summary;
-    summary.config = command.config;
+    summary.config = config;
+    summary.setupLines = setupLines;
     summary.dataFile = command.data.path;
     summary.catalogFile = command.catalogFile;
     summary.numTemplates = catalog.size();
@@ -369,7 +662,7 @@ namespace mkc_palsearch
     summary.firstBar = timeText(prices.timestamp(0), prices.isIntraday());
     summary.lastBar = timeText(prices.timestamp(prices.size() - 1), prices.isIntraday());
 
-    const PatternSearchEngine engine(prices, catalog, command.config);
+    const PatternSearchEngine engine(prices, catalog, config);
     const auto start = std::chrono::steady_clock::now();
     if (command.singleThreaded)
       {
@@ -389,6 +682,15 @@ namespace mkc_palsearch
       writeExport(command.outLongFile, summary.result.longResult->patterns);
     if (summary.result.shortResult)
       writeExport(command.outShortFile, summary.result.shortResult->patterns);
+
+    if (prepared)
+      {
+        const rapidjson::Document search = searchSettings(command, config);
+        mkc_palsetup::writeSetupSettingsFileAs(
+          settingsFile, mkc_palsetup::SetupRunRecord{"palsearch", prepared->config, *prepared->series,
+                                                     prepared->selection, prepared->dates, *stats,
+                                                     prepared->plan, &search});
+      }
 
     if (command.summaryFile.empty())
       writeSearchSummary(log, summary);

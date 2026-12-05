@@ -50,9 +50,15 @@ namespace mkc_palsearch
   void writeSearchSummary(std::ostream& out, const SearchSummary& s)
   {
     const SearchConfiguration& c = s.config;
+    // Streaming a decimal sets the fill to '0' and leaves it (decimal.h); the stream may have
+    // carried one before (palsetup's [Rounding] line), so the table columns set their own fill.
+    out << std::setfill(' ');
     out << "PAL pattern search summary\n"
         << "data: " << s.dataFile << "\n"
-        << "file name in export: " << c.sourceFile << "\n"
+        << "file name in export: " << c.sourceFile << "\n";
+    for (const auto& line : s.setupLines)
+      out << line << "\n";
+    out << ""
         << "bars: " << s.numBars << " (" << s.firstBar << " to " << s.lastBar << ")\n"
         << "catalog: " << s.catalogFile << " (" << s.numTemplates << " templates searched)\n"
         << "search modes:";

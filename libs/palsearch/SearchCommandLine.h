@@ -5,6 +5,12 @@
 //
 // It lives in the library, not in src/palsearch/main.cpp, so the unit tests can run the whole
 // command. See searchUsage() for the options.
+//
+// With --setup (DESIGN.md 9.1, step 9d) palsearch reads the whole data file and does what palsetup
+// does, through libs/palsetup: symbol-aware rounding, clean start, split (percentages or dates), and
+// the bootstrapped target/stop and threshold. It then searches the in-sample bars (with their real
+// times, also intraday) and writes the settings file. Everything comes from the command line;
+// palsearch never prompts.
 
 #pragma once
 
@@ -17,6 +23,7 @@
 #include <boost/date_time/posix_time/posix_time.hpp>
 
 #include "CsvReaderFactory.h"
+#include "PalSetupTypes.h"
 #include "PriceMatrix.h"
 #include "SearchConfiguration.h"
 #include "SearchSummary.h"
@@ -47,9 +54,22 @@ namespace mkc_palsearch
     std::optional<boost::posix_time::ptime> first, last;
   };
 
+  /// --setup: compute the in-sample period, target, stop and threshold from the data (libs/palsetup).
+  struct SetupSource
+  {
+    mkc_palsetup::SplitSpecification split;   ///< default: 60% / 40% / 0%
+    int holdingPeriod = 1;
+    int intradayMinutes = 0;                   ///< bar length; required for intraday data
+    std::string targetMultiple = "1.0";        ///< 0.5, 1.0 or 2.0 x the base target (palsetup's .TRS files)
+    bool searchLong = true;
+    bool searchShort = true;
+    std::string settingsFile;                  ///< "" = <SYM>_settings.json next to the first export
+  };
+
   struct SearchCommand
   {
     DataSource data;
+    std::optional<SetupSource> setup;   ///< set: --setup
     std::string catalogFile;
     SearchConfiguration config;      ///< sourceFile defaults to the data file's name
 

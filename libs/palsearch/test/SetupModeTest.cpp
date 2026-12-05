@@ -1,0 +1,279 @@
+// SetupModeTest.cpp - DESIGN.md 9.1 step 9d: palsearch --setup, which does palsetup's computation
+// through libs/palsetup and searches the in-sample bars.
+//
+// - The command line takes both split methods (percentages or dates) and never prompts.
+// - The setup matches palsetup exactly: the settings file's data, clean start, split, target, stop,
+//   threshold and bootstrap seed equal palsetup's golden settings file for the same request.
+// - The search on the computed setup gives byte-identical exports to the classic palsearch run given
+//   the same target/stop text, threshold and in-sample period by hand (daily and intraday).
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <streambuf>
+#include <string>
+#include <vector>
+
+#include <rapidjson/document.h>
+
+#include "SearchCommandLine.h"
+
+using namespace mkc_palsearch;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+  const std::string kCatalogFile = PALSEARCH_CATALOG_FILE;
+  const std::string kDatasetDir = PALSEARCH_DATASET_DIR;
+  const std::string kPalsetupGoldenDir = PALSEARCH_PALSETUP_GOLDEN_DIR;
+
+  std::string readText(const std::filesystem::path& path)
+  {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in.good());
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+  }
+
+  rapidjson::Document readJson(const std::filesystem::path& path)
+  {
+    rapidjson::Document d;
+    d.Parse(readText(path).c_str());
+    REQUIRE_FALSE(d.HasParseError());
+    return d;
+  }
+
+  std::filesystem::path freshDir(const std::string& name)
+  {
+    auto dir = std::filesystem::temp_directory_path() / ("palsearch_setup_test_" + name);
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+  }
+
+  void requireError(const std::vector<std::string>& args, const std::string& text)
+  {
+    INFO("expected an error containing: " << text);
+    try
+      {
+        parseSearchCommandLine(args);
+        FAIL("no error");
+      }
+    catch (const CommandLineError& e)
+      {
+        REQUIRE_THAT(std::string(e.what()), ContainsSubstring(text));
+      }
+  }
+
+  std::vector<std::string> qqq(std::vector<std::string> more)
+  {
+    std::vector<std::string> a = {"--setup", "--data", kDatasetDir + "/QQQ.txt", "--catalog", kCatalogFile};
+    a.insert(a.end(), more.begin(), more.end());
+    return a;
+  }
+
+  /// Counts every attempt to read from the stream it replaces.
+  class ReadCounter : public std::streambuf
+  {
+  public:
+    int reads = 0;
+  protected:
+    int_type underflow() override { ++reads; return traits_type::eof(); }
+  };
+
+  std::string text(const rapidjson::Value& v) { return v.GetString(); }
+}
+
+TEST_CASE("palsearch --setup: options for both split methods", "[cli][setup]")
+{
+  const SearchCommand d = parseSearchCommandLine(qqq({}));
+  REQUIRE(d.setup);
+  CHECK_FALSE(d.setup->split.byDate());
+  CHECK(d.setup->split.inSamplePercent == 60);
+  CHECK(d.setup->split.outOfSamplePercent == 40);
+  CHECK(d.setup->split.reservedPercent == 0);
+  CHECK(d.setup->holdingPeriod == 1);
+  CHECK(d.setup->targetMultiple == "1.0");
+  CHECK(d.setup->searchLong);
+  CHECK(d.setup->searchShort);
+  CHECK_FALSE(d.config.longSide);   // computed when the command runs
+
+  const SearchCommand p = parseSearchCommandLine(qqq({"--split", "70,20,10", "--is-start", "20211001",
+                                                      "--holding-period", "2", "--side", "short",
+                                                      "--target-multiple", "0.5", "--min-is-bars", "400",
+                                                      "--settings", "x.json"}));
+  CHECK(p.setup->split.inSamplePercent == 70);
+  CHECK(p.setup->split.reservedPercent == 10);
+  CHECK(p.setup->split.inSampleStart->text == "20211001");
+  CHECK(p.setup->split.minInSampleBars == 400);
+  CHECK(p.setup->holdingPeriod == 2);
+  CHECK_FALSE(p.setup->searchLong);
+  CHECK(p.setup->targetMultiple == "0.5");
+  CHECK(p.setup->settingsFile == "x.json");
+
+  const SearchCommand t = parseSearchCommandLine(qqq({"--is-end", "20231231", "--reserve", "5"}));
+  CHECK(t.setup->split.byDate());
+  CHECK(t.setup->split.reservedPercent == 5);
+  const SearchCommand o = parseSearchCommandLine(qqq({"--is-end", "20231231", "--oos-end", "20241231"}));
+  CHECK(o.setup->split.outOfSampleEnd->text == "20241231");
+}
+
+TEST_CASE("palsearch --setup: errors", "[cli][setup]")
+{
+  requireError(qqq({"--long", "1,1"}), "--setup computes the target");
+  requireError(qqq({"--short-min-profitability", "60"}), "--setup computes the target");
+  requireError(qqq({"--from", "20220101"}), "give --is-start/--is-end instead of --from/--to");
+  requireError(qqq({"--split", "60,30"}), "expected IS,OOS,RES");
+  requireError(qqq({"--split", "60,30,20"}), "add up to 100");
+  requireError(qqq({"--split", "60,30,10", "--is-end", "20231231"}), "--split is a percentage split");
+  requireError(qqq({"--reserve", "10"}), "--reserve is for a date split");
+  requireError(qqq({"--oos-end", "20241231"}), "--oos-end needs --is-end");
+  requireError(qqq({"--is-end", "20231231", "--oos-end", "20241231", "--reserve", "5"}), "--oos-end sets the reserve");
+  requireError(qqq({"--is-end", "2023-12-31"}), "expected YYYYMMDD or YYYYMMDDTHHMMSS");
+  requireError(qqq({"--side", "up"}), "--side: expected long, short or both");
+  requireError(qqq({"--target-multiple", "3"}), "--target-multiple: expected 0.5, 1.0 or 2.0");
+  requireError(qqq({"--side", "long", "--out-short", "s.txt"}), "--out-short needs the short side");
+  requireError({"--setup", "--data", kDatasetDir + "/SSO_Hourly.txt", "--format", "tradestation",
+                "--timeframe", "Intraday", "--catalog", kCatalogFile}, "--intraday-minutes is required");
+  // setup options without --setup
+  requireError({"--data", "x", "--catalog", "y", "--long", "1,1", "--is-end", "20231231"}, "--is-end needs --setup");
+  requireError({"--data", "x", "--catalog", "y", "--long", "1,1", "--split", "60,40,0"}, "--split needs --setup");
+}
+
+TEST_CASE("palsearch --setup matches palsetup and never prompts", "[cli][setup]")
+{
+  const auto dir = freshDir("palsetup_parity");
+  std::ostringstream log;
+  ReadCounter counter;
+  std::streambuf* saved = std::cin.rdbuf(&counter);
+  // the request of palsetup's golden case QQQ: 60/30/10, holding period 1
+  const SearchSummary s = runSearchCommand(
+    parseSearchCommandLine(qqq({"--split", "60,30,10", "--out", (dir / "qqq.txt").string()})), log);
+  std::cin.rdbuf(saved);
+  CHECK(counter.reads == 0);
+
+  const rapidjson::Document mine = readJson(dir / "QQQ_settings.json");
+  const rapidjson::Document golden = readJson(kPalsetupGoldenDir + "/QQQ.settings.json");
+  CHECK(text(mine["program"]["name"]) == "palsearch");
+  for (const char* section : {"cleanStart", "split", "holdingPeriod", "long", "short"})
+    {
+      INFO(section);
+      CHECK(mine[section] == golden[section]);
+    }
+  for (const char* field : {"contentHashFnv1a64", "fileType", "format", "timeFrame", "symbol", "securityTick",
+                            "bars", "first", "last"})
+    {
+      INFO(field);
+      CHECK(mine["data"][field] == golden["data"][field]);
+    }
+
+  // The search used those values, and its in-sample bars are the split's.
+  CHECK(num::toString(s.config.longSide->targetPercent) == text(golden["long"]["target"]));
+  CHECK(num::toString(s.config.shortSide->stopPercent) == text(golden["short"]["stop"]));
+  CHECK(s.numBars == golden["split"]["inSample"]["bars"].GetUint64());
+  CHECK(s.firstBar == text(golden["split"]["inSample"]["first"]));
+  CHECK(s.lastBar == text(golden["split"]["inSample"]["last"]));
+
+  // The search section.
+  const auto& search = mine["search"];
+  CHECK(text(search["catalog"]["contentHashFnv1a64"]) == "fb34fbc0421a3684");   // catalog_fingerprint.txt
+  CHECK(search["sides"].Size() == 2);
+  CHECK(text(search["outputs"]["out"]) == (dir / "qqq.txt").string());
+  CHECK(search["candidateWindowBars"].GetUint() == 0);
+
+  const std::string summary = log.str();
+  CHECK_THAT(summary, ContainsSubstring("split: 60% / 30% / 10%"));
+  CHECK_THAT(summary, ContainsSubstring("  in-sample: 20210827 to 20231019 (540 bars)"));
+  CHECK_THAT(summary, ContainsSubstring("warning: In-sample period has 540 bars"));
+  CHECK_THAT(summary, ContainsSubstring("    mode          rankings"));   // no zero fill from the decimals logged
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
+{
+  const auto dir = freshDir("multiple");
+  std::ostringstream log;
+  const SearchSummary s = runSearchCommand(
+    parseSearchCommandLine(qqq({"--split", "60,30,10", "--side", "long", "--target-multiple", "2.0",
+                                "--modes", "Close", "--settings", (dir / "s.json").string()})), log);
+  // palsetup's QQQ_2_0_LONG.TRS (golden settings: long.targetMultiples[2])
+  const rapidjson::Document golden = readJson(kPalsetupGoldenDir + "/QQQ.settings.json");
+  const auto& two = golden["long"]["targetMultiples"][2];
+  REQUIRE(text(two["multiple"]) == "2.0");
+  CHECK(num::toString(s.config.longSide->targetPercent) == text(two["target"]));
+  CHECK(num::toString(s.config.longSide->stopPercent) == text(two["stop"]));
+  CHECK(s.config.longSide->minProfitabilityPercent == std::stod(text(two["threshold"])));
+  CHECK_FALSE(s.config.shortSide);
+  CHECK_FALSE(s.result.shortResult);
+  const rapidjson::Document mine = readJson(dir / "s.json");
+  CHECK(text(mine["search"]["targetMultiple"]) == "2.0");
+  std::filesystem::remove_all(dir);
+}
+
+namespace
+{
+  // Runs --setup, then the classic command with the setup's target/stop text, threshold text and
+  // in-sample period given by hand, and requires byte-identical exports.
+  void requireSameAsClassic(const std::string& name, std::vector<std::string> setupArgs,
+                            std::vector<std::string> classicData)
+  {
+    const auto dir = freshDir(name);
+    std::ostringstream log;
+    for (const std::string& o : std::vector<std::string>{
+           "--out-long", (dir / "setup_long.txt").string(), "--out-short", (dir / "setup_short.txt").string(),
+           "--settings", (dir / "settings.json").string(), "--single-threaded"})
+      setupArgs.push_back(o);
+    const SearchSummary s = runSearchCommand(parseSearchCommandLine(setupArgs), log);
+    REQUIRE(s.result.longResult->patterns.size() + s.result.shortResult->patterns.size() > 0);
+
+    const rapidjson::Document settings = readJson(dir / "settings.json");
+    const auto& in = settings["split"]["inSample"];
+    std::vector<std::string> classic = classicData;
+    for (const std::string& o : std::vector<std::string>{
+           "--catalog", kCatalogFile, "--name", s.config.sourceFile,
+           "--from", text(in["first"]), "--to", text(in["last"]),
+           "--long", text(settings["long"]["target"]) + "," + text(settings["long"]["stop"]),
+           "--long-min-profitability", text(settings["long"]["threshold"]),
+           "--short", text(settings["short"]["target"]) + "," + text(settings["short"]["stop"]),
+           "--short-min-profitability", text(settings["short"]["threshold"]),
+           "--out-long", (dir / "classic_long.txt").string(), "--out-short", (dir / "classic_short.txt").string(),
+           "--single-threaded"})
+      classic.push_back(o);
+    const SearchSummary c = runSearchCommand(parseSearchCommandLine(classic), log);
+
+    CHECK(c.numBars == s.numBars);
+    CHECK(c.firstBar == s.firstBar);
+    CHECK(c.lastBar == s.lastBar);
+    CHECK(c.config.longSide->minProfitabilityPercent == s.config.longSide->minProfitabilityPercent);
+    CHECK(readText(dir / "setup_long.txt") == readText(dir / "classic_long.txt"));
+    CHECK(readText(dir / "setup_short.txt") == readText(dir / "classic_short.txt"));
+    std::filesystem::remove_all(dir);
+  }
+}
+
+TEST_CASE("palsearch --setup searches exactly what the classic command searches (daily, date split)",
+          "[cli][setup]")
+{
+  requireSameAsClassic("daily",
+                       {"--setup", "--data", kDatasetDir + "/QQQ.txt", "--catalog", kCatalogFile,
+                        "--is-start", "20211001", "--is-end", "20231231", "--oos-end", "20241231"},
+                       {"--data", kDatasetDir + "/QQQ.txt", "--symbol", "QQQ"});
+}
+
+TEST_CASE("palsearch --setup searches exactly what the classic command searches (intraday, real bar times)",
+          "[cli][setup]")
+{
+  requireSameAsClassic("intraday",
+                       {"--setup", "--data", kDatasetDir + "/SSO_Hourly.txt", "--catalog", kCatalogFile,
+                        "--format", "tradestation", "--timeframe", "Intraday", "--intraday-minutes", "60", "--is-end", "20120507T150000",
+                        "--reserve", "20", "--holding-period", "2", "--min-trades", "3",
+                        "--max-consecutive-losers", "100"},
+                       {"--data", kDatasetDir + "/SSO_Hourly.txt", "--format", "tradestation",
+                        "--timeframe", "Intraday", "--symbol", "SSO", "--min-trades", "3",
+                        "--max-consecutive-losers", "100"});
+}

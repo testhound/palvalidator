@@ -775,5 +775,13 @@ changes.
   `--is-start` also works with a percent split; the warnings apply to both methods; empty periods are
   errors in a date split only (a percent split behaves as before); the setup summary prints dates
   without times, as before, also for intraday (the settings file and config CSV have the times).
-- 9d: `palsearch` uses the library.
+- 9d: `palsearch` uses the library. Done: `palsearch --setup` (options in `libs/palsearch/README.md`).
+  The split request (`SplitSpecification`) now carries the percentages too, so both methods are
+  complete without prompts; `prepareSetup()`/`computeTargetsAndStops()` are the non-interactive
+  pipeline that palsetup and palsearch both run (palsetup's golden outputs and stdout unchanged).
+  The search's minimum win % is the library's `decimal<8>` threshold converted to double. Choices
+  made: `--intraday-minutes` is required for intraday data (palsetup's prompt defaults to 90);
+  `--target-multiple 0.5|1.0|2.0` selects the `.TRS` variant (default 1.0); the settings file defaults
+  to `<SYM>_settings.json` next to the first export. palsearch writes no config CSV or `_ALL.txt` yet
+  (not needed until palvalidator's self-contained mode).
 - 9e: threshold unification in validation (with the before/after palvalidator comparison).

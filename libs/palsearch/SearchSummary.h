@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <ostream>
 #include <string>
+#include <vector>
 
 #include "PatternSearchEngine.h"
 #include "SearchConfiguration.h"
@@ -27,6 +28,7 @@ namespace mkc_palsearch
     std::size_t numBars = 0;
     std::string firstBar, lastBar;  ///< in-sample period searched
     std::string threads;            ///< e.g. "1 (calling thread)" or "32"
+    std::vector<std::string> setupLines;   ///< --setup: symbol, clean start, split, settings file
     double seconds = 0.0;
     SearchResult result;
   };

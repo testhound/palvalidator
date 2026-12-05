@@ -29,7 +29,8 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 5 | All four modes, both sides, delay policy, filters: exact match with the reference (test 6), PAL recall tracked (test 7) | done |
 | 6 | Parallelism and determinism: one task per template, ordered merge (tests 8, 9) | done |
 | 7 | `palsearch` command (export + run summary); AST list for palvalidator | **done** |
-| 8+ | Catalog expansion, palsetup integration (palvalidator's self-contained mode), backtester agreement, window options | not started |
+| 9a–9d | palsetup as a library (`libs/palsetup`); settings file; date split; `palsearch --setup` | **done** |
+| 8, 9e+ | Catalog expansion, threshold unification in validation, palvalidator's self-contained mode, backtester agreement, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the
@@ -41,6 +42,27 @@ against the reference (acceptance test 6, exact) and tracks how many of PAL's ow
 search recovers (test 7). Step 6 runs the templates in parallel with identical output for any
 thread count (tests 8 and 9). Step 7 adds the `palsearch` command (`src/palsearch`), which writes
 the PAL-format export palvalidator reads today, and the run summary.
+
+Step 9d adds `palsearch --setup`: from the whole data file, palsearch does what palsetup does,
+through `libs/palsetup` (symbol-aware rounding, clean start, split by percentages or dates,
+bootstrapped target/stop and threshold), searches the in-sample bars with their real times (also
+intraday) and writes the settings file (`<SYM>_settings.json` with a `search` section: catalog and
+its fingerprint, sides, target multiple, search parameters, outputs). Everything comes from the
+command line; it never prompts. Without `--setup` the command is unchanged.
+
+```
+palsearch --setup --data QQQ.txt --catalog template_catalog.json --split 60,30,10 --out QQQ_IR.txt
+palsearch --setup --data QQQ.txt --catalog template_catalog.json \
+          --is-start 20211001 --is-end 20231231 --oos-end 20241231 --out QQQ_IR.txt
+palsearch --setup --data SSO_Hourly.txt --format tradestation --timeframe Intraday \
+          --intraday-minutes 60 --is-end 20120507T150000 --reserve 20 --holding-period 2 --out SSO_IR.txt
+```
+
+`SetupModeTest` checks that the settings file (data, clean start, split, target, stop, threshold,
+bootstrap seed) equals palsetup's golden settings file for the same request, that the target
+multiples match palsetup's `.TRS` values, that nothing reads standard input, and that the exports
+are byte-identical to the classic command given the same target/stop, threshold and period by hand
+(daily and intraday).
 
 ## How the search works (DESIGN.md §5.2)
 

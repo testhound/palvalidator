@@ -9,6 +9,7 @@
 #include "SplitDates.h"
 #include "SplitPlan.h"
 #include <filesystem>
+#include <rapidjson/document.h>
 #include <string>
 
 namespace mkc_palsetup
@@ -26,6 +27,8 @@ struct SetupRunRecord
     const SplitDates& split;
     const CombinedStatisticsResults& stats;
     const SplitPlan& plan;
+    /// A search's own settings (catalog, search parameters), written as "search"; nullptr = none.
+    const rapidjson::Value* search = nullptr;
 };
 
 /// The settings as JSON text (2-space indented, ends with a newline).
@@ -36,6 +39,10 @@ std::string setupSettingsJson(const SetupRunRecord& run);
 /// @throws std::runtime_error if the file cannot be written
 std::filesystem::path writeSetupSettingsFile(const std::filesystem::path& directory,
                                              const SetupRunRecord& run);
+
+/// Writes the settings to `file`.
+/// @throws std::runtime_error if the file cannot be written
+void writeSetupSettingsFileAs(const std::filesystem::path& file, const SetupRunRecord& run);
 
 /// FNV-1a 64-bit hash of a file's bytes, as 16 lowercase hex digits.
 /// @throws std::runtime_error if the file cannot be read

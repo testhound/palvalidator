@@ -5,6 +5,7 @@
 #include "TimeSeriesCsvReader.h"
 #include "TimeSeries.h"
 #include <memory>
+#include <ostream>
 
 namespace mkc_palsetup
 {
@@ -15,6 +16,8 @@ namespace mkc_palsetup
 class TimeSeriesProcessor {
 public:
     TimeSeriesProcessor();
+    /// Progress messages ([Rounding], IBS) go to `log` instead of standard output.
+    explicit TimeSeriesProcessor(std::ostream& log);
     ~TimeSeriesProcessor() = default;
     
     /**
@@ -53,6 +56,7 @@ public:
         const std::string& indicatorType);
 
 private:
+    std::ostream* log_;
     /**
      * @brief Validate time series data for common issues
      */

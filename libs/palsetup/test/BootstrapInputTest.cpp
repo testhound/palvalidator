@@ -14,6 +14,7 @@
 #include "BootStrapIndicators.h"
 #include "CleanStartSelection.h"
 #include "DecimalConstants.h"
+#include "SetupPipeline.h"
 #include "SplitPlan.h"
 #include "StatisticsCalculator.h"
 #include "TimeSeriesIndicators.h"
@@ -56,24 +57,20 @@ namespace
                            const ptime& expectedFirst, const ptime& expectedLast, std::size_t expectedBars)
   {
     config.setSplitSpecification(spec);
-    TimeSeriesProcessor processor;
-    const auto series = processor.loadTimeSeries(config.getFileType(), config.getHistoricDataFileName(),
-                                                 config.getSecurityTick(), config.getTimeFrame(),
-                                                 config.getTickerSymbol());
-    const CleanStartSelection selection = selectCleanStart(config, *series);
-    const SplitPlan plan = planSplit(*series, selection.cleanStart.getStartIndex(), config);
-    const SplitTimeSeriesData split = processor.splitTimeSeries(*series, plan, config);
+    // The pipeline palsetup and palsearch run.
+    const PreparedSetup prepared = prepareSetup(config, std::cout);
+    const auto& series = prepared.series;
+    const SplitPlan& plan = prepared.plan;
+    const SplitTimeSeriesData& split = prepared.split;
 
-    // The in-sample series handed to the bootstrap (as palsetup's main does).
+    // The in-sample series computeTargetsAndStops() hands to the bootstrap.
     const OHLCTimeSeries<Num>& inSample = split.getInSample();
     REQUIRE(inSample.getNumEntries() == expectedBars);
     CHECK(inSample.getFirstDateTime() == expectedFirst);
     CHECK(inSample.getLastDateTime() == expectedLast);
     CHECK(plan.inSampleBars() == expectedBars);
 
-    StatisticsCalculator calculator;
-    const CombinedStatisticsResults stats =
-      calculator.calculateSeparateStopAndTarget(inSample, config.getHoldingPeriod());
+    const CombinedStatisticsResults stats = computeTargetsAndStops(prepared);
 
     // The seed the bootstrap recorded is the hash of exactly these bars.
     const OHLCTimeSeries<Num> expected = barsBetween(*series, expectedFirst, expectedLast);

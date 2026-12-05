@@ -2,7 +2,9 @@
 
 palsetup's computing code, as a library (docs/pal-replacement/DESIGN.md §9.1). The `palsetup`
 command (`src/palsetup`) is a thin wrapper: it asks its questions (`UserInterface`), prints, and
-calls this library. `palsearch` and palvalidator will use it from step 9d.
+calls this library. `palsearch --setup` uses it too (step 9d). The request
+(`SetupConfiguration` with its `SplitSpecification`, percentages or dates) is complete without any
+prompt; only `src/palsetup/UserInterface` asks questions.
 
 Everything is in namespace `mkc_palsetup`; the CMake target is `palsetup_lib`.
 
@@ -19,7 +21,8 @@ Everything is in namespace `mkc_palsetup`; the CMake target is `palsetup_lib`.
 | `ProfitabilityThreshold.h/.cpp` | `profitabilityThreshold()`: 100·Pf/(Pf+T/S) in decimal<8>, the value the details file prints |
 | `SplitDates.h/.cpp` | `SplitDates`: first/last bar and bar count of each period; `formatSplitDate()` |
 | `SplitPlan.h/.cpp` | `planSplit()`: the period boundaries for a percent or date split, its errors and warnings; `parseSplitBound()` |
-| `SettingsFile.h/.cpp` | `<SYM>_settings.json` (step 9b) |
+| `SettingsFile.h/.cpp` | `<SYM>_settings.json` (step 9b); an optional `search` section (step 9d) |
+| `SetupPipeline.h/.cpp` | `prepareSetup()` (load, clean start, plan, split) and `computeTargetsAndStops()`: palsetup's computation without prompts, used by palsetup and `palsearch --setup` (step 9d); `defaultTickerForFile()`, `securityTickFor()` |
 
 ## Split (step 9c)
 

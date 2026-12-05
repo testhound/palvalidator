@@ -39,7 +39,9 @@ namespace {
 
 } // namespace
 
-TimeSeriesProcessor::TimeSeriesProcessor() = default;
+TimeSeriesProcessor::TimeSeriesProcessor() : log_(&std::cout) {}
+
+TimeSeriesProcessor::TimeSeriesProcessor(std::ostream& log) : log_(&log) {}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Legacy methods - unchanged, preserved for existing callers
@@ -91,16 +93,16 @@ std::shared_ptr<OHLCTimeSeries<Num>> TimeSeriesProcessor::loadTimeSeries(
     if (attrsIt != attrFactory.endSecurityAttributes()) {
         const auto& attrs = attrsIt->second;
         if (attrs->isEquitySecurity()) {
-            std::cout << "[Rounding] Using SplitAdjustedEquityRounding for symbol '"
+            *log_ << "[Rounding] Using SplitAdjustedEquityRounding for symbol '"
                       << tickerSymbol << "' (equity, tick from SecurityAttributes: "
                       << attrs->getTick() << ")" << std::endl;
         } else {
-            std::cout << "[Rounding] Using FuturesRounding for symbol '"
+            *log_ << "[Rounding] Using FuturesRounding for symbol '"
                       << tickerSymbol << "' (non-equity, tick from SecurityAttributes: "
                       << attrs->getTick() << ")" << std::endl;
         }
     } else {
-        std::cout << "[Rounding] Symbol '" << tickerSymbol
+        *log_ << "[Rounding] Symbol '" << tickerSymbol
                   << "' not registered in SecurityAttributesFactory; "
                   << "reading without rounding policy." << std::endl;
     }
@@ -156,9 +158,9 @@ SplitTimeSeriesData TimeSeriesProcessor::splitTimeSeries(
 
     // Calculate indicators if in indicator mode
     if (config.isIndicatorMode() && config.getSelectedIndicator() == "IBS") {
-        std::cout << "Calculating Internal Bar Strength (IBS) indicator..." << std::endl;
+        *log_ << "Calculating Internal Bar Strength (IBS) indicator..." << std::endl;
         splitData.getInSampleIndicator() = calculateIndicators(splitData.getInSample(), "IBS");
-        std::cout << "Generated " << splitData.getInSampleIndicator().getNumEntries()
+        *log_ << "Generated " << splitData.getInSampleIndicator().getNumEntries()
                   << " IBS values for insample data." << std::endl;
     }
 

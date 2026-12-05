@@ -18,7 +18,7 @@ add_library(${LIB_NAME} STATIC
 )
 
 target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(${LIB_NAME} PUBLIC priceactionlab timeseries concurrency)
+target_link_libraries(${LIB_NAME} PUBLIC priceactionlab timeseries concurrency palsetup_lib)
 
 ################################################################################
 # Unit tests
@@ -43,7 +43,8 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE ZLIB::ZLIB)
 target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
     PALSEARCH_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/docs/pal-replacement/fixtures"
     PALSEARCH_CATALOG_FILE="${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json"
-    PALSEARCH_DATASET_DIR="${CMAKE_SOURCE_DIR}/dataset")
+    PALSEARCH_DATASET_DIR="${CMAKE_SOURCE_DIR}/dataset"
+    PALSEARCH_PALSETUP_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/src/palsetup/test/golden")
 
 enable_testing()
 add_test(NAME ${LIB_NAME}_unit_tests COMMAND ${LIB_NAME}_unit_tests)

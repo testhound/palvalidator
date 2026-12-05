@@ -16,6 +16,7 @@ add_library(palsetup_lib STATIC
     SplitDates.cpp
     SettingsFile.cpp
     SplitPlan.cpp
+    SetupPipeline.cpp
 )
 target_include_directories(palsetup_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(palsetup_lib PUBLIC backtesting statistics timeseries)

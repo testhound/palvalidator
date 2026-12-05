@@ -183,9 +183,9 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     w.StartObject();
     if (!spec.byDate()) {
         text(w, "method", "percent");
-        key(w, "inSamplePercent");     w.Double(config.getInsamplePercent());
-        key(w, "outOfSamplePercent");  w.Double(config.getOutOfSamplePercent());
-        key(w, "reservedPercent");     w.Double(config.getReservedPercent());
+        key(w, "inSamplePercent");     w.Double(spec.inSamplePercent);
+        key(w, "outOfSamplePercent");  w.Double(spec.outOfSamplePercent);
+        key(w, "reservedPercent");     w.Double(spec.reservedPercent);
     } else {
         text(w, "method", "date");
         bound("inSampleEnd", spec.inSampleEnd);
@@ -217,6 +217,11 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     side(w, "short", config.getTickerSymbol(), "SHORT",
          shortStats.getProfitTargetValue(), shortStats.getStopValue(), shortStats.getBootstrap());
 
+    if (run.search) {
+        key(w, "search");
+        run.search->Accept(w);
+    }
+
     w.EndObject();
     return std::string(buffer.GetString(), buffer.GetSize()) + "\n";
 }
@@ -224,15 +229,20 @@ std::string setupSettingsJson(const SetupRunRecord& run)
 std::filesystem::path writeSetupSettingsFile(const std::filesystem::path& directory,
                                              const SetupRunRecord& run)
 {
-    const std::string json = setupSettingsJson(run);
     const std::filesystem::path file = directory / (run.config.getTickerSymbol() + "_settings.json");
+    writeSetupSettingsFileAs(file, run);
+    return file;
+}
+
+void writeSetupSettingsFileAs(const std::filesystem::path& file, const SetupRunRecord& run)
+{
+    const std::string json = setupSettingsJson(run);
     std::ofstream out(file, std::ios::binary);
     if (!out)
         throw std::runtime_error("Cannot write the settings file " + file.string());
     out << json;
     if (!out)
         throw std::runtime_error("Error writing the settings file " + file.string());
-    return file;
 }
 
 } // namespace mkc_palsetup

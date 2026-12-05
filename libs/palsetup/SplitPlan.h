@@ -39,8 +39,8 @@ struct SplitPlan
 SplitBound parseSplitBound(const std::string& text, const std::string& option);
 
 /**
- * @brief Plans the split of `series` from `cleanStartIndex`, per the configuration's percentages
- *        and SplitSpecification.
+ * @brief Plans the split of `series` from `cleanStartIndex`, per the configuration's
+ *        SplitSpecification (the configuration's own percentages are only what gets printed).
  *
  * Percent split (no in-sample end): as palsetup always did, of the bars from the in-sample start
  * (the clean start unless --is-start is given): in-sample and reserved sizes are floored, the

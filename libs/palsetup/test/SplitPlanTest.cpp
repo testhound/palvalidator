@@ -101,7 +101,7 @@ TEST_CASE("parseSplitBound accepts YYYYMMDD and YYYYMMDDTHHMMSS only", "[palsetu
 
 TEST_CASE("Percent split: palsetup's sizes", "[palsetup][split]")
 {
-  const SplitPlan p = plan(daily(60, 30, 10), SplitSpecification());
+  const SplitPlan p = plan(daily(60, 30, 10), SplitSpecification::byPercent(60, 30, 10));
   CHECK(p.inSampleFirst == 5);
   CHECK(p.inSampleBars() == 540);       // floor(901 * 0.6)
   CHECK(p.outOfSampleBars() == 271);    // the rest after the floored reserve
