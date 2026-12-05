@@ -12,6 +12,12 @@
 //   4. if both are hit on the same bar the trade is a loss;
 //   5. a trade with no exit by the last bar is unresolved (not counted).
 //
+// Two price conventions:
+//   - unrounded (PAL, --pal-compatible): target and stop in double, operation for operation as
+//     reference/pal_ref.py computes them;
+//   - rounded to the execution tick (production): target and stop exactly as the backtester's
+//     broker computes and rounds them (ExitPriceRounding), so the outcome is the backtest's.
+//
 // The outcome depends only on (side, T, S, t), so one table per side serves every pattern.
 // The table is immutable after construction and safe to share between threads.
 
@@ -21,8 +27,10 @@
 #include <cstdint>
 #include <vector>
 
+#include "ExitPriceRounding.h"
 #include "PalSearchTypes.h"
 #include "PriceMatrix.h"
+#include "number.h"
 
 namespace mkc_palsearch
 {
@@ -44,6 +52,16 @@ namespace mkc_palsearch
      * @throws std::invalid_argument if a percentage is not positive.
      */
     OutcomeTable(const PriceMatrix& prices, Side side, double targetPct, double stopPct);
+
+    /**
+     * @brief Outcomes with target and stop rounded to the execution tick, as the backtester trades
+     *        them: for a signal on bar t the entry is Open[t+1] (as a decimal<8>); the exit orders
+     *        checked on the entry bar are dated t+1, those checked on a later bar k are dated k-1.
+     * @throws std::invalid_argument if a percentage is not positive, or a price in `prices` is not
+     *         a decimal<8> value (prices must come from a decimal time series).
+     */
+    OutcomeTable(const PriceMatrix& prices, Side side, const num::DefaultNumber& targetPct,
+                 const num::DefaultNumber& stopPct, const ExitPriceRounding& rounding);
 
     /// Number of bars (equals the PriceMatrix size).
     std::size_t size() const { return mOutcome.size(); }

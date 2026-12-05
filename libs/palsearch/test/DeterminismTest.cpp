@@ -72,6 +72,7 @@ namespace
     c.shortSide = side(m.shortTarget, m.shortStop);
     c.candidateWindowBars = windowBars;
     c.minTrades = m.minTrades;
+    c.delayBlockingRule = mkc_palsearch::DelayBlockingRule::PalFormationBar;   // counts below are PAL's rule
     return c;
   }
 

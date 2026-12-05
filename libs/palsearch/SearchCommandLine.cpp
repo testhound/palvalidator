@@ -1,6 +1,7 @@
 // SearchCommandLine.cpp
 
 #include "SearchCommandLine.h"
+#include "ExitPriceRounding.h"
 
 #include <algorithm>
 #include <chrono>
@@ -190,6 +191,10 @@ namespace mkc_palsearch
       d.AddMember("fileNameInExport", str(config.sourceFile), alloc);
       d.AddMember("candidateWindowBars", config.candidateWindowBars, alloc);
       d.AddMember("maxDelay", config.maxDelay, alloc);
+      d.AddMember("delayBlockingRule", str(mkc_palsearch::delayBlockingRuleName(config.delayBlockingRule)), alloc);
+      d.AddMember("exitPrices", str(config.exitTickSymbol ? "tick" : "unrounded"), alloc);
+      if (config.exitTickSymbol)
+        d.AddMember("exitTickSymbol", str(*config.exitTickSymbol), alloc);
       d.AddMember("minTrades", config.minTrades, alloc);
       d.AddMember("maxConsecutiveLosers", config.maxConsecutiveLosers, alloc);
       d.AddMember("minProfitFactor", config.minProfitFactor, alloc);
@@ -264,9 +269,18 @@ namespace mkc_palsearch
       "  --catalog FILE            template catalog (template_catalog.json)\n"
       "  --window N                candidate window in bars; 0 = the entire in-sample history\n"
       "                            (default 0)\n"
-      "  --pal-compatible          PAL's settings: --window 500 (PAL's tie handling is not yet\n"
+      "  --pal-compatible          PAL's settings: --window 500, --delay-blocking PalFormationBar,\n"
+      "                            --exit-prices unrounded (PAL's tie handling is not yet\n"
       "                            implemented; ties are skipped)\n"
       "  --max-delay N             delays 0..N (default 5; 0 = no delay; at most 25)\n"
+      "  --exit-prices MODE        tick: round each trade's target and stop to the security's\n"
+      "                            tick exactly as the backtester does (default; the symbol is\n"
+      "                            --symbol or the file name's leading letters); unrounded:\n"
+      "                            PAL's prices (default with --pal-compatible)\n"
+      "  --delay-blocking RULE     when a delayed signal may be taken after the previous exit:\n"
+      "                            SignalBar (flat on the signal bar, as the backtester and the\n"
+      "                            generated code trade it; default) or PalFormationBar (PAL's\n"
+      "                            rule: the pattern's formation bar is on or after the exit bar)\n"
       "  --min-trades N            default 9\n"
       "  --max-consecutive-losers N  default 4\n"
       "  --min-profit-factor X     default 0 = off\n"
@@ -285,6 +299,8 @@ namespace mkc_palsearch
     SearchCommand c;
     std::optional<double> longMin, shortMin;
     std::optional<std::uint32_t> window;
+    std::optional<mkc_palsearch::DelayBlockingRule> delayBlocking;
+    std::optional<std::string> exitPrices;   // "tick" or "unrounded"
     bool palCompatible = false;
     std::string name;
 
@@ -382,6 +398,23 @@ namespace mkc_palsearch
           window = parseCount(a, v, 100000000);
         else if (a == "--max-delay")
           c.config.maxDelay = parseCount(a, v, 25);
+        else if (a == "--exit-prices")
+          {
+            if (v != "tick" && v != "unrounded")
+              throw CommandLineError("--exit-prices: expected tick or unrounded, got '" + v + "'");
+            exitPrices = v;
+          }
+        else if (a == "--delay-blocking")
+          {
+            try
+              {
+                delayBlocking = mkc_palsearch::parseDelayBlockingRule(v);
+              }
+            catch (const std::invalid_argument& e)
+              {
+                throw CommandLineError("--delay-blocking: " + std::string(e.what()));
+              }
+          }
         else if (a == "--min-trades")
           c.config.minTrades = parseCount(a, v, 1000000);
         else if (a == "--max-consecutive-losers")
@@ -571,6 +604,26 @@ namespace mkc_palsearch
       throw CommandLineError("--out-short needs --short");
 
     c.config.candidateWindowBars = window ? *window : (palCompatible ? 500 : 0);
+    c.config.delayBlockingRule =
+      delayBlocking ? *delayBlocking
+                    : (palCompatible ? mkc_palsearch::DelayBlockingRule::PalFormationBar
+                                     : mkc_palsearch::defaultDelayBlockingRule);
+    if (exitPrices.value_or(palCompatible ? "unrounded" : "tick") == "tick")
+      {
+        const std::string symbol =
+          c.data.symbol.value_or(mkc_palsetup::defaultTickerForFile(c.data.path));
+        try
+          {
+            ExitPriceRounding check(symbol);
+          }
+        catch (const std::invalid_argument&)
+          {
+            throw CommandLineError("targets and stops are rounded to the security's tick, as the "
+                                   "backtester does, but '" + symbol + "' has no security attributes; "
+                                   "give --symbol, or --exit-prices unrounded");
+          }
+        c.config.exitTickSymbol = symbol;
+      }
     c.config.sourceFile = name.empty() ? boost::filesystem::path(c.data.path).filename().string() : name;
     if (!pal_export::isParsableFileName(c.config.sourceFile))
       throw CommandLineError("the File: name '" + c.config.sourceFile +

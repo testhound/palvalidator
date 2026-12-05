@@ -158,6 +158,7 @@ TEST_CASE("Close-mode search equals the reference generator (DESIGN.md 9 step 4)
         config.candidateWindowBars = gc.windowBars;
         config.minTrades = gc.minTrades;
         config.maxConsecutiveLosers = 4;
+        config.delayBlockingRule = mkc_palsearch::DelayBlockingRule::PalFormationBar;   // the reference implements PAL's rule
         config.maxDelay = 5;
         config.searchModes = {SearchMode::Close};
 

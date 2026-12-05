@@ -124,6 +124,31 @@ TEST_CASE("Command line: defaults and settings", "[cli]")
     REQUIRE(d.data.last->date() == boost::gregorian::date(2017, 2, 15));
     REQUIRE(d.data.last->time_of_day() > boost::posix_time::hours(23));
   }
+  SECTION("delay blocking and exit prices (DESIGN.md 8.6)")
+  {
+    // Production: SignalBar, and targets/stops rounded to the tick of the file's symbol.
+    const SearchCommand c = parseSearchCommandLine(diaArgs());
+    REQUIRE(c.config.delayBlockingRule == DelayBlockingRule::SignalBar);
+    REQUIRE(c.config.exitTickSymbol == std::optional<std::string>("DIA"));
+    // --symbol names the security.
+    REQUIRE(parseSearchCommandLine(with(diaArgs(), {"--symbol", "SPY"})).config.exitTickSymbol ==
+            std::optional<std::string>("SPY"));
+    // PAL-compatible: PAL's rule and unrounded prices, unless overridden.
+    const SearchCommand pal = parseSearchCommandLine(with(diaArgs(), {"--pal-compatible"}));
+    REQUIRE(pal.config.delayBlockingRule == DelayBlockingRule::PalFormationBar);
+    REQUIRE_FALSE(pal.config.exitTickSymbol.has_value());
+    const SearchCommand mixed = parseSearchCommandLine(
+      with(diaArgs(), {"--pal-compatible", "--delay-blocking", "SignalBar", "--exit-prices", "tick"}));
+    REQUIRE(mixed.config.delayBlockingRule == DelayBlockingRule::SignalBar);
+    REQUIRE(mixed.config.exitTickSymbol == std::optional<std::string>("DIA"));
+    const SearchCommand unrounded = parseSearchCommandLine(
+      with(diaArgs(), {"--delay-blocking", "PalFormationBar", "--exit-prices", "unrounded"}));
+    REQUIRE(unrounded.config.delayBlockingRule == DelayBlockingRule::PalFormationBar);
+    REQUIRE_FALSE(unrounded.config.exitTickSymbol.has_value());
+    // A symbol without security attributes needs unrounded prices.
+    REQUIRE_FALSE(parseSearchCommandLine({"--data", "d/NOSUCH_IS.txt", "--catalog", "c.json", "--long", "1,1",
+                                          "--exit-prices", "unrounded"}).config.exitTickSymbol);
+  }
   SECTION("help")
   {
     REQUIRE(parseSearchCommandLine({"--help"}).help);
@@ -156,6 +181,10 @@ TEST_CASE("Command line: errors", "[cli]")
   requireError(with(diaArgs(), {"--out", "x", "--out-long", "x"}), "same file");
   requireError(with(diaArgs(), {"--name", "DIA IS.txt"}), "white space");
   requireError(with(diaArgs(), {"--bogus", "1"}), "unknown option '--bogus'");
+  requireError(with(diaArgs(), {"--delay-blocking", "Formation"}), "expected SignalBar or PalFormationBar");
+  requireError(with(diaArgs(), {"--exit-prices", "round"}), "expected tick or unrounded");
+  requireError({"--data", "d/NOSUCH_IS.txt", "--catalog", "c.json", "--long", "1,1"},
+               "'NOSUCH' has no security attributes; give --symbol, or --exit-prices unrounded");
   requireError(with(diaArgs(), {"stray"}), "unexpected argument 'stray'");
   requireError(with(diaArgs(), {"--out"}), "--out: missing value");
 }

@@ -137,6 +137,7 @@ namespace
           config.candidateWindowBars = 500;
           config.minTrades = c.minTrades;
           config.maxConsecutiveLosers = 4;
+          config.delayBlockingRule = mkc_palsearch::DelayBlockingRule::PalFormationBar;   // the reference implements PAL's rule
           config.maxDelay = 5;
           it = results.emplace(i, PatternSearchEngine(prices(c), catalog, config).searchSide(c.side)).first;
         }

@@ -70,6 +70,10 @@ namespace mkc_palsearch
                                        : std::to_string(c.candidateWindowBars) + " bars")
         << "\n"
         << "maximum delay: " << c.maxDelay << "\n"
+        << "delay blocking: " << mkc_palsearch::delayBlockingRuleName(c.delayBlockingRule) << "\n"
+        << "exit prices: "
+        << (c.exitTickSymbol ? "rounded to the " + *c.exitTickSymbol + " tick" : std::string("unrounded (PAL)"))
+        << "\n"
         << "minimum trades: " << c.minTrades << "\n"
         << "maximum consecutive losers: " << c.maxConsecutiveLosers << "\n"
         << "minimum profit factor: " << (c.minProfitFactor > 0 ? std::to_string(c.minProfitFactor) : "off") << "\n"

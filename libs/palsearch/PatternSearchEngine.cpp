@@ -140,12 +140,17 @@ namespace mkc_palsearch
     // Per side, built once and shared read-only by every task.
     std::unique_ptr<OutcomeTable> tables[2];
     AcceptanceFilter filters[2];
+    std::optional<ExitPriceRounding> rounding;
+    if (mConfig.exitTickSymbol)
+      rounding.emplace(*mConfig.exitTickSymbol);
     for (Side side : sides)
       {
         const SideParameters& params = mConfig.sideParameters(side);
         const std::size_t i = sideSlot(side);
-        tables[i] = std::make_unique<OutcomeTable>(mPrices, side, num::to_double(params.targetPercent),
-                                                   num::to_double(params.stopPercent));
+        tables[i] = rounding
+          ? std::make_unique<OutcomeTable>(mPrices, side, params.targetPercent, params.stopPercent, *rounding)
+          : std::make_unique<OutcomeTable>(mPrices, side, num::to_double(params.targetPercent),
+                                           num::to_double(params.stopPercent));
         filters[i].minWinPercent = params.minProfitabilityPercent;
         filters[i].minTrades = mConfig.minTrades;
         filters[i].maxConsecutiveLosses = mConfig.maxConsecutiveLosers;
@@ -215,7 +220,7 @@ namespace mkc_palsearch
                 {
                   const std::size_t i = sideSlot(side);
                   for (std::uint32_t d = 0; d <= mConfig.maxDelay; ++d)
-                    perDelay[d] = PalTradeSimulator::simulate(first, last, d, *tables[i]);
+                    perDelay[d] = PalTradeSimulator::simulate(first, last, d, *tables[i], mConfig.delayBlockingRule);
                   if (const auto delay = mDelayPolicy->choose(perDelay, filters[i]))
                     c.choice[i] = SideChoice{*delay, perDelay[*delay]};
                 }

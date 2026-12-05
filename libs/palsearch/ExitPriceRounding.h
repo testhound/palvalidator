@@ -1,0 +1,59 @@
+// ExitPriceRounding.h
+//
+// Targets and stops rounded to the security's execution tick, exactly as the backtester's broker
+// rounds its exit orders (DESIGN.md 8.6, acceptance test 10).
+//
+// The backtester (libs/backtesting, BacktesterStrategy<Decimal>::Broker) computes an exit price
+// from the entry fill price with LongProfitTarget / LongStopLoss (or the Short versions), in
+// decimal<8>, then rounds it with num::Round2Tick to the execution tick: the security's tick from
+// SecurityAttributesFactory, widened for equities by NysePre2001Fractions (1/8 before 1997-06-01,
+// 1/16 before 2001-04-09) and adjusted by Rule612SubPenny<Decimal, true>. This class calls the same
+// classes and policies, so the search's trade outcomes are the ones palvalidator's backtest gets.
+// Real orders fill at real ticks, so these are also the more truthful statistics.
+//
+// The tick regime depends on the date the exit order is placed: the entry bar for the stop and
+// target active on the entry bar (same-day exits), and bar k - 1 for the orders that fill on a
+// later bar k. OutcomeTable applies that.
+//
+// PAL (and --pal-compatible) uses unrounded prices; the search then does not use this class.
+
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include <boost/date_time/gregorian/gregorian.hpp>
+
+#include "PalSearchTypes.h"
+#include "SecurityAttributes.h"
+#include "number.h"
+
+namespace mkc_palsearch
+{
+  class ExitPriceRounding
+  {
+  public:
+    using Num = num::DefaultNumber;
+
+    /// @throws std::invalid_argument if the symbol has no SecurityAttributes (the backtester
+    ///         cannot trade it either).
+    explicit ExitPriceRounding(const std::string& symbol);
+
+    const std::string& symbol() const { return mSymbol; }
+
+    /// The execution tick for an exit order placed on `orderDate` for a trade entered at `entry`.
+    Num executionTick(const boost::gregorian::date& orderDate, const Num& entry) const;
+
+    /// Target and stop for a trade entered at `entry` (target/stop in percent of the entry),
+    /// unrounded, as the broker computes them before rounding.
+    static Num unroundedTarget(Side side, const Num& entry, const Num& targetPercent);
+    static Num unroundedStop(Side side, const Num& entry, const Num& stopPercent);
+
+    /// `price` rounded to `tick` as the broker rounds it.
+    Num round(const Num& price, const Num& tick) const;
+
+  private:
+    std::string mSymbol;
+    std::shared_ptr<mkc_timeseries::SecurityAttributes<Num>> mAttributes;
+  };
+} // namespace mkc_palsearch

@@ -84,7 +84,8 @@ namespace
 
         // Test 2: simulation
         const TradeStatistics stats =
-          PalTradeSimulator::simulate(pattern.formationBars(prices), pattern.delay(), *table);
+          PalTradeSimulator::simulate(pattern.formationBars(prices), pattern.delay(), *table,
+                                      mkc_palsearch::DelayBlockingRule::PalFormationBar);
 
         auto desc = ast.getPatternDescription();
         // PAL prints the traded side rounded half up, and the other side as 100 minus that.

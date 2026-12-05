@@ -4,6 +4,7 @@ set(LIB_NAME palsearch)
 add_library(${LIB_NAME} STATIC
     PriceMatrix.cpp
     OutcomeTable.cpp
+    ExitPriceRounding.cpp
     ConditionPattern.cpp
     IndexDate.cpp
     DiscoveredPattern.cpp

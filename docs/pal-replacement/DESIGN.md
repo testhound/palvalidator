@@ -446,10 +446,11 @@ d = 0..maxDelay, keep the first passing, replace only on a strictly higher win %
 | `maxConsecutiveLosers` | 4 | |
 | `searchModes` | Close, Mixed, HighLow, OpenClose | PAL Deep search |
 | `delayPolicy` | PalCompatible | |
+| `exitPrices` | rounded to the security's execution tick (production); unrounded (PAL-compatible) | Section 8.6 |
 | `tieMode` | Skip (production) / Permute (PAL-compatible) | 3.5 |
 | `catalog` | path to JSON | |
 | `threads` | hardware | output must not depend on it; 1 when called inside an outer parallel loop (5.9) |
-| `delayBlockingRule` | PalFormationBar | Section 8.6 |
+| `delayBlockingRule` | SignalBar (production); PalFormationBar (PAL-compatible) | Section 8.6 |
 
 The search configuration should be one struct, filled by the palsetup code in production and from a
 config file or command line in testing.
@@ -557,9 +558,9 @@ Tests in order of dependency. Fixtures in Section 7.
    inner-parallel mode give identical output.
 10. **Backtester agreement:** run every discovered pattern through the existing `libs/backtesting`
     backtester on the same in-sample data and T/S (no commissions or slippage). Trades, win % and CL must
-    equal the search's values for all patterns. This test depends on the decision in Section 8.6: with
-    `PalFormationBar` blocking implemented in the backtester, agreement must be exact; without it,
-    differences are expected only for delayed patterns and must be reported.
+    equal the search's values for all patterns, exactly, with the production settings (SignalBar,
+    tick-rounded exits; Section 8.6). The backtester is run with one position at a time, no maximum
+    holding period and same-day exits, as Section 3.6 simulates.
 
 ---
 
@@ -638,6 +639,26 @@ Claude Code must first check what `libs/backtesting` does. Options:
    closer to how the pattern would be traded live.
 
 Recommendation: option 1, as a setting defaulting to `PalFormationBar`. **Owner to decide.**
+
+**Decision (owner, step 10).** The backtester is unchanged. `delayBlockingRule` is a search setting
+only: **`SignalBar`** in production (flat on the signal bar, `t >= exit bar`), which is what the
+backtester and the generated strategy code do (WealthLab 8; TradeStation with pyramiding off;
+TradeStation's template defaults, pyramiding 5 and reversal on, follow neither rule), and
+`PalFormationBar` for `--pal-compatible`, used only against PAL's exports and the reference. Under
+SignalBar a trade still open at the end of the data blocks later signals, as in the backtester (a
+backtester cannot apply PAL's rule 5, which needs to know the trade never closes). Test 10 also
+found that the backtester rounds every target and stop to the security's execution tick (DIA: 1/16
+before 2001, then cents), which alone changed the win % of about 2% of DIA patterns; the owner chose
+to make the production search **round exactly as the backtester does** (`ExitPriceRounding`, the
+backtester's own target/stop classes and tick policies), since real orders fill at real ticks.
+`--pal-compatible` keeps PAL's unrounded prices. With both, test 10 agrees exactly: 21,619 patterns
+(DIA and UNG, both sides), none differ.
+
+Still different from palvalidator's defaults (not part of this decision): palvalidator's prompts
+default to no same-day exits (stop and target not active on the entry bar) and a maximum holding
+period of 8 bars; the search assumes same-day exits and no time limit (Section 3.6), and test 10
+configures the backtester that way. `PalMetaStrategy` (several patterns in one strategy) is not
+covered.
 
 ### 8.7 Candidate-window study
 Run the search with the window as `bars: 500` and as `full` (and optionally an occurrence-probability

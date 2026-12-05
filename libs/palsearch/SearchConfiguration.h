@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "DelayBlockingRule.h"
 #include "PalSearchTypes.h"
 #include "TemplateCatalog.h"
 #include "number.h"
@@ -41,6 +42,17 @@ namespace mkc_palsearch
 
     /// Delays 0..maxDelay are evaluated (0 = delay off).
     std::uint32_t maxDelay = 5;
+
+    /// When a delayed signal may be taken after the previous exit; the backtester takes the same
+    /// setting (StrategyOptions), so both report the same statistics (DESIGN.md 8.6).
+    /// SignalBar in production; PalFormationBar reproduces PAL (--pal-compatible).
+    mkc_palsearch::DelayBlockingRule delayBlockingRule = mkc_palsearch::defaultDelayBlockingRule;
+
+    /// If set, each trade's target and stop are rounded to this security's execution tick exactly
+    /// as the backtester rounds them (ExitPriceRounding; production). Unset: PAL's unrounded prices
+    /// (--pal-compatible, the reference generator, the PAL fixtures). The palsearch command sets it
+    /// from the symbol unless --pal-compatible or --exit-prices unrounded is given.
+    std::optional<std::string> exitTickSymbol;
 
     std::uint32_t minTrades = 9;
     std::uint32_t maxConsecutiveLosers = 4;
