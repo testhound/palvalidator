@@ -669,6 +669,21 @@ hold up better, drop the window from production use. This was impractical with P
   scope**: the search must work on intraday bars (timestamps, not just dates, in the loader, Index Date
   and export writer), and the candidate window must be expressible for intraday data (Section 5.10).
 
+### 8.9 palvalidator results are not reproducible between runs
+Two palvalidator runs on the same inputs give different permutation survivors and p-values (for
+example 8 vs 10 survivors on QQQ, p-values differing in the second digit). The random generators are
+seeded from run-time entropy (`randutils` auto seeding, a permutation stream keyed on the thread id),
+and the work is split across a thread pool sized from the machine, so the draws also depend on
+thread count and scheduling. With a fixed seed and one thread the runs are byte-identical (used for
+the before/after evidence of the decimal-format fix and step 9e; that patch is not committed).
+
+Proposed future work (**not implemented**):
+- A recorded master seed (option, default random, written to the settings file and the report) and
+  per-strategy random streams derived from it and the strategy's identity, common-random-numbers
+  style, so every strategy sees the same permutations however many threads run and in any order.
+- Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
+  p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
