@@ -13,6 +13,8 @@ add_library(${LIB_NAME} STATIC
     TemplateCatalog.cpp
     RankingSignature.cpp
     PatternSearchEngine.cpp
+    SearchSummary.cpp
+    SearchCommandLine.cpp
 )
 
 target_include_directories(${LIB_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -40,7 +42,8 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE ZLIB::ZLIB)
 # Golden PAL fixtures are read in place (the DIA export alone is 7 MB).
 target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
     PALSEARCH_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/docs/pal-replacement/fixtures"
-    PALSEARCH_CATALOG_FILE="${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json")
+    PALSEARCH_CATALOG_FILE="${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json"
+    PALSEARCH_DATASET_DIR="${CMAKE_SOURCE_DIR}/dataset")
 
 enable_testing()
 add_test(NAME ${LIB_NAME}_unit_tests COMMAND ${LIB_NAME}_unit_tests)

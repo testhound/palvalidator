@@ -1,0 +1,36 @@
+// SearchSummary.h
+//
+// The run summary (DESIGN.md 4.1 F6c, F7): the settings, and per side the hypotheses tested,
+// distinct rankings, eligible hypotheses and patterns, in total, per search mode and per delay,
+// plus the runtime.
+//
+// The counts are in-sample diagnostics. Multiple-testing corrections in validation count the
+// strategies tested out-of-sample, not these (DESIGN.md 8.8).
+
+#pragma once
+
+#include <cstddef>
+#include <ostream>
+#include <string>
+
+#include "PatternSearchEngine.h"
+#include "SearchConfiguration.h"
+
+namespace mkc_palsearch
+{
+  struct SearchSummary
+  {
+    SearchConfiguration config;
+    std::string dataFile;
+    std::string catalogFile;
+    std::size_t numTemplates = 0;   ///< templates of the searched modes
+    std::size_t numBars = 0;
+    std::string firstBar, lastBar;  ///< in-sample period searched
+    std::string threads;            ///< e.g. "1 (calling thread)" or "32"
+    double seconds = 0.0;
+    SearchResult result;
+  };
+
+  /// Writes the summary as plain text: "key: value" lines and small tables.
+  void writeSearchSummary(std::ostream& out, const SearchSummary& summary);
+} // namespace mkc_palsearch

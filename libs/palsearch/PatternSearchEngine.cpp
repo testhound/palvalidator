@@ -95,8 +95,8 @@ namespace mkc_palsearch
     struct TemplateResult
     {
       std::vector<Candidate> candidates;
-      std::uint64_t ownCandidates = 0;       // counted here (unshared shape only)
-      std::uint64_t ownEligibleDelays = 0;
+      std::uint64_t ownCandidates = 0;                 // counted here (unshared shape only)
+      std::vector<std::uint64_t> ownEligibleAtDelay;   // per delay, same candidates
       std::exception_ptr error;
     };
 
@@ -186,6 +186,7 @@ namespace mkc_palsearch
       TemplateResult& out = perTemplate[t];
       try
         {
+          out.ownEligibleAtDelay.assign(mConfig.maxDelay + 1, 0);
           std::vector<TradeStatistics> perDelay(mConfig.maxDelay + 1);
           const RankingSignatures signatures(mPrices, *templates[t]);
           for (const RankingGroup& group : signatures.groups())
@@ -222,7 +223,8 @@ namespace mkc_palsearch
               if (!sharedShape[t])
                 {
                   ++out.ownCandidates;
-                  out.ownEligibleDelays += c.eligibleDelays;
+                  for (std::uint32_t d = 0; d < c.eligibleDelays; ++d)
+                    ++out.ownEligibleAtDelay[d];
                   if (!c.choice[0] && !c.choice[1])
                     continue;
                 }
@@ -250,9 +252,38 @@ namespace mkc_palsearch
       }
 
     // Merge in (mode, Index) order, whatever order the tasks finished in.
+    const std::uint32_t numDelays = mConfig.maxDelay + 1;
     SideSearchResult sideResults[2];
     for (Side side : sides)
-      sideResults[sideSlot(side)].side = side;
+      {
+        SideSearchResult& r = sideResults[sideSlot(side)];
+        r.side = side;
+        r.perDelay.resize(numDelays);
+        for (SearchMode mode : mConfig.searchModes)
+          r.perMode[mode];   // every searched mode is listed, even with no candidates
+      }
+
+    // Counts one evaluated ranking, eligible at delays 0..eligibleDelays-1 (the number of signal
+    // bars inside the data falls as the delay grows, so the eligible delays are always a prefix).
+    auto countRankings = [&](SideSearchResult& r, SearchMode mode, std::uint64_t rankings,
+                             const std::vector<std::uint64_t>& eligibleAtDelay) {
+      std::uint64_t eligible = 0;
+      for (std::uint32_t d = 0; d < numDelays; ++d)
+        {
+          r.perDelay[d].rankings += rankings;
+          r.perDelay[d].tested += rankings;
+          r.perDelay[d].eligible += eligibleAtDelay[d];
+          eligible += eligibleAtDelay[d];
+        }
+      auto& m = r.perMode[mode];
+      m.rankings += rankings;
+      m.tested += rankings * numDelays;
+      m.eligible += eligible;
+      r.rankings += rankings;
+      r.tested += rankings * numDelays;
+      r.eligible += eligible;
+    };
+    std::vector<std::uint64_t> oneRanking(numDelays);
 
     for (const TemplateResult& tr : perTemplate)
       {
@@ -263,11 +294,10 @@ namespace mkc_palsearch
     std::set<ChainId> evaluated;   // rankings of shared-shape templates already evaluated
     for (std::size_t t = 0; t < templates.size(); ++t)
       {
+        const SearchMode mode = templates[t]->mode;
         for (Side side : sides)
-          {
-            sideResults[sideSlot(side)].tested += perTemplate[t].ownCandidates * (mConfig.maxDelay + 1);
-            sideResults[sideSlot(side)].eligible += perTemplate[t].ownEligibleDelays;
-          }
+          countRankings(sideResults[sideSlot(side)], mode, perTemplate[t].ownCandidates,
+                        perTemplate[t].ownEligibleAtDelay);
 
         for (const Candidate& c : perTemplate[t].candidates)
           {
@@ -276,11 +306,10 @@ namespace mkc_palsearch
                 // Counted here, once: the lowest (mode, Index) producing this chain wins.
                 if (!evaluated.insert(chainId(c.chain)).second)
                   continue;
+                for (std::uint32_t d = 0; d < numDelays; ++d)
+                  oneRanking[d] = d < c.eligibleDelays ? 1 : 0;
                 for (Side side : sides)
-                  {
-                    sideResults[sideSlot(side)].tested += mConfig.maxDelay + 1;
-                    sideResults[sideSlot(side)].eligible += c.eligibleDelays;
-                  }
+                  countRankings(sideResults[sideSlot(side)], mode, 1, oneRanking);
               }
 
             for (Side side : sides)
@@ -292,6 +321,8 @@ namespace mkc_palsearch
 
                 const SideParameters& params = mConfig.sideParameters(side);
                 const SideChoice& choice = *c.choice[i];
+                ++r.perMode[mode].patterns;
+                ++r.perDelay[choice.delay].patterns;
                 DiscoveredPattern p;
                 p.sourceFile = mConfig.sourceFile;
                 p.index = templates[t]->index;

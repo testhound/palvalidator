@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -47,6 +48,25 @@ namespace mkc_palsearch
 
     /// Hypotheses with at least minTrades signal bars, i.e. ones that could possibly pass.
     std::uint64_t eligible = 0;
+
+    /// Distinct rankings evaluated (candidates); tested = rankings * (maxDelay + 1).
+    std::uint64_t rankings = 0;
+
+    /// Counts for one search mode (or one delay).
+    struct Counts
+    {
+      std::uint64_t rankings = 0;
+      std::uint64_t tested = 0;
+      std::uint64_t eligible = 0;
+      std::uint64_t patterns = 0;
+    };
+
+    /// Per search mode searched (DESIGN.md 4.1 F6c, F7).
+    std::map<SearchMode, Counts> perMode;
+
+    /// Per delay 0..maxDelay: hypotheses tested and eligible at that delay, and the patterns whose
+    /// chosen delay it is.
+    std::vector<Counts> perDelay;
   };
 
   /// The result of searching every configured side.

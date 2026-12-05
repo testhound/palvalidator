@@ -27,8 +27,9 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 3 | Outputs: `PalExportWriter` + `AstBuilder` from one `DiscoveredPattern`; acceptance tests 4 and 5 | done |
 | 4 | Catalog loader + ranking-signature search, one side at a time; equals the reference generator for Close mode | done |
 | 5 | All four modes, both sides, delay policy, filters: exact match with the reference (test 6), PAL recall tracked (test 7) | done |
-| 6 | Parallelism and determinism: one task per template, ordered merge (tests 8, 9) | **done** |
-| 7+ | CLI, palvalidator integration | not started |
+| 6 | Parallelism and determinism: one task per template, ordered merge (tests 8, 9) | done |
+| 7 | `palsearch` command (export + run summary); AST list for palvalidator | **done** |
+| 8+ | Catalog expansion, palsetup integration (palvalidator's self-contained mode), backtester agreement, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the
@@ -38,7 +39,8 @@ before any search code existed. Step 4 built **the search** (`PatternSearchEngin
 against the Python reference for Close mode. Step 5 checks all four search modes and both sides
 against the reference (acceptance test 6, exact) and tracks how many of PAL's own patterns the
 search recovers (test 7). Step 6 runs the templates in parallel with identical output for any
-thread count (tests 8 and 9).
+thread count (tests 8 and 9). Step 7 adds the `palsearch` command (`src/palsearch`), which writes
+the PAL-format export palvalidator reads today, and the run summary.
 
 ## How the search works (DESIGN.md §5.2)
 
@@ -107,9 +109,11 @@ too, but only to produce it.)
 | `AcceptanceFilter.h` | Minimum win %, minimum trades, maximum consecutive losers, optional minimum profit factor (`wins·T / (losses·S)`; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
 | `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
 | `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, minimum trades, maximum consecutive losers, search modes. |
-| `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order, plus the tested and eligible hypothesis counts); `search()` runs every configured side into a `SearchResult` with totals. Both take an optional `IParallelExecutor*` (nullptr = the calling thread). `palExportOrder()` is the output order. |
+| `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order; rankings, tested and eligible counts in total, per search mode and per delay); `search()` runs every configured side into a `SearchResult` with totals. Both take an optional `IParallelExecutor*` (nullptr = the calling thread). `palExportOrder()` is the output order. |
 | `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
-| `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab` and `timeseries`, and the `palsearch_unit_tests` target. |
+| `SearchSummary.h/.cpp` | The run summary (DESIGN.md F6c, F7): settings, and per side the rankings, tested and eligible hypotheses and patterns, in total, per mode and per delay, plus the runtime. In-sample diagnostics only (DESIGN.md §8.8). |
+| `SearchCommandLine.h/.cpp` | The `palsearch` command: `parseSearchCommandLine()` (throws `CommandLineError`), `searchUsage()`, `loadPrices()` (any format `libs/timeseries` reads, optional in-sample period, optional palsetup rounding by symbol) and `runSearchCommand()`. In the library so the tests can run the whole command; `src/palsearch/main.cpp` only maps errors to exit codes. |
+| `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab`, `timeseries` and `concurrency`, and the `palsearch_unit_tests` target. The executable is `src/palsearch` (target `palsearch_cli`, output `palsearch`). |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
 | `test/PalTestSupport.h` | Parsing PAL text or files with the existing parser, `discoveredFromAst()` (parsed pattern → `DiscoveredPattern`), and `astDifference()` (compares two ASTs including the description, which `operator==` ignores). |
 | `test/OutcomeTableTest.cpp` | Entry, target, stop, same-bar conflict, unresolved and short-side rules. |
@@ -127,7 +131,8 @@ too, but only to produce it.)
 | `test/PatternSearchEngineTest.cpp` | Shared shapes evaluated once under the lower Index, the candidate window, configured values, intraday Index Dates, field family, both sides, profit factor. |
 | `test/ThresholdAgreementTest.cpp` | palsetup's printed thresholds and the recomputed ones accept the same win percentages (up to 2,000 trades). |
 | `test/ReferenceGeneratorTest.cpp` | Golden step 4 test: Close-mode search vs the reference generator's output (as a set, plus tested/eligible counts and the whole export text). |
-| `test/DeterminismTest.cpp` | Step 6. Acceptance test 8: identical counts and export text for DIA and UNG on the calling thread, pools of 1, 2, 3, 8 and all hardware threads, `std::async` and repeated runs; the both-sides search equals the golden outputs. Errors in a task reach the caller. Acceptance test 9: DIA runtime, single-threaded vs all threads, printed, with identical output. |
+| `test/SearchCommandLineTest.cpp` | Step 7: option parsing and every error; the command's exports equal the reference outputs (both thread modes) and the summary's counts; the AST list built from the search equals the parse of the export (12,838 patterns); intraday source data (`dataset/SSO_Hourly.txt`) with an in-sample period; `loadPrices`. |
+| `test/DeterminismTest.cpp` | Step 6. Also checks that the per-mode and per-delay counts add up. Acceptance test 8: identical counts and export text for DIA and UNG on the calling thread, pools of 1, 2, 3, 8 and all hardware threads, `std::async` and repeated runs; the both-sides search equals the golden outputs. Errors in a task reach the caller. Acceptance test 9: DIA runtime, single-threaded vs all threads, printed, with identical output. |
 | `test/FullCatalogTest.cpp` | Step 5. Acceptance test 6: all modes, both sides, DIA and UNG, 500-bar window, exactly equal to the reference (gzipped golden files, read with zlib). Acceptance test 7: recall of PAL's patterns, which must not fall below the reference's figures (DESIGN.md §3.10), with identical statistics wherever ranking and delay agree; prints a summary line per case. |
 
 ## Rules maintainers must preserve
@@ -239,6 +244,33 @@ reference has the matching `pal_percents()`.
 - The target/stop arithmetic in `OutcomeTable.cpp` mirrors `pal_ref.py` operation for operation,
   so the computed levels are bit-identical to the reference. Keep that order if you touch it.
 
+## The `palsearch` command
+
+```bash
+build/src/palsearch/palsearch --data DIA_IS.txt --catalog docs/pal-replacement/reference/template_catalog.json \
+    --long 1.08202,1.394308 --short 1.197429,1.211169 \
+    --long-min-profitability 72.04542098 --short-min-profitability 66.91972159 \
+    --out DIA_patterns.txt --summary DIA_summary.txt
+```
+
+- Targets, stops and minimum profitabilities come from palsetup. Without `--*-min-profitability`
+  the threshold is computed from T and S, which differs from palsetup's printed value by up to 5e-8
+  (see the search rules above).
+- The default candidate window is the whole in-sample history; `--pal-compatible` sets PAL's 500
+  bars. PAL's tie handling is not implemented yet: ties are always skipped.
+- `--out` writes both sides in one file (one header, long blocks then short blocks);
+  `--out-long`/`--out-short` write one side each. palvalidator reads any of them through its
+  config file's `IRPath`, unchanged.
+- Data: palsetup's `<SYM>_IS.txt` (PAL format, the default) holds exactly the prices PAL searched.
+  palsetup's intraday `<SYM>_IS.txt` numbers its bars instead of giving times, so for intraday data
+  read the source file (`--format tradestation --timeframe Intraday`) and give the in-sample period
+  with `--from`/`--to`; `--symbol` applies palsetup's rounding for that symbol.
+- Runs on all hardware threads; `--single-threaded` for an outer parallel loop.
+- Exit codes: 0 success, 1 error, 2 bad command line (with the usage text).
+- **palvalidator integration.** palvalidator consumes a `PriceActionLabSystem`. The search's
+  patterns give one directly with `AstBuilder().buildSystem(result.allPatterns())`, identical to
+  parsing the export (tested on 12,838 patterns). palvalidator itself is unchanged in this step.
+
 ## Thread safety
 
 `PriceMatrix`, `OutcomeTable`, `TemplateCatalog` and the delay policies are immutable after
@@ -343,6 +375,7 @@ SURVEY.md §5 proposes the rest of the layout:
 
 - `CandidateWindow` (the window forms of DESIGN.md §5.10) and `TieExpansion` (PAL-compatible tie
   mode).
-- The CLI in `src/palsearch/`.
+- palvalidator's self-contained mode (data → palsetup → search → validation), after palsetup becomes
+  a library (DESIGN.md §9 step 9; SURVEY.md §7 decisions 3 and 7).
 
 Update this README as each step lands.

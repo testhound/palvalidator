@@ -12,6 +12,7 @@
 
 #include <chrono>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <stdexcept>
@@ -202,4 +203,61 @@ TEST_CASE("Acceptance test 9: full DIA search runtime", "[fixture][determinism][
         REQUIRE(fingerprint(parallel) == fingerprint(single));
       }
     }
+}
+
+TEST_CASE("Per-mode and per-delay counts add up to the totals", "[fixture][PatternSearchEngine]")
+{
+  const auto catalog = TemplateCatalog::loadFromFile(kCatalogFile);
+  const PriceMatrix prices = load(kDIA);
+  const SearchConfiguration config = configFor(kDIA, 500);
+  const SearchResult r = PatternSearchEngine(prices, catalog, config).search();
+
+  for (const SideSearchResult* s : {&*r.longResult, &*r.shortResult})
+    {
+      REQUIRE(s->rankings * (config.maxDelay + 1) == s->tested);
+      REQUIRE(s->perMode.size() == 4);
+      REQUIRE(s->perDelay.size() == config.maxDelay + 1);
+
+      SideSearchResult::Counts modes, delays;
+      for (const auto& [mode, c] : s->perMode)
+        {
+          REQUIRE(c.tested == c.rankings * (config.maxDelay + 1));
+          modes.rankings += c.rankings;
+          modes.tested += c.tested;
+          modes.eligible += c.eligible;
+          modes.patterns += c.patterns;
+        }
+      for (std::size_t d = 0; d < s->perDelay.size(); ++d)
+        {
+          const auto& c = s->perDelay[d];
+          REQUIRE(c.rankings == s->rankings);
+          if (d > 0)
+            REQUIRE(c.eligible <= s->perDelay[d - 1].eligible);   // fewer signal bars inside the data
+          delays.tested += c.tested;
+          delays.eligible += c.eligible;
+          delays.patterns += c.patterns;
+        }
+      REQUIRE(modes.rankings == s->rankings);
+      REQUIRE(modes.tested == s->tested);
+      REQUIRE(modes.eligible == s->eligible);
+      REQUIRE(modes.patterns == s->patterns.size());
+      REQUIRE(delays.tested == s->tested);
+      REQUIRE(delays.eligible == s->eligible);
+      REQUIRE(delays.patterns == s->patterns.size());
+
+      // Per mode, patterns agree with the patterns' own search mode and delay.
+      std::map<SearchMode, std::uint64_t> byMode;
+      std::vector<std::uint64_t> byDelay(config.maxDelay + 1);
+      for (const auto& p : s->patterns)
+        {
+          ++byMode[p.searchMode()];
+          ++byDelay[p.delay()];
+        }
+      for (const auto& [mode, c] : s->perMode)
+        REQUIRE(byMode[mode] == c.patterns);
+      for (std::size_t d = 0; d < byDelay.size(); ++d)
+        REQUIRE(byDelay[d] == s->perDelay[d].patterns);
+    }
+  // 944,358 tested = 157,393 rankings x 6 delays.
+  REQUIRE(r.longResult->rankings == 157393);
 }

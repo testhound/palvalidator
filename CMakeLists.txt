@@ -134,6 +134,7 @@ add_subdirectory(src/palfilecompare)
 add_subdirectory(src/paldatafilecompare)
 add_subdirectory(src/paltradehistory)
 add_subdirectory(src/palholdinganalysis)
+add_subdirectory(src/palsearch)
 
 
 # Note: PalValidator executable is now created in src/palvalidator/CMakeLists.txt

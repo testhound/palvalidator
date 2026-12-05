@@ -96,6 +96,9 @@ namespace mkc_palsearch
     /// Index of the bar with exactly this timestamp, if any.
     std::optional<std::size_t> findBar(const boost::posix_time::ptime& timestamp) const;
 
+    /// The bars with first <= timestamp <= last (e.g. the in-sample period of a full data file).
+    PriceMatrix between(const boost::posix_time::ptime& first, const boost::posix_time::ptime& last) const;
+
   private:
     std::vector<boost::posix_time::ptime> mTimestamps;
     std::array<std::vector<double>, kNumPriceFields> mFields;

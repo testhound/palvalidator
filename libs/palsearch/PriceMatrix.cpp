@@ -48,4 +48,17 @@ namespace mkc_palsearch
       return std::nullopt;
     return static_cast<std::size_t>(it - mTimestamps.begin());
   }
+
+  PriceMatrix PriceMatrix::between(const boost::posix_time::ptime& first,
+                                   const boost::posix_time::ptime& last) const
+  {
+    const auto b = std::lower_bound(mTimestamps.begin(), mTimestamps.end(), first) - mTimestamps.begin();
+    const auto e = std::upper_bound(mTimestamps.begin(), mTimestamps.end(), last) - mTimestamps.begin();
+    const auto end = std::max(b, e);
+    auto part = [&](const std::vector<double>& v) {
+      return std::vector<double>(v.begin() + b, v.begin() + end);
+    };
+    return PriceMatrix(std::vector<boost::posix_time::ptime>(mTimestamps.begin() + b, mTimestamps.begin() + end),
+                       part(mFields[0]), part(mFields[1]), part(mFields[2]), part(mFields[3]), mIntraday);
+  }
 } // namespace mkc_palsearch

@@ -683,8 +683,10 @@ hold up better, drop the window from production use. This was impractical with P
 5. **All four modes, both sides, delay policy, filters.** Pass test 6 (exact match with the reference),
    track test 7.
 6. **Parallelism and determinism** (Section 5.9; tests 8, 9).
-7. **CLI / palvalidator integration:** emit text export and/or hand the AST list directly to validation;
-   pass the hypothesis count to `libs/statistics`.
+7. **CLI / palvalidator integration:** emit text export and/or hand the AST list directly to validation.
+   The in-sample hypothesis counts (tested, eligible, rankings; per mode and per delay) go to the run
+   summary only, as diagnostics; validation's multiple-testing corrections count the strategies tested
+   out-of-sample (Section 8.8), so nothing is passed to `libs/statistics`.
 8. **Catalog expansion** with all available exports (Section 8.1).
 9. **palsetup integration:** compute T/S and the profitability thresholds inside palvalidator with the
    existing `libs/timeseries` code and feed them into the search configuration.
