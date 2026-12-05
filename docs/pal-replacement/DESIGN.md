@@ -332,7 +332,7 @@ UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
 
 - **N1 Determinism:** identical inputs and settings give byte-identical outputs regardless of thread
   count. Order output by (Index Date desc, side, mode, Index, ranking) or another total order.
-- **N2 Performance:** a full two-sided DIA search (469 templates, 4,303 bars) should complete in well
+- **N2 Performance:** a full two-sided DIA search (the whole catalog, currently 521 templates; 4,303 bars) should complete in well
   under one second of CPU per side in C++; scale linearly with templates and bars; parallel over
   templates via `libs/concurrency`.
 - **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons. Use the
@@ -470,12 +470,13 @@ leave cores idle and cap parallelism at four.
   research and debugging; they only filter the template list.
 
 **Two levels, never nested.** A single search of DIA or UNG should take well under a second in C++, so
-parallelism inside one search matters little. The heavy workload is the permutation testing in
-`libs/statistics`, which reruns the whole search on hundreds or thousands of permuted series. The engine
-must support both:
+parallelism inside one search matters little. The search runs on **in-sample data only** and is never
+repeated under permutation: Monte Carlo permutation testing in `libs/statistics` runs on
+**out-of-sample data only**, on the strategies the search produced (see Section 8.8). The engine must
+support both:
 1. **Inner parallelism** (threads over templates) for a single search.
-2. **Single-threaded mode** for use inside an **outer** parallel loop over permuted series (one series per
-   task). This gives near-linear scaling without nested thread pools.
+2. **Single-threaded mode** for use inside an **outer** parallel loop, for example searching many markets
+   at once (one market per task). This gives near-linear scaling without nested thread pools.
 
 ### 5.10 Candidate window (Search Depth)
 
@@ -632,6 +633,28 @@ rate and out-of-sample profit factor of the validated patterns. If recently-occu
 hold up better, drop the window from production use. This was impractical with PAL (6–8 hours per run).
 
 ---
+
+### 8.8 Decisions from the step 1 review (owner)
+
+- **Permutation testing and the hypothesis count.** Monte Carlo permutation testing runs on
+  out-of-sample data only, never in-sample, and the search is never rerun on permuted data. The search
+  selects candidates on in-sample data; validation tests the survivors on out-of-sample data the search
+  never saw. The number of hypotheses for any multiple-testing correction in validation is therefore the
+  number of strategies tested **out-of-sample** (the survivors), not the number the search evaluated
+  in-sample. The search still reports its in-sample counts (tested, eligible) for diagnostics.
+- **Comparison with the Python reference (steps 5–6).** Compare generated patterns **as sets** (same
+  rankings, delays and statistics); order is irrelevant to the comparison, though N1 still requires a
+  deterministic output order. A hypothesis whose shape is shared by two templates is counted **once**.
+  The reference generator has been corrected to do the same (it previously re-tested a shared shape
+  under its second Index when the first did not pass, which inflated `tested` and `eligible` but did not
+  change the patterns).
+- **UNG short threshold.** Use palsetup's value (69.94339072%), as for every other side and market. The
+  52 exported UNG short patterns below it are a known, unexplained PAL difference (Section 3, filters
+  table): list them separately in the comparison as expected mismatches; do not lower the threshold to
+  absorb them.
+- **Scope.** palsetup's IBS-indicator mode is **out of scope** for the search. **Intraday data is in
+  scope**: the search must work on intraday bars (timestamps, not just dates, in the loader, Index Date
+  and export writer), and the candidate window must be expressible for intraday data (Section 5.10).
 
 ## 9. Implementation plan
 

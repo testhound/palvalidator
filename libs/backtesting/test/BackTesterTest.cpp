@@ -1524,7 +1524,7 @@ TEST_CASE("BackTester::getNumConsecutiveLosses", "[BackTester]") {
         REQUIRE(bt.getNumConsecutiveLosses() == 3);
     }
 
-    SECTION("getNumConsecutiveLosses resets after winning trade") {
+    SECTION("getNumConsecutiveLosses keeps the maximum after a winning trade") {
         // Create bars for: Loss, Loss, Win sequence
         auto b1 = mkBar(2020, Jan, 1, "100.00", "110.00"); // Trade 1 entry
         auto b2 = mkBar(2020, Jan, 2, "110.00", "90.00");  // Trade 1 exit (loss)
@@ -1568,7 +1568,7 @@ TEST_CASE("BackTester::getNumConsecutiveLosses", "[BackTester]") {
             closedHist.addClosedPosition(pos2);
         }
 
-        // Add winning trade (should reset counter)
+        // Add winning trade (ends the streak; the maximum of 2 is kept)
         {
             auto pos3 = std::make_shared<TradingPositionLong<DT>>(sym, b5->getOpenValue(), *b5, oneContract);
             pos3->addBar(*b6);
@@ -1576,7 +1576,7 @@ TEST_CASE("BackTester::getNumConsecutiveLosses", "[BackTester]") {
             closedHist.addClosedPosition(pos3);
         }
 
-        REQUIRE(bt.getNumConsecutiveLosses() == 0);
+        REQUIRE(bt.getNumConsecutiveLosses() == 2);
     }
 
     SECTION("getNumConsecutiveLosses with short positions") {
@@ -1681,8 +1681,8 @@ TEST_CASE("BackTester::getNumConsecutiveLosses", "[BackTester]") {
             closedHist.addClosedPosition(pos5);
         }
 
-        // After Win, Loss, Loss, Win, Loss sequence, consecutive losses should be 1
-        REQUIRE(bt.getNumConsecutiveLosses() == 1);
+        // After Win, Loss, Loss, Win, Loss the longest losing streak is 2
+        REQUIRE(bt.getNumConsecutiveLosses() == 2);
     }
 
     SECTION("getNumConsecutiveLosses integration with existing methods") {

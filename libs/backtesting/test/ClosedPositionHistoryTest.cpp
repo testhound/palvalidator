@@ -1085,23 +1085,23 @@ TEST_CASE ("ClosedPositionHistory operations", "[ClosedPositionHistory]")
       history.addClosedPosition(losingPos3);
       REQUIRE(history.getNumConsecutiveLosses() == 3);
 
-      // Test Case 5: Add a winning position - consecutive losses should reset to 0
+      // Test Case 5: Add a winning position - the streak ends, but the maximum (3) is kept
       TimeSeriesDate entryDate5(2020, Jan, 5);
       auto entryBar5 = createTimeSeriesEntry(entryDate5, createDecimal("90.00"), createDecimal("90.00"), createDecimal("90.00"), createDecimal("90.00"), 100);
       auto winningPos2 = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("90.00"), *entryBar5, oneContract);
       winningPos2->ClosePosition(entryDate5, createDecimal("100.00")); // 11.11% gain
    
       history.addClosedPosition(winningPos2);
-      REQUIRE(history.getNumConsecutiveLosses() == 0);
+      REQUIRE(history.getNumConsecutiveLosses() == 3);
 
-      // Test Case 6: Add another losing position after the win - consecutive losses should be 1
+      // Test Case 6: Add another losing position after the win - new streak of 1, maximum still 3
       TimeSeriesDate entryDate6(2020, Jan, 6);
       auto entryBar6 = createTimeSeriesEntry(entryDate6, createDecimal("100.00"), createDecimal("100.00"), createDecimal("100.00"), createDecimal("100.00"), 100);
       auto losingPos4 = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("100.00"), *entryBar6, oneContract);
       losingPos4->ClosePosition(entryDate6, createDecimal("98.00")); // 2% loss
    
       history.addClosedPosition(losingPos4);
-      REQUIRE(history.getNumConsecutiveLosses() == 1);
+      REQUIRE(history.getNumConsecutiveLosses() == 3);
 
       // Verify overall statistics are correct
       REQUIRE(history.getNumPositions() == 6);
@@ -1142,14 +1142,14 @@ TEST_CASE ("ClosedPositionHistory operations", "[ClosedPositionHistory]")
       history.addClosedPosition(losingShort2);
       REQUIRE(history.getNumConsecutiveLosses() == 2);
 
-      // Winning short resets the counter
+      // Winning short ends the streak; the maximum (2) is kept
       TimeSeriesDate entryDate4(2020, Jan, 4);
       auto entryBar4 = createTimeSeriesEntry(entryDate4, createDecimal("105.00"), createDecimal("105.00"), createDecimal("105.00"), createDecimal("105.00"), 100);
       auto winningShort2 = std::make_shared<TradingPositionShort<DecimalType>>(myCornSymbol, createDecimal("105.00"), *entryBar4, oneContract);
       winningShort2->ClosePosition(entryDate4, createDecimal("98.00")); // Price down = profit for short
    
       history.addClosedPosition(winningShort2);
-      REQUIRE(history.getNumConsecutiveLosses() == 0);
+      REQUIRE(history.getNumConsecutiveLosses() == 2);
 
       // Verify overall statistics
       REQUIRE(history.getNumPositions() == 4);
@@ -1193,13 +1193,21 @@ TEST_CASE ("ClosedPositionHistory operations", "[ClosedPositionHistory]")
       // Verify that modifying the original doesn't affect the copies
       TimeSeriesDate entryDate3(2020, Jan, 3);
       auto entryBar3 = createTimeSeriesEntry(entryDate3, createDecimal("90.00"), createDecimal("90.00"), createDecimal("90.00"), createDecimal("90.00"), 100);
-      auto winningPos = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("90.00"), *entryBar3, oneContract);
-      winningPos->ClosePosition(entryDate3, createDecimal("100.00"));
+      auto losingPos3 = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("90.00"), *entryBar3, oneContract);
+      losingPos3->ClosePosition(entryDate3, createDecimal("85.00"));
    
-      history1.addClosedPosition(winningPos);
-      REQUIRE(history1.getNumConsecutiveLosses() == 0);
+      history1.addClosedPosition(losingPos3);
+      REQUIRE(history1.getNumConsecutiveLosses() == 3);
       REQUIRE(history2.getNumConsecutiveLosses() == 2); // Should remain unchanged
       REQUIRE(history3.getNumConsecutiveLosses() == 2); // Should remain unchanged
+
+      // The copies also carry the streak in progress: one more loss extends it to 3
+      TimeSeriesDate entryDate4(2020, Jan, 4);
+      auto entryBar4 = createTimeSeriesEntry(entryDate4, createDecimal("85.00"), createDecimal("85.00"), createDecimal("85.00"), createDecimal("85.00"), 100);
+      auto losingPos4 = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("85.00"), *entryBar4, oneContract);
+      losingPos4->ClosePosition(entryDate4, createDecimal("80.00"));
+      history2.addClosedPosition(losingPos4);
+      REQUIRE(history2.getNumConsecutiveLosses() == 3);
     }
 
   SECTION("ClosedPositionHistory::getNumConsecutiveLosses edge cases")
@@ -1246,6 +1254,47 @@ TEST_CASE ("ClosedPositionHistory operations", "[ClosedPositionHistory]")
       REQUIRE(history2.getNumConsecutiveLosses() == 2);
       history2.addClosedPosition(losingPos3);
       REQUIRE(history2.getNumConsecutiveLosses() == 3);
+    }
+
+  SECTION("ClosedPositionHistory::getNumConsecutiveLosses reports the longest streak")
+    {
+      // Sequence: L L W L L L W L  -> streaks 2, 3, 1 -> maximum 3
+      ClosedPositionHistory<DecimalType> history;
+      TradingVolume oneContract(1, TradingVolume::CONTRACTS);
+      const char* outcomes = "LLWLLLWL";
+      const unsigned int expectedAfterEach[] = {1, 2, 2, 2, 2, 3, 3, 3};
+
+      for (int i = 0; outcomes[i] != '\0'; ++i)
+        {
+          TimeSeriesDate entryDate(2021, Jan, i + 1);
+          auto entryBar = createTimeSeriesEntry(entryDate, createDecimal("100.00"), createDecimal("100.00"),
+                                                createDecimal("100.00"), createDecimal("100.00"), 100);
+          auto pos = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("100.00"),
+                                                                        *entryBar, oneContract);
+          pos->ClosePosition(entryDate, createDecimal(outcomes[i] == 'W' ? "105.00" : "95.00"));
+          history.addClosedPosition(pos);
+          REQUIRE(history.getNumConsecutiveLosses() == expectedAfterEach[i]);
+        }
+
+      // A streak that is still in progress when it becomes the longest is reported
+      ClosedPositionHistory<DecimalType> trailing;
+      const char* outcomes2 = "LWLLLL";
+      for (int i = 0; outcomes2[i] != '\0'; ++i)
+        {
+          TimeSeriesDate entryDate(2021, Feb, i + 1);
+          auto entryBar = createTimeSeriesEntry(entryDate, createDecimal("100.00"), createDecimal("100.00"),
+                                                createDecimal("100.00"), createDecimal("100.00"), 100);
+          auto pos = std::make_shared<TradingPositionLong<DecimalType>>(myCornSymbol, createDecimal("100.00"),
+                                                                        *entryBar, oneContract);
+          pos->ClosePosition(entryDate, createDecimal(outcomes2[i] == 'W' ? "105.00" : "95.00"));
+          trailing.addClosedPosition(pos);
+        }
+      REQUIRE(trailing.getNumConsecutiveLosses() == 4);
+
+      // Move construction transfers the maximum and leaves the source empty
+      ClosedPositionHistory<DecimalType> moved(std::move(trailing));
+      REQUIRE(moved.getNumConsecutiveLosses() == 4);
+      REQUIRE(trailing.getNumConsecutiveLosses() == 0);
     }
 
   SECTION("getMedianHoldingPeriod tests")

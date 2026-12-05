@@ -83,7 +83,8 @@ namespace mkc_timeseries
         mBarsPerPosition(),
         mBarsPerWinningPosition(),
         mBarsPerLosingPosition(),
-        mNumConsecutiveLosses(0)
+        mNumConsecutiveLosses(0),
+        mCurrentLosingStreak(0)
     {}
 
     ClosedPositionHistory(const ClosedPositionHistory<Decimal>& rhs)
@@ -103,7 +104,8 @@ namespace mkc_timeseries
         mBarsPerPosition(rhs.mBarsPerPosition),
         mBarsPerWinningPosition(rhs.mBarsPerWinningPosition),
         mBarsPerLosingPosition(rhs.mBarsPerLosingPosition),
-        mNumConsecutiveLosses(rhs.mNumConsecutiveLosses)
+        mNumConsecutiveLosses(rhs.mNumConsecutiveLosses),
+        mCurrentLosingStreak(rhs.mCurrentLosingStreak)
     {}
 
     ClosedPositionHistory<Decimal>&
@@ -129,6 +131,7 @@ namespace mkc_timeseries
       mBarsPerWinningPosition = rhs.mBarsPerWinningPosition;
       mBarsPerLosingPosition = rhs.mBarsPerLosingPosition;
       mNumConsecutiveLosses = rhs.mNumConsecutiveLosses;
+      mCurrentLosingStreak = rhs.mCurrentLosingStreak;
 
       return *this;
     }
@@ -150,13 +153,15 @@ namespace mkc_timeseries
 	mBarsPerPosition(std::move(rhs.mBarsPerPosition)),
 	mBarsPerWinningPosition(std::move(rhs.mBarsPerWinningPosition)),
 	mBarsPerLosingPosition(std::move(rhs.mBarsPerLosingPosition)),
-	mNumConsecutiveLosses(rhs.mNumConsecutiveLosses)
+	mNumConsecutiveLosses(rhs.mNumConsecutiveLosses),
+	mCurrentLosingStreak(rhs.mCurrentLosingStreak)
     {
       // Reset rhs to valid empty state
       rhs.mNumWinners = 0;
       rhs.mNumLosers = 0;
       rhs.mNumBarsInMarket = 0;
       rhs.mNumConsecutiveLosses = 0;
+      rhs.mCurrentLosingStreak = 0;
       rhs.mSumWinners = DecimalConstants<Decimal>::DecimalZero;
       rhs.mSumLosers = DecimalConstants<Decimal>::DecimalZero;
       rhs.mLogSumWinners = DecimalConstants<Decimal>::DecimalZero;
@@ -193,12 +198,14 @@ namespace mkc_timeseries
       mBarsPerWinningPosition = std::move(rhs.mBarsPerWinningPosition);
       mBarsPerLosingPosition = std::move(rhs.mBarsPerLosingPosition);
       mNumConsecutiveLosses = rhs.mNumConsecutiveLosses;
+      mCurrentLosingStreak = rhs.mCurrentLosingStreak;
 
       // Reset rhs to valid empty state
       rhs.mNumWinners = 0;
       rhs.mNumLosers = 0;
       rhs.mNumBarsInMarket = 0;
       rhs.mNumConsecutiveLosses = 0;
+      rhs.mCurrentLosingStreak = 0;
       rhs.mSumWinners = DecimalConstants<Decimal>::DecimalZero;
       rhs.mSumLosers = DecimalConstants<Decimal>::DecimalZero;
       rhs.mLogSumWinners = DecimalConstants<Decimal>::DecimalZero;
@@ -264,8 +271,8 @@ namespace mkc_timeseries
           mWinnersVect.push_back(num::to_double(position->getPercentReturn()));
           mBarsPerWinningPosition.push_back (position->getNumBarsInPosition());
           
-          // Reset consecutive losses counter on winning position
-          mNumConsecutiveLosses = 0;
+          // A win ends the current losing streak; the maximum is kept
+          mCurrentLosingStreak = 0;
         }
       else if (position->isLosingPosition())
         {
@@ -293,8 +300,10 @@ namespace mkc_timeseries
           mLosersVect.push_back(num::to_double(num::abs(percReturn)));
           mBarsPerLosingPosition.push_back (position->getNumBarsInPosition());
           
-          // Increment consecutive losses counter on losing position
-          mNumConsecutiveLosses++;
+          // Extend the current losing streak and update the maximum
+          mCurrentLosingStreak++;
+          if (mCurrentLosingStreak > mNumConsecutiveLosses)
+            mNumConsecutiveLosses = mCurrentLosingStreak;
         }
       else
         throw std::logic_error(std::string("ClosedPositionHistory:addClosedPosition - position not winner or lsoer"));
@@ -366,7 +375,12 @@ namespace mkc_timeseries
     }
 
 
-    ////
+    /**
+     * @brief Maximum number of consecutive losing trades over the whole history
+     *        (the longest losing streak, in the order positions were added).
+     *
+     * A win ends the current streak but does not reset this value.
+     */
     uint32_t getNumConsecutiveLosses() const
     {
       return mNumConsecutiveLosses;
@@ -1199,8 +1213,10 @@ namespace mkc_timeseries
     std::vector<unsigned int> mBarsPerWinningPosition;
     std::vector<unsigned int> mBarsPerLosingPosition;
     
-    // Number of consecutive losing trades
+    // Maximum number of consecutive losing trades seen so far
     unsigned int mNumConsecutiveLosses;
+    // Length of the losing streak in progress (0 after a win)
+    unsigned int mCurrentLosingStreak;
   };
 }
 

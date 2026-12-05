@@ -299,7 +299,7 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
     thr = min_profitability(target_pct, stop_pct, pf)
     w0 = 0 if not window else max(0, n - window)
     out, tested, eligible = [], 0, 0
-    emitted = set()   # undelayed rankings already reported (shared shapes: lowest Index wins)
+    emitted = set()   # rankings already evaluated (shared shapes: counted once, lowest Index wins)
     for family, index, shape in sorted(catalog, key=lambda c: (c[0], c[1])):
         keys, valid, order = ranking_signatures(A, list(shape))
         # bars per signature (only strict, tie-free bars can fire)
@@ -315,6 +315,7 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
             rank_id = tuple(chain_from_order(shape, order[t_idx], 0))
             if rank_id in emitted:
                 continue
+            emitted.add(rank_id)       # evaluated once, whether or not it passes
             fb = np.array(bars[key])
             stats = []
             for d in range(max_delay + 1):
@@ -328,7 +329,6 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
             d = choose_delay(stats, thr, min_trades, max_cl)
             if d is None:
                 continue
-            emitted.add(rank_id)
             N, w, cl = stats[d]
             pl = w if side == 'L' else 100.0 - w
             out.append(Pattern(index=index, index_date=dates[t_idx],
