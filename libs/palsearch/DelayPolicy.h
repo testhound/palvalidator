@@ -1,0 +1,52 @@
+// DelayPolicy.h
+//
+// Choosing one delay per ranking (DESIGN.md 3.8, 5.5). PAL's rule is not known exactly, so the
+// policy is pluggable.
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "AcceptanceFilter.h"
+#include "PalTradeSimulator.h"
+
+namespace mkc_palsearch
+{
+  class DelayPolicy
+  {
+  public:
+    virtual ~DelayPolicy() = default;
+
+    /**
+     * @param perDelay  statistics of the ranking at delay 0, 1, ..., maxDelay
+     * @return the chosen delay, or nothing if no delay passes the filter
+     */
+    virtual std::optional<std::uint32_t> choose(const std::vector<TradeStatistics>& perDelay,
+                                                const AcceptanceFilter& filter) const = 0;
+  };
+
+  /**
+   * @brief The best-matching hypothesis for PAL (about 95% of DIA): scan d = 0, 1, ..., keep the
+   *        first delay that passes, and replace it only with a later delay whose win % is strictly
+   *        higher. "Strictly higher" uses the reference generator's tolerance (> best + 1e-9).
+   */
+  class PalCompatibleDelayPolicy : public DelayPolicy
+  {
+  public:
+    std::optional<std::uint32_t> choose(const std::vector<TradeStatistics>& perDelay,
+                                        const AcceptanceFilter& filter) const override
+    {
+      std::optional<std::uint32_t> best;
+      for (std::uint32_t d = 0; d < perDelay.size(); ++d)
+        {
+          if (!filter.passes(perDelay[d]))
+            continue;
+          if (!best || perDelay[d].winPercent() > perDelay[*best].winPercent() + AcceptanceFilter::kTolerance)
+            best = d;
+        }
+      return best;
+    }
+  };
+} // namespace mkc_palsearch

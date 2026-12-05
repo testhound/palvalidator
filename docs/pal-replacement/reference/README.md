@@ -24,6 +24,8 @@ python3 regen.py ../fixtures/UNG_IS.txt ../fixtures/UNG_Patterns_1_1_Delay5.txt 
 python3 regen.py ../fixtures/UNG_IS.txt ../fixtures/UNG_Patterns_1_1_Delay5.txt template_catalog.json S 2.9244484 3.4026765 --min-trades 10
 # add --out FILE to write the generated patterns in PAL export format
 # add --window 0 to draw candidates from the entire in-sample history (production default, DESIGN.md 5.10)
+# add --modes Close[,HighLow,Mixed,OpenClose] to restrict the catalog and the PAL comparison to search modes
+# ../fixtures/reference_output/regenerate.sh writes the Close-mode outputs the C++ golden tests use
 ```
 
 | File | Contents |

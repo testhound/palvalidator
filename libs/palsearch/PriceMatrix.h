@@ -29,6 +29,7 @@ namespace mkc_palsearch
   public:
     /**
      * @brief Builds a matrix from parallel arrays.
+     * @param intraday  true for intraday bars: Index Dates then carry the time of day.
      * @throws std::invalid_argument if the arrays differ in length or the timestamps are not
      *         strictly increasing.
      */
@@ -36,7 +37,8 @@ namespace mkc_palsearch
                 std::vector<double> open,
                 std::vector<double> high,
                 std::vector<double> low,
-                std::vector<double> close);
+                std::vector<double> close,
+                bool intraday = false);
 
     /// Builds a matrix from a time series (bars in time order).
     template <class Decimal>
@@ -61,7 +63,8 @@ namespace mkc_palsearch
         }
 
       return PriceMatrix(std::move(timestamps), std::move(open), std::move(high),
-                         std::move(low), std::move(close));
+                         std::move(low), std::move(close),
+                         series.getTimeFrame() == mkc_timeseries::TimeFrame::INTRADAY);
     }
 
     std::size_t size() const { return mTimestamps.size(); }
@@ -84,6 +87,9 @@ namespace mkc_palsearch
 
     const boost::posix_time::ptime& timestamp(std::size_t bar) const { return mTimestamps[bar]; }
 
+    /// True for intraday bars.
+    bool isIntraday() const { return mIntraday; }
+
     /// Index of the first bar whose timestamp falls on `date`, if any.
     std::optional<std::size_t> findFirstBarOnDate(const boost::gregorian::date& date) const;
 
@@ -93,5 +99,6 @@ namespace mkc_palsearch
   private:
     std::vector<boost::posix_time::ptime> mTimestamps;
     std::array<std::vector<double>, kNumPriceFields> mFields;
+    bool mIntraday;
   };
 } // namespace mkc_palsearch

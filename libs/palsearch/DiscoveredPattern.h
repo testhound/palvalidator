@@ -16,6 +16,7 @@
 
 #include "IndexDate.h"
 #include "PalSearchTypes.h"
+#include "TemplateCatalog.h"
 #include "number.h"
 
 namespace mkc_palsearch
@@ -46,6 +47,21 @@ namespace mkc_palsearch
 
     /// Smallest bar offset in the conditions (DESIGN.md 3.4).
     std::uint32_t delay() const;
+
+    /// The chain's points P1, P2, ..., Pk (highest first), delay applied.
+    std::vector<PricePoint> points() const;
+
+    /// The search mode the pattern's template belongs to, recognised from its fields
+    /// (classifySearchMode).
+    SearchMode searchMode() const;
+
+    /**
+     * @brief The field family of the template, as the reference generator's Pattern.family:
+     *        the fields used (in O, H, L, C order), ':', then the distinct per-bar field
+     *        combinations, sorted and joined by '/'. E.g. "C:C", "HL:HL", "HLC:C/HL".
+     *        Used for the export order.
+     */
+    std::string fieldFamily() const;
 
     /// PL and PS in hundredths of a percent: the traded side is winPercentHundredths and the
     /// other side is 100% minus it.

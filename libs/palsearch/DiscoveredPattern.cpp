@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 
 #include "PalExportFormat.h"
@@ -16,6 +18,58 @@ namespace mkc_palsearch
     for (const auto& c : conditions)
       d = std::min({d, c.lhs.offset, c.rhs.offset});
     return conditions.empty() ? 0 : d;
+  }
+
+  std::vector<PricePoint> DiscoveredPattern::points() const
+  {
+    std::vector<PricePoint> pts;
+    for (const auto& c : conditions)
+      pts.push_back(c.lhs);
+    if (!conditions.empty())
+      pts.push_back(conditions.back().rhs);
+    return pts;
+  }
+
+  SearchMode DiscoveredPattern::searchMode() const
+  {
+    return classifySearchMode(points());
+  }
+
+  std::string DiscoveredPattern::fieldFamily() const
+  {
+    static const char kFieldChar[] = {'O', 'H', 'L', 'C'};
+    const std::vector<PricePoint> pts = points();
+
+    std::map<std::uint32_t, unsigned> fieldsPerBar;   // offset -> bit set of fields
+    unsigned allFields = 0;
+    for (const auto& p : pts)
+      {
+        const unsigned bit = 1u << static_cast<unsigned>(p.field);
+        fieldsPerBar[p.offset] |= bit;
+        allFields |= bit;
+      }
+    auto fieldString = [](unsigned set) {
+      std::string s;
+      for (unsigned f = 0; f < kNumPriceFields; ++f)
+        if (set & (1u << f))
+          s += kFieldChar[f];
+      return s;
+    };
+
+    std::set<std::string> combos;
+    for (const auto& kv : fieldsPerBar)
+      combos.insert(fieldString(kv.second));
+
+    std::string family = fieldString(allFields) + ":";
+    bool first = true;
+    for (const auto& c : combos)
+      {
+        if (!first)
+          family += "/";
+        family += c;
+        first = false;
+      }
+    return family;
   }
 
   std::uint32_t DiscoveredPattern::percentLongHundredths() const

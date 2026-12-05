@@ -313,7 +313,7 @@ def choose_delay(stats, threshold, min_trades, max_cl):
     return best
 
 def generate(A, dates, catalog, side, target_pct, stop_pct,
-             window=500, max_delay=5, min_trades=9, max_cl=4, pf=2.0):
+             window=500, max_delay=5, min_trades=9, max_cl=4, pf=2.0, source_file='DIA_IS.txt'):
     """
     Reference PAL search for one side.
 
@@ -321,6 +321,7 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
               templates sharing a shape report the lowest Index (PAL behaviour)
     window  : rankings are read only from the last `window` bars (PAL Index Dates);
               window=None or 0 uses the entire in-sample history
+    source_file : the export's "File:" field (the in-sample data file name)
     Returns (patterns, tested, eligible):
       patterns : one Pattern per distinct ranking that passes
       tested   : number of (ranking, delay) hypotheses evaluated
@@ -369,7 +370,8 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
                                pl=pl, ps=ps,
                                trades=N, cl=cl, side=side,
                                target_pct=target_pct, stop_pct=stop_pct,
-                               conds=chain_from_order(shape, order[t_idx], d)))
+                               conds=chain_from_order(shape, order[t_idx], d),
+                               source_file=source_file))
     # Deterministic total order: Index Date newest first, then template, then ranking
     out.sort(key=lambda p: (-int(p.index_date), p.family, p.index, p.conds))
     return out, tested, eligible

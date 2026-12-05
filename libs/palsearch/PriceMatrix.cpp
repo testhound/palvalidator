@@ -10,9 +10,11 @@ namespace mkc_palsearch
                            std::vector<double> open,
                            std::vector<double> high,
                            std::vector<double> low,
-                           std::vector<double> close)
+                           std::vector<double> close,
+                           bool intraday)
     : mTimestamps(std::move(timestamps)),
-      mFields{std::move(open), std::move(high), std::move(low), std::move(close)}
+      mFields{std::move(open), std::move(high), std::move(low), std::move(close)},
+      mIntraday(intraday)
   {
     const std::size_t n = mTimestamps.size();
     for (const auto& field : mFields)
