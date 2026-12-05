@@ -121,6 +121,7 @@ too, but only to produce it.)
 | `test/RankingSignatureTest.cpp` | Rankings and groups on synthetic data, ties skipped, groups cross-checked with `ConditionPattern`. |
 | `test/DelayPolicyTest.cpp` | Profitability threshold, acceptance filter, PAL-compatible delay choice. |
 | `test/PatternSearchEngineTest.cpp` | Shared shapes evaluated once under the lower Index, the candidate window, configured values, intraday Index Dates, field family. |
+| `test/ThresholdAgreementTest.cpp` | palsetup's printed thresholds and the recomputed ones accept the same win percentages (up to 2,000 trades). |
 | `test/ReferenceGeneratorTest.cpp` | Golden step 4 test: Close-mode search vs the reference generator's output (as a set, plus tested/eligible counts and the whole export text). |
 
 ## Rules maintainers must preserve
@@ -182,7 +183,9 @@ reference has the matching `pal_percents()`.
 - **Threshold:** in production palsetup supplies the minimum profitability. Its printed values
   differ from `profitabilityThreshold()` recomputed from the printed target and stop by up to 5e-8,
   because palsetup uses the unrounded target and stop. The golden tests use the recomputed value, as
-  the reference does.
+  the reference does. `ThresholdAgreementTest` proves by enumeration that, for both fixtures and
+  sides, no win % achievable with up to 2,000 trades is accepted by one value and rejected by the
+  other.
 - **Output order** (`palExportOrder`): Index Date newest first, then field family, then Index, then
   conditions. This is the reference's order, so the golden test can compare whole files.
 
@@ -259,15 +262,21 @@ make -j 10 tests                    # all suites through ctest
   built AST both with the parse of PAL's file and with the parse of the writer's own output.
 - **Reference generator outputs** (step 4, Close mode) are in
   `docs/pal-replacement/fixtures/reference_output/`, made by `regenerate.sh` there. Rerun it after
-  changing the reference generator, and update the counts in `ReferenceGeneratorTest.cpp`:
+  changing the catalog or the reference generator, and update the counts in
+  `ReferenceGeneratorTest.cpp`. `regenerate.sh` also records a fingerprint of
+  `template_catalog.json` (`catalog_fingerprint.txt`); the test fails, naming `regenerate.sh`, if
+  the catalog has changed since.
 
   | Case | Window | Patterns | Tested | Eligible |
   |------|--------|----------|--------|----------|
   | DIA long | 500 | 1,278 | 92,334 | 21,773 |
   | DIA short | 500 | 786 | 92,334 | 21,773 |
   | DIA long | whole history | 1,657 | 365,046 | 26,285 |
+  | DIA short | whole history | 1,003 | 365,046 | 26,285 |
   | UNG long (min trades 10) | 500 | 527 | 70,128 | 11,779 |
   | UNG short (min trades 10) | 500 | 820 | 70,128 | 11,779 |
+  | UNG long (min trades 10) | whole history | 574 | 253,698 | 12,469 |
+  | UNG short (min trades 10) | whole history | 897 | 253,698 | 12,469 |
 
   The DIA export uses three (side, target, stop) combinations. 1,288 short patterns were
   exported with the long target and stop, and the test builds one `OutcomeTable` per

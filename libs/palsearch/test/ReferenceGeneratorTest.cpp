@@ -10,6 +10,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cctype>
+#include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -50,8 +52,11 @@ namespace
     {"DIA_Close_L_w500.txt", "DIA_IS.txt", Side::Long,  "1.08202",   "1.394308",  9,  500, 92334,  21773, 1278},
     {"DIA_Close_S_w500.txt", "DIA_IS.txt", Side::Short, "1.197429",  "1.211169",  9,  500, 92334,  21773, 786},
     {"DIA_Close_L_full.txt", "DIA_IS.txt", Side::Long,  "1.08202",   "1.394308",  9,  0,   365046, 26285, 1657},
+    {"DIA_Close_S_full.txt", "DIA_IS.txt", Side::Short, "1.197429",  "1.211169",  9,  0,   365046, 26285, 1003},
     {"UNG_Close_L_w500.txt", "UNG_IS.txt", Side::Long,  "2.9257312", "3.323406",  10, 500, 70128,  11779, 527},
     {"UNG_Close_S_w500.txt", "UNG_IS.txt", Side::Short, "2.9244484", "3.4026765", 10, 500, 70128,  11779, 820},
+    {"UNG_Close_L_full.txt", "UNG_IS.txt", Side::Long,  "2.9257312", "3.323406",  10, 0,   253698, 12469, 574},
+    {"UNG_Close_S_full.txt", "UNG_IS.txt", Side::Short, "2.9244484", "3.4026765", 10, 0,   253698, 12469, 897},
   };
 
   PriceMatrix loadPalData(const std::string& path)
@@ -67,6 +72,29 @@ namespace
     REQUIRE(in.good());
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   }
+
+  /// FNV-1a 64 of a file's bytes, as regenerate.sh computes it, in 16 hex digits.
+  std::string fingerprint(const std::string& path)
+  {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (unsigned char b : readFile(path))
+      h = (h ^ b) * 0x100000001b3ULL;
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return buf;
+  }
+
+  std::string trimmed(std::string s)
+  {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+      s.pop_back();
+    return s;
+  }
+
+  const std::string kRegenerateHint =
+    "If template_catalog.json or the reference generator (reference/pal_ref.py, regen.py) changed, "
+    "the golden files are stale: run docs/pal-replacement/fixtures/reference_output/regenerate.sh "
+    "and update the expected counts in kCases (regenerate.sh prints them).";
 
   using ConditionsKey = std::vector<std::tuple<int, std::uint32_t, int, std::uint32_t>>;
 
@@ -93,8 +121,19 @@ namespace
   }
 }
 
+TEST_CASE("The reference outputs were generated from the current catalog", "[fixture][generator]")
+{
+  const std::string recorded =
+    trimmed(readFile(kFixtureDir + "/reference_output/catalog_fingerprint.txt"));
+  const std::string current = fingerprint(kCatalogFile);
+  INFO("template_catalog.json fingerprint " << current << ", reference outputs made from "
+                                            << recorded << ". " << kRegenerateHint);
+  REQUIRE(current == recorded);
+}
+
 TEST_CASE("Close-mode search equals the reference generator (DESIGN.md 9 step 4)", "[fixture][generator]")
 {
+  INFO(kRegenerateHint);
   const auto catalog = TemplateCatalog::loadFromFile(kCatalogFile).restrictedTo({SearchMode::Close});
   std::map<std::string, PriceMatrix> data;
 

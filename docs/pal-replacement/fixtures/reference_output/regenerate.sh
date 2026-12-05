@@ -7,6 +7,16 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../../reference"
 fx=../fixtures
+
+# Fingerprint of the catalog these outputs were generated from (FNV-1a 64 of the file's bytes).
+# ReferenceGeneratorTest.cpp recomputes it and fails if the catalog has changed since.
+python3 - template_catalog.json > "$here/catalog_fingerprint.txt" <<'PY'
+import sys
+h = 0xcbf29ce484222325
+for b in open(sys.argv[1], 'rb').read():
+    h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+print(f"{h:016x}")
+PY
 run() {  # name data export side target stop [options...]
   local name=$1; shift
   echo "== $name"
@@ -15,5 +25,8 @@ run() {  # name data export side target stop [options...]
 run DIA_Close_L_w500  $fx/DIA_IS.txt $fx/DIA_IR_1_1_Delay5.txt template_catalog.json L 1.08202 1.394308 --modes Close
 run DIA_Close_S_w500  $fx/DIA_IS.txt $fx/DIA_IR_1_1_Delay5.txt template_catalog.json S 1.197429 1.211169 --modes Close
 run DIA_Close_L_full  $fx/DIA_IS.txt $fx/DIA_IR_1_1_Delay5.txt template_catalog.json L 1.08202 1.394308 --modes Close --window 0
+run DIA_Close_S_full  $fx/DIA_IS.txt $fx/DIA_IR_1_1_Delay5.txt template_catalog.json S 1.197429 1.211169 --modes Close --window 0
 run UNG_Close_L_w500  $fx/UNG_IS.txt $fx/UNG_Patterns_1_1_Delay5.txt template_catalog.json L 2.9257312 3.323406 --modes Close --min-trades 10
 run UNG_Close_S_w500  $fx/UNG_IS.txt $fx/UNG_Patterns_1_1_Delay5.txt template_catalog.json S 2.9244484 3.4026765 --modes Close --min-trades 10
+run UNG_Close_L_full  $fx/UNG_IS.txt $fx/UNG_Patterns_1_1_Delay5.txt template_catalog.json L 2.9257312 3.323406 --modes Close --min-trades 10 --window 0
+run UNG_Close_S_full  $fx/UNG_IS.txt $fx/UNG_Patterns_1_1_Delay5.txt template_catalog.json S 2.9244484 3.4026765 --modes Close --min-trades 10 --window 0
