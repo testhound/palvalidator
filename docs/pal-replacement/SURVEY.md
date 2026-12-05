@@ -40,7 +40,7 @@ Other observations about the fixtures and catalog:
 
 ## 1. Pattern representation, parsing, and the strategy list
 
-### 1.1 AST classes (`libs/priceactionlab/PalAst.h`, namespace `mkc_palast`)
+### 1.1 AST classes (`libs/priceactionlab/PalAst.h`, global namespace; `PalParseDriver` and `AstResourceManager` are in `mkc_palast`)
 
 | Class | Role | Notes for the engine |
 |---|---|---|
