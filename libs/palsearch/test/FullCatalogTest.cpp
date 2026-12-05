@@ -5,11 +5,13 @@
 //     eligible counts, and the same export text. The reference outputs are gzipped in
 //     docs/pal-replacement/fixtures/reference_output/ (regenerate.sh).
 //
-//   Acceptance test 7 (tracked against PAL): recall of PAL's rankings and the same-delay rate must
+//   Acceptance test 7 (tracked against PAL): recall of PAL's rankings and the same-delay rate (both
+//     as a share of all exported patterns, excluding mirrored, DESIGN.md 3.8) must
 //     stay at or above the reference generator's (DESIGN.md 3.10), and every PAL pattern found with
 //     the same ranking and delay must have identical Trades, win % and CL. Extra patterns are
 //     expected (DESIGN.md 8.2). UNG short: the 52 PAL patterns below palsetup's threshold are listed
-//     separately as expected mismatches (DESIGN.md 8.8).
+//     separately as expected mismatches (DESIGN.md 8.8). The few of those whose ranking is found are
+//     found at another delay, one that passes the threshold.
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -280,15 +282,17 @@ TEST_CASE("Acceptance test 7: recall of PAL's patterns (tracked)", "[fixture][ge
 
         std::map<Key, const DiscoveredPattern*> byExact;
         std::set<Key> engineRankings;
+        std::map<Key, const DiscoveredPattern*> byRanking;
         for (const auto& p : result.patterns)
           {
             byExact.emplace(exactKey(p), &p);
             engineRankings.insert(rankingKey(p));
+            byRanking.emplace(rankingKey(p), &p);
           }
 
         std::size_t recovered = 0, sameDelay = 0, statsEqual = 0, indexDateEqual = 0;
-        std::size_t below = 0, belowUnrecovered = 0;
-        std::string statsMismatches, belowList;
+        std::size_t below = 0, belowUnrecovered = 0, belowAtPassingDelay = 0;
+        std::string statsMismatches, belowList, belowRecoveredList;
         std::set<Key> palRankings;
         for (const auto& p : pal)
           {
@@ -303,6 +307,17 @@ TEST_CASE("Acceptance test 7: recall of PAL's patterns (tracked)", "[fixture][ge
                 ++below;
                 if (!isRecovered)
                   ++belowUnrecovered;
+                else
+                  {
+                    const DiscoveredPattern& e = *byRanking.at(rankingKey(p));
+                    // Recovered only at another delay, one that passes the threshold; the delay PAL
+                    // kept is below it, and the filter rejects that one.
+                    if (e.delay() != p.delay() && e.winPercentHundredths / 100.0 >= c.palsetupThreshold)
+                      ++belowAtPassingDelay;
+                    belowRecoveredList += "\n    PAL delay " + std::to_string(p.delay()) + " " +
+                      PalExportWriter::formatDescription(p) + "\n      ours: delay " +
+                      std::to_string(e.delay()) + " " + PalExportWriter::formatDescription(e);
+                  }
                 if (belowList.size() < 400)
                   belowList += "\n    " + PalExportWriter::formatDescription(p);
               }
@@ -329,6 +344,7 @@ TEST_CASE("Acceptance test 7: recall of PAL's patterns (tracked)", "[fixture][ge
         };
         std::ostringstream report;
         report << "Test 7 " << caseName(c) << ": PAL patterns " << pal.size()
+               << " (all exported, excluding mirrored; percentages are of these)"
                << "; same ranking " << recovered << " (" << pct(recovered, pal.size()) << ")"
                << "; same ranking and delay " << sameDelay << " (" << pct(sameDelay, pal.size()) << ")"
                << " [stats equal " << statsEqual << ", Index Date equal " << indexDateEqual << "]"
@@ -336,7 +352,11 @@ TEST_CASE("Acceptance test 7: recall of PAL's patterns (tracked)", "[fixture][ge
                << " of generated)";
         if (below)
           report << "; PAL patterns below palsetup's threshold (expected mismatches): " << below
-                 << ", of which not recovered " << belowUnrecovered << belowList;
+                 << ", of which not recovered " << belowUnrecovered << belowList
+                 << "\n  The " << (below - belowUnrecovered) << " recovered ones are the same ranking at a "
+                 << "different delay that passes the threshold (" << belowAtPassingDelay
+                 << " of them); PAL kept a delay below the threshold, which our filter rejects:"
+                 << belowRecoveredList;
         std::cout << report.str() << "\n";
         INFO(report.str());
         INFO("stats mismatches:" << statsMismatches);
@@ -346,6 +366,7 @@ TEST_CASE("Acceptance test 7: recall of PAL's patterns (tracked)", "[fixture][ge
         REQUIRE(statsEqual == sameDelay);
         REQUIRE(extra == c.extra);
         REQUIRE(below == c.belowThreshold);
+        REQUIRE(belowAtPassingDelay == below - belowUnrecovered);
       }
     }
 }

@@ -237,14 +237,27 @@ also includes the in-sample / out-of-sample split, which defines the data the se
 The PAL manual says that with delay on, "PAL will determine the best value for the delay to apply in
 each pattern discovered". Of the delays that pass the filters, PAL keeps one. The best rule found:
 
-> Scan d = 0, 1, …, N. Keep the first delay that passes. Replace it only with a later delay whose
-> win % is **strictly higher**.
+> The **maximum win % among the passing delays, ties to the smallest delay.**
 
-Match rate (same ranking and same delay, among recovered rankings): DIA 93.0% long / 96.2% short,
-UNG 88.8% long / 86.0% short (overall about 95% on DIA). Simpler rules match less (maximum win %;
-"delay 0 if it passes"). Cases exist where delay 0 passes and a later delay is clearly better, yet PAL
-kept delay 0, and vice versa, so no rule based only on the full-history statistics of each delay can be
-exact. Make the delay rule a pluggable policy.
+Equivalently: scan d = 0, 1, …, N, keep the first delay that passes, and replace it only with a later
+delay whose win % is strictly higher. That is how the reference (`choose_delay`) and
+`PalCompatibleDelayPolicy` implement it; a unit test checks the two descriptions agree.
+
+Two measures:
+
+- **Rule accuracy given PAL's ranking.** Apply the rule to PAL's own ranking for every exported DIA
+  pattern (excluding the 1,288 mirrored shorts, Section 8.3), whether or not the search recovers that
+  ranking: the chosen rule picks PAL's delay for **10,221 of 10,772** (about 95%). The rule
+  **maximum win %, ties broken by fewer consecutive losses, then the later delay** picks it for only
+  **8,624 of 10,772**; "the smallest passing delay" also does worse.
+- **End to end (acceptance test 7).** The search finds the same ranking *and* the same delay, as a
+  share of all exported patterns (excluding mirrored): DIA 93.0% long / 96.2% short (10,164 of
+  10,772), UNG 88.8% long / 86.0% short. The 57 DIA patterns between 10,221 and 10,164 are rankings
+  the search does not recover.
+
+Cases exist where delay 0 passes and a later delay is clearly better, yet PAL kept delay 0, and vice
+versa, so no rule based only on the full-history statistics of each delay can be exact. Make the delay
+rule a pluggable policy.
 
 ### 3.9 Export format
 
@@ -286,7 +299,7 @@ AND STOP LOSS AT ENTRY PRICE - 1.394308 %
 | Catalog conflicts (mode, Index → shape) | 0 | 0 (also 0 across markets) |
 | Generator recovers PAL rankings — long | 6,208 / 6,243 (99.4%) | 1,828 / 1,853 (98.7%) |
 | — short | 4,506 / 4,529 (99.5%) | 4,266 / 4,387 (97.2%) |
-| Same ranking and same delay — long / short | 93.0% / 96.2% | 88.8% / 86.0% |
+| Same ranking and same delay, of all exported patterns (excluding mirrored) — long / short | 93.0% / 96.2% | 88.8% / 86.0% |
 | Generated but **not** in PAL export — long / short (share of generated) | 22.9% / 5.9% | 48.1% / 19.8% |
 | Hypotheses evaluated per side | 834,540 | 631,218 |
 | Generator runtime per side (Python) | ~7 s | ~5 s |
@@ -408,8 +421,8 @@ for t in firing bars (ascending):
 ### 5.5 Delay policy and filters
 
 `AcceptanceFilter::passes(trades, winPct, maxCL)` with `threshold = 100·Pf/(Pf + T/S)`.
-`PalCompatibleDelayPolicy`: scan d = 0..maxDelay, keep first passing, replace only on strictly higher
-win %.
+`PalCompatibleDelayPolicy`: the maximum win % among passing delays, ties to the smallest delay (scan
+d = 0..maxDelay, keep the first passing, replace only on a strictly higher win %).
 
 ### 5.6 Outputs
 
