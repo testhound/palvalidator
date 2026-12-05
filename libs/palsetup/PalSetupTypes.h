@@ -152,6 +152,33 @@ private:
 };
 
 /**
+ * @brief A split date from the command line: YYYYMMDD, or YYYYMMDDTHHMMSS (intraday only).
+ */
+struct SplitBound {
+    std::string text;                      ///< as given
+    boost::posix_time::ptime time;         ///< the date at 00:00, or the date-time
+    bool hasTimeOfDay = false;             ///< given as a date-time
+};
+
+/**
+ * @brief How the bars after the clean start are split (DESIGN.md 9.1, step 9c).
+ *
+ * Without inSampleEnd the split is by percentage (today's behaviour), from inSampleStart if given.
+ * With inSampleEnd it is by date; with outOfSampleEnd everything after it is the reserve, otherwise
+ * the reserved percentage applies.
+ */
+struct SplitSpecification {
+    std::optional<SplitBound> inSampleStart;     ///< snapped to the first bar on or after it
+    std::optional<SplitBound> inSampleEnd;       ///< snapped to the last bar on or before it
+    std::optional<SplitBound> outOfSampleEnd;    ///< snapped to the last bar on or before it
+    double reservedPercent = 0.0;                ///< date split without outOfSampleEnd: the reserve asked for
+    std::size_t minInSampleBars = 1000;          ///< shorter periods only warn
+    std::size_t minOutOfSampleBars = 250;
+
+    bool byDate() const { return inSampleEnd.has_value(); }
+};
+
+/**
  * @brief Complete setup configuration
  */
 class SetupConfiguration {
@@ -200,6 +227,12 @@ public:
     const std::string& getHistoricDataFileName() const { return historicDataFileName_; }
     const Num& getSecurityTick() const { return securityTick_; }
     bool isStatsOnlyMode() const { return statsOnlyMode_; }
+    const SplitSpecification& getSplitSpecification() const { return splitSpecification_; }
+    void setSplitSpecification(const SplitSpecification& spec) { splitSpecification_ = spec; }
+    /// For a date split: the shares the dates gave (printed and written where the percentages were).
+    void setSplitPercents(double inSample, double outOfSample, double reserved) {
+        insamplePercent_ = inSample; outOfSamplePercent_ = outOfSample; reservedPercent_ = reserved;
+    }
     
     // Validation
     bool validatePercentages() const;
@@ -219,6 +252,7 @@ private:
     double reservedPercent_;
     int holdingPeriod_;
     bool statsOnlyMode_;
+    SplitSpecification splitSpecification_;
 };
 
 /**

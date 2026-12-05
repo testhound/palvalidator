@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PalSetupTypes.h"
+#include "SplitPlan.h"
 #include <string>
 #include <vector>
 
@@ -42,7 +43,7 @@ public:
      */
     void displaySetupSummary(const SetupConfiguration& config,
                             const mkc_timeseries::OHLCTimeSeries<Num>& timeSeries,
-                            size_t cleanStartIndex = 0);
+                            const SplitPlan& plan);
     
     /**
      * @brief Display statistics only without writing files
@@ -78,6 +79,7 @@ private:
     bool indicatorMode_;
     bool statsOnlyMode_;
     std::vector<std::string> positionalArgs_;
+    SplitSpecification splitSpecification_;
 };
 
 } // namespace mkc_palsetup

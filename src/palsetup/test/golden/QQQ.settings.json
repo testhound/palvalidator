@@ -28,6 +28,12 @@
     "inSamplePercent": 60.0,
     "outOfSamplePercent": 30.0,
     "reservedPercent": 10.0,
+    "inSampleStart": null,
+    "minInSampleBars": 1000,
+    "minOutOfSampleBars": 250,
+    "warnings": [
+      "In-sample period has 540 bars, fewer than the minimum 1000 (--min-is-bars)"
+    ],
     "inSample": {
       "bars": 540,
       "first": "20210827",

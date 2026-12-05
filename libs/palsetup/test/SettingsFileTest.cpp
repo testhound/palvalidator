@@ -51,6 +51,7 @@ namespace
     SetupConfiguration config;
     std::shared_ptr<mkc_timeseries::OHLCTimeSeries<Num>> series;
     CleanStartSelection selection;
+    SplitPlan plan;
     SplitTimeSeriesData split;
     SplitDates dates;
     CombinedStatisticsResults stats;
@@ -64,12 +65,13 @@ namespace
                                            config.getSecurityTick(), config.getTimeFrame(),
                                            config.getTickerSymbol());
     CleanStartSelection selection = selectCleanStart(config, *series);
-    SplitTimeSeriesData split = processor.splitTimeSeries(*series, selection.cleanStart, config);
+    SplitPlan plan = planSplit(*series, selection.cleanStart.getStartIndex(), config);
+    SplitTimeSeriesData split = processor.splitTimeSeries(*series, plan, config);
     SplitDates dates = describeSplit(split, config.getTimeFrameStr() == "Intraday");
     StatisticsCalculator calculator;
     CombinedStatisticsResults stats =
       calculator.calculateSeparateStopAndTarget(split.getInSample(), config.getHoldingPeriod());
-    return Run{config, series, selection, split, dates, stats};
+    return Run{config, series, selection, plan, split, dates, stats};
   }
 
   // The settings file and the config CSV must hold the same dates.
@@ -77,7 +79,7 @@ namespace
   {
     const fs::path settingsFile =
       writeSetupSettingsFile(dir, SetupRunRecord{"palsetup", run.config, *run.series, run.selection,
-                                                 run.dates, run.stats});
+                                                 run.dates, run.stats, run.plan});
     rapidjson::Document doc;
     doc.Parse(readFile(settingsFile).c_str());
     REQUIRE_FALSE(doc.HasParseError());

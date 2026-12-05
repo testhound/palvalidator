@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PalSetupTypes.h"
+#include "SplitPlan.h"
 #include "TimeSeriesCsvReader.h"
 #include "TimeSeries.h"
 #include <memory>
@@ -41,7 +42,7 @@ public:
      */
     SplitTimeSeriesData splitTimeSeries(
         const mkc_timeseries::OHLCTimeSeries<Num>& series,
-        const CleanStartResult& cleanStart,
+        const SplitPlan& plan,
         const SetupConfiguration& config);
     
     /**
@@ -56,11 +57,6 @@ private:
      * @brief Validate time series data for common issues
      */
     void validateTimeSeries(const mkc_timeseries::OHLCTimeSeries<Num>& series);
-    
-    /**
-     * @brief Calculate split size based on total size and percentage
-     */
-    size_t calculateSplitSize(size_t totalSize, double percentage);
 };
 
 } // namespace mkc_palsetup

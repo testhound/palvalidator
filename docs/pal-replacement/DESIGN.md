@@ -768,6 +768,12 @@ changes.
   dependency). The threshold is `profitabilityThreshold()`, which the details file now also uses
   (same expression, same text). `BootStrapIndicators.h` gained `...StopAndTargetDetailed()` variants
   returning the block length and seed; the existing functions call them and return the same values.
-- 9c: date-based split.
+- 9c: date-based split. Done (options in `libs/palsetup/README.md`). One `SplitPlan` drives the
+  split, the setup summary and the settings file. Percent-split output files are byte-identical; the
+  only changes are the short-period warning lines in stdout and four added settings fields. Choices
+  made: the percent split stays interactive (no `--is-percent`); `--oos-end` requires `--is-end`;
+  `--is-start` also works with a percent split; the warnings apply to both methods; empty periods are
+  errors in a date split only (a percent split behaves as before); the setup summary prints dates
+  without times, as before, also for intraday (the settings file and config CSV have the times).
 - 9d: `palsearch` uses the library.
 - 9e: threshold unification in validation (with the before/after palvalidator comparison).

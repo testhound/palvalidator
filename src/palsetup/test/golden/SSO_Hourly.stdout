@@ -14,6 +14,8 @@ Data Split: 70% / 30% / 0%
   Out-of-Sample: 2012-05-10 to 2012-05-22 (54 entries)
 Holding Period: 2
 =========================
+[Warning] In-sample period has 125 bars, fewer than the minimum 1000 (--min-is-bars)
+[Warning] Out-of-sample period has 54 bars, fewer than the minimum 250 (--min-oos-bars)
 
 [Diagnostic] Edge Estimator Zero Spreads:
   Total spreads calculated: 53

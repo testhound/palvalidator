@@ -20,17 +20,21 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 status=0
 
-# name | data file | file type | answers (ticker, timeframe, [minutes], IS%, OOS%, reserved%, holding)
+# name | data file | file type | answers | options
+# answers: ticker, timeframe, [minutes], IS%, OOS%, reserved% (a date split asks only for the reserve,
+# and not at all with --oos-end), holding period
 cases=(
-  "QQQ|QQQ.txt|5|\n\n60\n30\n10\n\n"
-  "SSO_Hourly|SSO_Hourly.txt|3|\nI\n60\n70\n30\n0\n2\n"
+  "QQQ|QQQ.txt|5|\n\n60\n30\n10\n\n|"
+  "SSO_Hourly|SSO_Hourly.txt|3|\nI\n60\n70\n30\n0\n2\n|"
+  "QQQ_dates|QQQ.txt|5|\n\n\n|--is-start 20211001 --is-end 20231231 --oos-end 20241231 --min-is-bars 500"
+  "SSO_Hourly_dates|SSO_Hourly.txt|3|\nI\n60\n20\n2\n|--is-end 20120507T150000 --min-is-bars 100 --min-oos-bars 50"
 )
 
 for c in "${cases[@]}"; do
-  IFS='|' read -r name file type answers <<< "$c"
+  IFS='|' read -r name file type answers options <<< "$c"
   dir="$work/$name"
   mkdir -p "$dir"
-  if ! (cd "$dir" && printf "$answers" | "$bin" "$data/$file" "$type" > stdout.txt 2>&1); then
+  if ! (cd "$dir" && printf "$answers" | "$bin" $options "$data/$file" "$type" > stdout.txt 2>&1); then
     echo "FAIL $name: palsetup exited with an error"; sed 's/^/  /' "$dir/stdout.txt" | tail -20
     status=1; continue
   fi

@@ -7,6 +7,7 @@
 #include "CleanStartSelection.h"
 #include "PalSetupTypes.h"
 #include "SplitDates.h"
+#include "SplitPlan.h"
 #include <filesystem>
 #include <string>
 
@@ -24,6 +25,7 @@ struct SetupRunRecord
     const CleanStartSelection& cleanStart;
     const SplitDates& split;
     const CombinedStatisticsResults& stats;
+    const SplitPlan& plan;
 };
 
 /// The settings as JSON text (2-space indented, ends with a newline).

@@ -15,6 +15,7 @@
 #include "BidAskAnalyzer.h"
 #include "SplitDates.h"
 #include "SettingsFile.h"
+#include "SplitPlan.h"
 
 // Library includes
 #include "SecurityAttributesFactory.h"
@@ -37,13 +38,6 @@ int main(int argc, char** argv)
     // 2. Parse command line and collect user input to build configuration
     auto config = ui.parseCommandLineArgs(argc, argv);
         
-    // 3. Create directory structure (only if not in stats-only mode)
-    DirectoryPaths paths(fs::path(), fs::path(), fs::path(), fs::path(), fs::path(), {}, {});
-    if (!config.isStatsOnlyMode()) {
-      paths = dirManager.createDirectoryStructure(config);
-    }
-        
-
     auto timeSeries = tsProcessor.loadTimeSeries(config.getFileType(),
     config.getHistoricDataFileName(),
     config.getSecurityTick(),
@@ -75,12 +69,26 @@ int main(int argc, char** argv)
 	  std::cout << "[Tick] inferred from data: " << cleanStart.getTick() << std::endl;
       }
         
-    // Display setup summary now that we have the cleanStart index so the
-    // displayed date ranges match the actual splitting logic.
-    ui.displaySetupSummary(config, *timeSeries, cleanStart.getStartIndex());
+    // 7. Plan the split (percentages or dates; errors stop here, before any directory is made),
+    // show it, and split. The summary, the split and the settings file all use this plan.
+    const SplitPlan plan = planSplit(*timeSeries, cleanStart.getStartIndex(), config);
+    if (config.getSplitSpecification().byDate()) {
+      const double usable = static_cast<double>(plan.usableBars());
+      config.setSplitPercents(100.0 * plan.inSampleBars() / usable,
+                              100.0 * plan.outOfSampleBars() / usable,
+                              100.0 * plan.reservedBars() / usable);
+    }
+    ui.displaySetupSummary(config, *timeSeries, plan);
+    for (const auto& warning : plan.warnings)
+      std::cout << "[Warning] " << warning << std::endl;
 
-    // 7. Split time series into in-sample, out-of-sample, and reserved
-    auto splitData = tsProcessor.splitTimeSeries(*timeSeries, cleanStart, config);
+    auto splitData = tsProcessor.splitTimeSeries(*timeSeries, plan, config);
+
+    // Create directory structure (only if not in stats-only mode)
+    DirectoryPaths paths(fs::path(), fs::path(), fs::path(), fs::path(), fs::path(), {}, {});
+    if (!config.isStatsOnlyMode()) {
+      paths = dirManager.createDirectoryStructure(config);
+    }
         
     // Branch based on mode
     if (config.isStatsOnlyMode())
@@ -112,7 +120,7 @@ int main(int argc, char** argv)
 	fileOps.writeValidationFiles(paths, splitData, config, *timeSeries, splitDates);
 	fileOps.writeSeparateDetailsFile(paths.getValDir(), config, combinedStats, cleanStart, splitData, spreadAnalysis);
 	writeSetupSettingsFile(paths.getValDir(),
-			       SetupRunRecord{"palsetup", config, *timeSeries, selection, splitDates, combinedStats});
+			       SetupRunRecord{"palsetup", config, *timeSeries, selection, splitDates, combinedStats, plan});
             
 	// 11. Display final results
 	std::cout << "In-sample% = " << config.getInsamplePercent() << "%\n";

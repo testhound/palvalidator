@@ -173,12 +173,35 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     text(w, "tickSource", run.cleanStart.knownTick ? "SecurityAttributes_or_CLI" : "Inferred");
     w.EndObject();
 
+    // The split as asked for, then the periods it gave.
+    const SplitSpecification& spec = config.getSplitSpecification();
+    auto bound = [&](const char* name, const std::optional<SplitBound>& b) {
+        key(w, name);
+        if (b) w.String(b->text.c_str()); else w.Null();
+    };
     key(w, "split");
     w.StartObject();
-    text(w, "method", "percent");
-    key(w, "inSamplePercent");     w.Double(config.getInsamplePercent());
-    key(w, "outOfSamplePercent");  w.Double(config.getOutOfSamplePercent());
-    key(w, "reservedPercent");     w.Double(config.getReservedPercent());
+    if (!spec.byDate()) {
+        text(w, "method", "percent");
+        key(w, "inSamplePercent");     w.Double(config.getInsamplePercent());
+        key(w, "outOfSamplePercent");  w.Double(config.getOutOfSamplePercent());
+        key(w, "reservedPercent");     w.Double(config.getReservedPercent());
+    } else {
+        text(w, "method", "date");
+        bound("inSampleEnd", spec.inSampleEnd);
+        bound("outOfSampleEnd", spec.outOfSampleEnd);
+        if (!spec.outOfSampleEnd) {
+            key(w, "reservedPercent");  w.Double(spec.reservedPercent);
+        }
+    }
+    bound("inSampleStart", spec.inSampleStart);
+    key(w, "minInSampleBars");     w.Uint64(spec.minInSampleBars);
+    key(w, "minOutOfSampleBars");  w.Uint64(spec.minOutOfSampleBars);
+    key(w, "warnings");
+    w.StartArray();
+    for (const auto& warning : run.plan.warnings)
+        w.String(warning.c_str());
+    w.EndArray();
     period(w, "inSample", run.split.inSample, intraday);
     period(w, "outOfSample", run.split.outOfSample, intraday);
     period(w, "reserved", run.split.reserved, intraday);

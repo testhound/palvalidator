@@ -133,38 +133,25 @@ std::shared_ptr<OHLCTimeSeries<Num>> TimeSeriesProcessor::loadTimeSeries(
 
 SplitTimeSeriesData TimeSeriesProcessor::splitTimeSeries(
     const OHLCTimeSeries<Num>& series,
-    const CleanStartResult& cleanStart,
+    const SplitPlan& plan,
     const SetupConfiguration& config) {
 
     // Create split data container
     SplitTimeSeriesData splitData(series.getTimeFrame(), series.getVolumeUnits());
 
-    // Calculate sizes based on clean start
-    size_t totalSize = series.getNumEntries();
-    size_t cleanStartIndex = cleanStart.isFound() ? cleanStart.getStartIndex() : 0;
-    size_t usableSize = (cleanStartIndex < totalSize) ? (totalSize - cleanStartIndex) : 0;
-
-    size_t insampleSize = calculateSplitSize(usableSize, config.getInsamplePercent());
-    size_t reservedSize = calculateSplitSize(usableSize, config.getReservedPercent());
-    size_t oosSize = (usableSize > (insampleSize + reservedSize)) ?
-                     (usableSize - insampleSize - reservedSize) : 0;
-
-    // Split the data
+    // Bars before the in-sample start (the clean start, unless --is-start) are skipped.
     size_t globalIdx = 0;
-    size_t usedIdx = 0;
-
     for (auto it = series.beginSortedAccess(); it != series.endSortedAccess(); ++it, ++globalIdx) {
-        if (globalIdx < cleanStartIndex) continue; // skip early distorted data
+        if (globalIdx < plan.inSampleFirst) continue;
 
         const auto& entry = *it;
-        if (usedIdx < insampleSize) {
+        if (globalIdx < plan.inSampleEnd) {
             splitData.getInSample().addEntry(entry);
-        } else if (usedIdx < insampleSize + oosSize) {
+        } else if (globalIdx < plan.outOfSampleEnd) {
             splitData.getOutOfSample().addEntry(entry);
         } else {
             splitData.getReserved().addEntry(entry);
         }
-        ++usedIdx;
     }
 
     // Calculate indicators if in indicator mode
@@ -195,10 +182,6 @@ void TimeSeriesProcessor::validateTimeSeries(const OHLCTimeSeries<Num>& series) 
     }
 
     // Additional validation could be added here
-}
-
-size_t TimeSeriesProcessor::calculateSplitSize(size_t totalSize, double percentage) {
-    return static_cast<size_t>(totalSize * (percentage / 100.0));
 }
 
 } // namespace mkc_palsetup

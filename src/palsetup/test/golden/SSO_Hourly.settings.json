@@ -29,6 +29,13 @@
     "inSamplePercent": 70.0,
     "outOfSamplePercent": 30.0,
     "reservedPercent": 0.0,
+    "inSampleStart": null,
+    "minInSampleBars": 1000,
+    "minOutOfSampleBars": 250,
+    "warnings": [
+      "In-sample period has 125 bars, fewer than the minimum 1000 (--min-is-bars)",
+      "Out-of-sample period has 54 bars, fewer than the minimum 250 (--min-oos-bars)"
+    ],
     "inSample": {
       "bars": 125,
       "first": "20120417T090000",

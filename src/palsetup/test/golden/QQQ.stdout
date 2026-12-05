@@ -15,6 +15,7 @@ Data Split: 60% / 30% / 10%
   Reserved:      2024-11-18 to 2025-03-31 (90 entries)
 Holding Period: 1
 =========================
+[Warning] In-sample period has 540 bars, fewer than the minimum 1000 (--min-is-bars)
 
 [Diagnostic] Edge Estimator Zero Spreads:
   Total spreads calculated: 270
