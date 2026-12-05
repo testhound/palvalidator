@@ -1,0 +1,656 @@
+# Price Action Lab Replacement — Requirements and Design
+
+Status: draft for implementation with Claude Code  
+Owner: Michael Collison  
+Scope: `palvalidator` repository
+
+---
+
+## 1. Purpose
+
+Replace the legacy Windows program **Price Action Lab (PAL)** with a pattern-discovery engine inside
+`palvalidator`, so that one Linux program both **discovers** and **validates** price-action strategies.
+
+PAL is closed source, slow, Windows-only and no longer maintained. Its behaviour has been
+reverse-engineered from its exports and **verified against real data** (Section 3). The new engine must:
+
+1. Reproduce PAL's search closely enough that its output can be checked against PAL exports
+   (same pattern grammar, same trade simulation, same acceptance filters).
+2. Produce **PAL's text export format**, so the existing `palvalidator` workflow and tests keep working.
+3. For production, also produce the **in-memory intermediate representation** that `palvalidator`
+   already consumes: the list of pattern ASTs produced today by the `libs/priceactionlab` parser,
+   one entry per strategy.
+4. Be fast, deterministic and parallel.
+5. Report the **true number of hypotheses tested**, so the multiple-testing corrections in
+   `libs/statistics` can account for the full search rather than only the surviving patterns.
+
+`libs/pasearchalgo` is legacy code from an earlier attempt and must be ignored.
+
+---
+
+## 2. Background: current workflow
+
+```
+OHLC csv ──► palsetup ──► (long T/S, short T/S)
+   │                              │
+   └────────► Price Action Lab ◄──┘   (Windows; several instances run in parallel;
+                    │                  long and short searched separately)
+                    ▼
+           PAL text export (thousands of patterns)
+                    ▼
+        palvalidator: parse → AST list → backtest → statistical validation → survivors
+                    ▼
+        palcodegen: survivors → EasyLanguage / QuantConnect / TradingBlox / WealthLab
+```
+
+`palsetup` computes the profit target and stop loss for each side with
+`ComputeBootStrappedLongStopAndTarget()` / `ComputeBootStrappedShortStopAndTarget()`
+(`libs/timeseries/BootStrapIndicators.h`). These values are **inputs** to the search: together they set
+the minimum profitability a pattern must reach (Section 3.7). As of the
+`fix/palsetup-bootstrap-reproducibility` branch they are deterministic for a given input file.
+
+Target state:
+
+```
+OHLC csv ──► palsetup ──► T/S ──► discovery engine ──┬──► PAL text export (testing / comparison)
+                                                     └──► AST list ──► palvalidator (production)
+```
+
+---
+
+## 3. Verified PAL behaviour (normative)
+
+Everything in this section was measured on two fixtures (Section 7) and checked against the PAL
+manual's workspace documentation:
+
+- **DIA**: 4,303 daily bars (2000-01-10 to 2017-02-15), PAL export of **12,060 patterns**.
+- **UNG**: 2,761 daily bars (2007-05-16 to 2018-05-02), PAL export of **6,240 patterns**.
+
+The Python reference implementation in `reference/` encodes these rules. Where a rule is a
+hypothesis rather than an exact match, the match rate is stated.
+
+### 3.1 Input data
+
+Plain text, no header, one bar per line: `YYYYMMDD,open,high,low,close`. PAL file names such as
+`DIA_IS.txt` are CSV despite the `.txt` extension. Prices are used exactly as given; do not round
+or clean them, because strict `>` comparisons are sensitive to equal values (Section 3.5).
+
+### 3.2 Pattern grammar
+
+A pattern is a **single strict total order (a chain)** over a set of price points:
+
+```
+IF  P1 > P2
+AND P2 > P3
+...
+AND Pk-1 > Pk
+THEN BUY|SELL NEXT BAR ON THE OPEN WITH <target> AND <stop>
+```
+
+- A **price point** is `(field, offset)` with field ∈ {OPEN, HIGH, LOW, CLOSE} and offset = bars ago
+  (0 = the signal bar).
+- The right-hand side of every condition is the left-hand side of the next one (verified on all
+  12,060 patterns). A pattern with k points has k−1 conditions.
+- Observed point counts are 4–10. Observed offsets are 0–13 (template offsets 0–8 plus delay 0–5).
+  The PAL manual describes the Deep search as "2–9 bar patterns".
+- No point appears twice in a pattern.
+
+Implied relations within a bar (H ≥ O, C ≥ L) are never violated by an exported chain, because
+every chain was read from real data (Section 3.4).
+
+### 3.3 Templates, search modes and the Index
+
+A **template** is the set of `(field, offset)` points of a pattern with the delay removed, so its
+smallest offset is 0. The ordering of the points is not part of the template.
+
+PAL has a fixed **catalog** of templates ("index groups" in the PAL manual). The catalog used in
+practice is PAL's **Deep** search (gold add-on), the union of four **search modes**. PAL writes the
+header field `Index` in one of **two numberings**, depending on how the search was run:
+
+| Mode | Groups (PAL manual) | Per-mode Index | Global Index | Pattern content | Recovered (24 exports) |
+|---|---|---|---|---|---|
+| Mixed | 172 | 1–172 | 1–172 | mixtures of O, H, L, C | 157 |
+| High Low | 153 | 1–153 | 173–325 | H and L of each bar | **153 (complete)** |
+| Open Close | 153 | 1–153 | 326–478 | O and C of each bar | 152 |
+| Close | 67 | 1–67 | 479–545 | closes only | 58 |
+| **Deep (total)** | **545** | | | | **520** |
+
+Most exports (DIA, UNG and 20 others) use per-mode numbering. GDX and TSM use the global numbering,
+one sequence over all 545 templates in the order Mixed, High Low, Open Close, Close. Verified: each of
+the 277 global Indexes above its mode's per-mode range has exactly the shape of (global Index − mode
+offset), with no exception. The catalog therefore stores the **per-mode Index**, and readers must accept
+both numberings (`build_catalog.canonical_index`). The engine's PAL-compatible writer emits per-mode
+numbering.
+
+Verified properties:
+- Within a mode, **each per-mode Index maps to exactly one shape**, across 24 exports and about
+  190,000 patterns: **0 conflicts**.
+- The mode of a pattern can be recognised from its fields: closes only → Close; H and L of every bar
+  → High Low; O and C of every bar → Open Close; anything else → Mixed.
+- **Five shapes are shared by two Indexes** (Close 5/24, 6/29, 8/31, 16/17; Mixed 31/169). PAL reports
+  the lower Index in 224 of 239 such patterns. The generator must not emit the same ranking twice;
+  report the lowest Index.
+- The still-missing Indexes are the same across all 24 exports (Mixed 110–119 and 156–160; Close 1,
+  9, 10, 14, 15, 20–23; Open Close 130). They are most likely templates with few points (e.g. Close 1 is
+  presumably the 3-point C0,C1,C2) that fire too often to ever reach the profitability threshold, so
+  they may never appear in any export. Their exact shapes are unknown.
+
+The recovered catalog is `reference/template_catalog.json` (keyed by mode and Index), built by
+`reference/build_catalog.py`, which merges any number of exports and reports conflicts.
+
+### 3.4 Pattern generation
+
+PAL generates candidates from the data itself:
+
+1. **Index Date window (PAL "Search Depth").** Only the most recent **500 bars** are used as Index
+   Dates (DIA: exactly the last 500 trading days; UNG: 490 distinct dates within the last 500). The PAL
+   manual describes Search Depth (default 500, minimum 250 recommended) as the number of recent bars in
+   which each reported pattern "must have at least one trade". The data shows the actual rule is an
+   **occurrence** of the ranking in the window, not a counted trade: 48 exported DIA long patterns have
+   no counted trade in the window. Search Depth must be configurable; the production default is the
+   entire in-sample history (Section 5.10), with 500 bars as the PAL-compatible setting.
+2. For each template and each bar `t` in the window, read the **ranking** of the template's points
+   on bar `t` (highest to lowest). That ranking is a candidate pattern. Every candidate therefore
+   occurred at least once.
+3. Evaluate the candidate over the **entire** history (not just the window) at each delay
+   d = 0..5 (Section 3.6); choose one delay (Section 3.8); keep it if it passes the filters
+   (Section 3.7).
+4. **One pattern per ranking.** No ranking appears twice in the export, and no ranking appears
+   with more than one delay (verified: 12,060 distinct rankings).
+5. **Index Date** in the export is the bar the ranking was read from. With the delay removed, the
+   ranking holds on its Index Date for 11,817 of 12,060 patterns; the other 243 involve equal
+   prices (Section 3.5). In the reference regeneration the Index Date equals the **latest**
+   occurrence of the ranking in the window for 98.7% / 98.3% (DIA long / short) and 93.1% / 94.1%
+   (UNG) of matched patterns.
+
+**Delay.** The delay is a pure backward shift: every offset is increased by d. Evaluating a delayed
+pattern at bar t is the same as evaluating the undelayed ranking at bar t − d. In an exported
+pattern, **d = smallest offset**. (Source: Harris, *Profitability and Systematic Trading*, ch. 7,
+confirmed by the data.)
+
+### 3.5 Ties (equal prices)
+
+DIA: 243 of 12,060 exported patterns, UNG: 490 of 6,240 (UNG prices are lower and coarser, so ties
+are more common) contain two points whose prices were **exactly equal** on the Index Date
+(e.g. C6 = C1 = 198.75 on 2017-01-13), yet PAL wrote them with `>`. PAL breaks ties in an order that
+could not be determined (both older-first and newer-first occur). Pattern **evaluation** uses strict
+`>`, so these patterns do not fire on their own Index Date.
+
+Requirements:
+- Evaluation: **strict `>`** always (verified: `>=` reproduces only 22% of patterns).
+- Generation, PAL-compatible mode: for a ranking containing ties, emit a candidate for **each**
+  ordering of the tied group(s) (2^k candidates for k tied pairs, rarely more than 1–2 pairs). The
+  result is a superset of PAL's choice.
+- Generation, default production mode: skip tie-containing rankings at that bar (the same ranking
+  is still generated from any tie-free occurrence in the window).
+
+### 3.6 Trade simulation (verified DIA 12,060 / 12,060 and UNG 6,240 / 6,240)
+
+For a signal on bar t (the full delayed pattern holds at t):
+
+1. **Entry** at `Open[t+1]`.
+2. Long: target = entry × (1 + T/100), stop = entry × (1 − S/100).
+   Short: target = entry × (1 − T/100), stop = entry × (1 + S/100).
+3. **Exits are checked from the entry bar onward**, using each bar's High and Low.
+   Long: stop hit if `Low ≤ stop`, target hit if `High ≥ target`; short mirrored.
+4. **Both hit on the same bar → loss.**
+5. A trade that has not exited by the last bar is **not counted**.
+6. **One position at a time, delay-aware.** A signal at bar t is taken only if the *undelayed*
+   formation bar `t − d` is **≥ the previous trade's exit bar**. For d = 0 a signal on the exit bar
+   itself is allowed (entry on the next open). This rule is essential: ordinary "skip signals while
+   in a position" logic reproduces only 89% of patterns, and the mismatch grows with delay.
+7. Statistics: `Trades` = counted trades; `PL` = % winners for a long pattern, `PS` = % winners for a
+   short pattern, the other field is printed as 100 minus it; `CL` = maximum consecutive losers.
+
+Gap handling at the open, strict vs non-strict exit comparisons, and float32 arithmetic were all
+tested and make no difference on DIA.
+
+Implementation note: the outcome of a signal at bar t (win/loss, exit bar) depends only on
+(side, T, S, t). Precompute it once per side as an `OutcomeTable` and reuse it for every pattern.
+
+### 3.7 Acceptance filters (PAL search parameters)
+
+PAL's workspace asks for these per search line; the observed exports agree with them:
+
+| Parameter | PAL behaviour | Source of the value | Evidence |
+|---|---|---|---|
+| Minimum profitability (long, short) | `win% ≥ threshold` per side | **palsetup**: `Pf / (Pf + T/S)` with Pf = 2, e.g. DIA long 72.04542098%, short 66.91972159%; UNG long 69.43621842%, short 69.94339072% | DIA long/short and UNG long: minimum exported win% sits just above the palsetup value. UNG short: 52 patterns are below it (minimum 69.23%), unexplained; the owner may have entered a different value |
+| Minimum profit factor | separate PAL setting | user setting, about 1.90–1.95 | With fixed exits PF = P/(1−P) × T/S, so the profitability threshold already implies PF ≥ 2; a PF setting below 2 does not bind |
+| Minimum trades | `Trades ≥ N` | user setting (8–10; PAL default 20) | Minimum observed: DIA 9, UNG 10 |
+| Maximum consecutive losers | `CL ≤ N` (PAL shows "< N+1") | user setting (4; PAL default 3) | Maximum observed: 4 in both |
+| Delay | on/off; range 1–N, N ≤ 25 (default 5) | user setting (5) | Delays 0–5 observed: delay 0 is always a candidate |
+| Search Depth | 500 bars | user setting | Section 3.4 |
+| Search type | Deep = Close + Mixed + High Low + Open Close | user setting | Section 3.3 |
+| Trade input | next bar's Open (Close entry also exists in PAL) | user setting | All exports use Open |
+
+All of these must be configurable. Harris's own worked example (T = 2%, S = 4%, "minimum profitability
+80% (min Profit factor = 2)") matches the profitability rule exactly.
+
+**palsetup integration.** The owner intends to fold palsetup into palvalidator, so that the target,
+stop and minimum profitability per side are computed by the existing `libs/timeseries` code
+(`ComputeBootStrappedLongStopAndTarget` / `ComputeBootStrappedShortStopAndTarget`, then
+`Pf / (Pf + T/S)`) and passed straight into the search configuration (Section 5.7). palsetup's output
+also includes the in-sample / out-of-sample split, which defines the data the search runs on.
+
+### 3.8 Delay selection (hypothesis)
+
+The PAL manual says that with delay on, "PAL will determine the best value for the delay to apply in
+each pattern discovered". Of the delays that pass the filters, PAL keeps one. The best rule found:
+
+> Scan d = 0, 1, …, N. Keep the first delay that passes. Replace it only with a later delay whose
+> win % is **strictly higher**.
+
+Match rate (same ranking and same delay, among recovered rankings): DIA 93.0% long / 96.2% short,
+UNG 88.8% long / 86.0% short (overall about 95% on DIA). Simpler rules match less (maximum win %;
+"delay 0 if it passes"). Cases exist where delay 0 passes and a later delay is clearly better, yet PAL
+kept delay 0, and vice versa, so no rule based only on the full-history statistics of each delay can be
+exact. Make the delay rule a pluggable policy.
+
+### 3.9 Export format
+
+```
+Code For Selected Patterns
+----------------------------------------------------------------------------------------------------------------------------------
+ 
+{File:DIA_IS.txt  Index:5  Index Date:20170215  PL:76.19%  PS:23.81%  Trades:42  CL:4}
+
+IF CLOSE OF 3 BARS AGO > CLOSE OF 4 DAYS AGO
+AND CLOSE OF 4 BARS AGO > CLOSE OF 5 BARS AGO
+...
+THEN BUY NEXT BAR ON THE OPEN WITH
+PROFIT TARGET AT ENTRY PRICE + 1.08202 %
+AND STOP LOSS AT ENTRY PRICE - 1.394308 %
+----------------------------------------------------------------------------------------------------------------------------------
+ 
+```
+
+- The traded side's percentage is printed with 2 decimals; the other side is 100 minus it with
+  trailing zeros trimmed (`PL:76.00%  PS:24%`, `PL:20%  PS:80.00%`).
+- PAL sometimes writes `DAYS AGO` instead of `BARS AGO`, even mid-chain. **Readers must accept both;
+  the writer should always emit `BARS AGO`.**
+- Short: `THEN SELL NEXT BAR ON THE OPEN WITH`, `PROFIT TARGET AT ENTRY PRICE - T %`,
+  `AND STOP LOSS AT ENTRY PRICE + S %`.
+- Target and stop are printed exactly as supplied.
+- Within each run's block of patterns, patterns are ordered by Index Date, newest first.
+- `reference/pal_ref.py:format_pattern` reproduces all 12,060 DIA blocks exactly (whitespace and
+  BARS/DAYS normalised).
+
+### 3.10 Evidence summary
+
+| Check | DIA | UNG |
+|---|---|---|
+| All patterns are single chains | 12,060 / 12,060 | 6,240 / 6,240 |
+| Trade simulation (Trades, win %, CL) | **12,060 / 12,060** | **6,240 / 6,240** |
+| Ranking holds on Index Date | 11,817 / 12,060 (rest are ties) | 5,750 / 6,240 (rest are ties) |
+| Export writer round-trip | 12,060 / 12,060 | – |
+| Catalog conflicts (mode, Index → shape) | 0 | 0 (also 0 across markets) |
+| Generator recovers PAL rankings — long | 6,208 / 6,243 (99.4%) | 1,828 / 1,853 (98.7%) |
+| — short | 4,506 / 4,529 (99.5%) | 4,266 / 4,387 (97.2%) |
+| Same ranking and same delay — long / short | 93.0% / 96.2% | 88.8% / 86.0% |
+| Generated but **not** in PAL export — long / short (share of generated) | 22.9% / 5.9% | 48.1% / 19.8% |
+| Hypotheses evaluated per side | 834,540 | 631,218 |
+| Generator runtime per side (Python) | ~7 s | ~5 s |
+
+UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
+
+---
+
+## 4. Requirements
+
+### 4.1 Functional
+
+- **F1 Inputs:** OHLC file (PAL format and the formats `libs/timeseries` already reads), template
+  catalog (JSON), per-side target/stop percentages (from palsetup or configuration), search
+  settings (Section 5.7).
+- **F2 Generation:** implement Section 3.4 for every catalog template, for long and short, in one run.
+- **F3 Simulation:** implement Section 3.6 exactly.
+- **F4 Filters:** implement Section 3.7 with configurable thresholds.
+- **F5 Delay policy:** implement Section 3.8 as the default `PalCompatible` policy; allow other
+  policies (e.g. `BestWinRate`, `ZeroOnly`, `AllPassing` for research).
+- **F6 Outputs:**
+  - (a) PAL text export (Section 3.9), loadable by the existing parser.
+  - (b) The in-memory AST list `palvalidator` consumes, built with the existing
+    `libs/priceactionlab` AST classes — the same structure the parser yields for the same text.
+  - (c) A run summary: hypotheses tested per side, per search mode and per delay; candidates; survivors;
+    runtime; seed/settings.
+- **F7 Multiple-testing count:** expose to `libs/statistics` the number of (ranking, delay) hypotheses
+  evaluated, the number of distinct rankings, and the number of **eligible** hypotheses (those with at
+  least `minTrades` occurrences, i.e. ones that could possibly pass). Section 5.10.
+- **F8 Catalog tooling:** load the catalog from JSON; provide the catalog builder that merges any
+  number of PAL exports and reports conflicts (port of `reference/build_catalog.py`, or keep the
+  Python script as a tool).
+- **F9 Compatibility mode:** a `--pal-compatible` switch enabling the tie-permutation behaviour of
+  Section 3.5, the PAL delay policy and the 500-bar candidate window, intended for regression against
+  PAL exports.
+- **F10 Candidate window:** configurable as bars, calendar duration, fraction of the in-sample period,
+  occurrence probability, or the entire in-sample history (Section 5.10).
+- **F11 Backtester agreement:** the existing `libs/backtesting` backtester must reproduce the search's
+  Trades, win % and CL for every discovered pattern on the same data (Section 6, test 10), subject to the
+  delay-blocking decision in Section 8.6.
+
+### 4.2 Non-functional
+
+- **N1 Determinism:** identical inputs and settings give byte-identical outputs regardless of thread
+  count. Order output by (Index Date desc, side, mode, Index, ranking) or another total order.
+- **N2 Performance:** a full two-sided DIA search (469 templates, 4,303 bars) should complete in well
+  under one second of CPU per side in C++; scale linearly with templates and bars; parallel over
+  templates via `libs/concurrency`.
+- **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons. Use the
+  project's `Decimal` type or `double` consistently; DIA showed no difference between float32 and
+  float64 for exits, but strict comparisons must use unmodified input values.
+- **N4 Testability:** every rule in Section 3 has a unit test; the golden DIA fixtures run in CI.
+- **N5 No dependency on `libs/pasearchalgo`.**
+
+---
+
+## 5. Design
+
+### 5.1 Placement in the repository
+
+Suggested (adjust to existing conventions after reading the code):
+
+```
+libs/patterndiscovery/            new library
+  TemplateCatalog.h/.cpp          JSON load, (mode, Index) → points
+  RankingSignature.h              per-bar ranking signatures for one template
+  OutcomeTable.h                  precomputed trade outcomes per (side, T, S)
+  PalTradeSimulator.h             delay-aware one-position simulation (3.6)
+  DelayPolicy.h                   PalCompatible, BestWinRate, ...
+  AcceptanceFilter.h              profitability rule, min trades, max CL
+  PatternDiscoveryEngine.h/.cpp   orchestration, parallel over templates
+  PalExportWriter.h/.cpp          text output (3.9)
+  AstBuilder.h/.cpp               ranking → priceactionlab AST
+  test/                           unit + golden tests
+src/paldiscovery/                 CLI (or a mode of src/palvalidator)
+tools/build_catalog.py            catalog builder (from reference/)
+```
+
+Before implementing, read `libs/priceactionlab` (parser, AST node types, how a pattern's
+description fields — file, index, index date, PL, PS, trades, CL — are stored) and
+`src/palvalidator` (how the parsed list is consumed), and build ASTs that are indistinguishable
+from parsed ones.
+
+### 5.2 Core algorithm: ranking signatures
+
+For one template with k points:
+
+1. Build an n × k matrix M with `M[t][j] = price(field_j, t − offset_j)`.
+2. For each bar, compute the **ranking** of the k values (argsort, highest first) and a **valid**
+   flag (t ≥ max offset and all k values distinct). Encode the ranking as a compact key
+   (k ≤ 10, so a permutation index fits in 22 bits, or pack 4 bits per position into a `uint64_t`).
+3. Group valid bars by key: `key → sorted vector of bars`. This single O(n·k log k) pass yields,
+   **for every pattern the template can produce, every bar on which it fires.** Two bars with the
+   same key satisfy exactly the same chain; a bar with ties satisfies no strict chain.
+4. Candidate keys = keys occurring on a valid bar in the Index Date window; Index Date = latest such
+   bar.
+5. For each candidate key and delay d: firing bars = group bars + d; simulate with the
+   `OutcomeTable`; apply filters; choose a delay with the `DelayPolicy`.
+
+Cost: one signature pass per template plus, per candidate, a walk over its firing bars (typically
+10–80). The `OutcomeTable` makes each trade O(1). No per-pattern scan of the full history and no
+per-bar AST evaluation is needed.
+
+### 5.3 OutcomeTable
+
+Per (side, T, S): arrays `outcome[t] ∈ {win, loss, unresolved}` and `exitBar[t]` for a signal at bar t
+(entry `Open[t+1]`), using the rules in 3.6 steps 1–5. Build cost O(n · average holding period). Shared
+read-only across threads.
+
+### 5.4 Simulation (3.6 step 6)
+
+```
+busy = −∞
+for t in firing bars (ascending):
+    if t − d < busy or outcome[t] == unresolved: continue
+    record outcome[t]; busy = exitBar[t]
+```
+
+### 5.5 Delay policy and filters
+
+`AcceptanceFilter::passes(trades, winPct, maxCL)` with `threshold = 100·Pf/(Pf + T/S)`.
+`PalCompatibleDelayPolicy`: scan d = 0..maxDelay, keep first passing, replace only on strictly higher
+win %.
+
+### 5.6 Outputs
+
+- `PalExportWriter` writes Section 3.9 exactly.
+- `AstBuilder` converts (template, ranking, delay, side, T, S, stats) into the existing AST types: a
+  chain of greater-than comparisons joined by AND, entry on next open, percent target and stop, and
+  the description fields (file name, Index, Index Date, PL, PS, Trades, CL).
+- Both outputs come from the same internal `DiscoveredPattern` record, so they cannot disagree.
+  A test parses the text output with the existing parser and checks it equals the built AST list.
+
+### 5.7 Configuration
+
+| Setting | Default | Notes |
+|---|---|---|
+| `candidateWindow` | entire in-sample (production); 500 bars (PAL-compatible) | Section 5.10 |
+| `delayEnabled`, `maxDelay` | true, 5 | PAL allows 1–25 |
+| `minProfitabilityLong`, `minProfitabilityShort` | from palsetup | `Pf/(Pf+T/S)`, Pf = 2 |
+| `targetLong`, `stopLong`, `targetShort`, `stopShort` | from palsetup | percent of entry |
+| `minProfitFactor` | 0 (off) | PAL setting; non-binding when ≤ 2 |
+| `minTrades` | 9 | owner uses 8–10 |
+| `maxConsecutiveLosers` | 4 | |
+| `searchModes` | Close, Mixed, HighLow, OpenClose | PAL Deep search |
+| `delayPolicy` | PalCompatible | |
+| `tieMode` | Skip (production) / Permute (PAL-compatible) | 3.5 |
+| `catalog` | path to JSON | |
+| `threads` | hardware | output must not depend on it; 1 when called inside an outer parallel loop (5.9) |
+| `delayBlockingRule` | PalFormationBar | Section 8.6 |
+
+The search configuration should be one struct, filled by the palsetup code in production and from a
+config file or command line in testing.
+
+### 5.8 Multiple-testing integration
+
+The engine returns, per side, the number of (ranking, delay) hypotheses evaluated and the number of
+distinct rankings. DIA reference (500-bar window): 834,540 hypotheses per side (139,090 rankings × 6 delays), of which
+149,236 are eligible (≥ 9 occurrences). Pass these to the multiple-testing procedures in
+`libs/statistics` instead of the survivor count; the eligible count is the recommended basis. Permutation
+tests (Masters, Romano-Wolf) should, where feasible, rerun the **whole search** on each permuted
+series, which this engine's speed makes practical.
+
+### 5.9 Concurrency
+
+**Unit of work: one template.** The 545 templates are independent: each needs one ranking-signature pass
+over the data followed by evaluation of its candidates. Search modes are **not** the unit of
+parallelism: they are badly unbalanced (Close 67 templates, Mixed 172), so one thread per mode would
+leave cores idle and cap parallelism at four.
+
+- Submit templates to the `libs/concurrency` thread pool in small chunks (dynamic scheduling), so uneven
+  template costs balance out.
+- **Both sides inside one task.** The signature pass is independent of side; compute it once per template
+  and evaluate long and short from the same grouping. The two `OutcomeTable`s (one per side) are built
+  once before the search and shared read-only.
+- **Determinism.** Each task returns its own result list. Results are merged after all tasks finish and
+  sorted into the total order of N1. Cross-template de-duplication (templates sharing a shape, Section 3.3)
+  happens during the merge in (mode, Index) order, so the lowest Index wins regardless of which thread
+  finished first.
+- **Search modes** remain a configuration option (`searchModes`, default all four) for PAL comparison,
+  research and debugging; they only filter the template list.
+
+**Two levels, never nested.** A single search of DIA or UNG should take well under a second in C++, so
+parallelism inside one search matters little. The heavy workload is the permutation testing in
+`libs/statistics`, which reruns the whole search on hundreds or thousands of permuted series. The engine
+must support both:
+1. **Inner parallelism** (threads over templates) for a single search.
+2. **Single-threaded mode** for use inside an **outer** parallel loop over permuted series (one series per
+   task). This gives near-linear scaling without nested thread pools.
+
+### 5.10 Candidate window (Search Depth)
+
+The window decides **which rankings become candidates**: a ranking is a candidate only if it occurs in
+the window. It has **no effect on evaluation**, which always uses the entire in-sample history.
+
+PAL's 500-bar default has no stated rationale and is daily-bar specific (about two years). The owner is
+sceptical of it: a two-year bull market, for example, may hide short-side setups. Measured on DIA
+(reference generator, `--window`):
+
+| Window | Hypotheses (long) | Eligible (≥ 9 occurrences) | Passing long | Passing short |
+|---|---|---|---|---|
+| 500 bars (PAL) | 834,540 | 149,236 | 8,050 | 4,788 |
+| 1,000 bars | 1,368,300 | – | 9,737 | 5,747 |
+| 2,000 bars | 2,301,240 | – | 10,143 | 6,028 |
+| Entire in-sample (4,303) | 4,004,382 | 175,690 | **10,162** | **6,044** |
+
+Findings:
+- The 500-bar window drops about **21% of patterns that pass**, on both sides (DIA's last 500 bars were a
+  mostly rising market, yet the short side lost the same share).
+- Raw hypotheses grow 4.8× from 500 bars to the whole history, but **eligible** hypotheses grow only 18%:
+  most extra candidates are rare rankings that cannot reach the minimum trade count. Using the eligible
+  count for multiple-testing corrections makes a full-history search cheap in statistical terms as well
+  as in runtime.
+
+Configuration options (F10):
+
+| Form | Meaning |
+|---|---|
+| `bars: N` | last N bars (PAL: 500) |
+| `duration: 2y` | calendar duration converted to bars for the data's time frame (≈ 104 weekly, ≈ 3,250 hourly bars for 2 years) |
+| `fraction: 0.12` | last fraction of the in-sample period (500 bars = 11.6% of DIA, 18% of UNG) |
+| `occurrenceProbability: p` | `W = −N·ln(1 − p) / minTrades`: the window in which a pattern firing exactly `minTrades` times in N in-sample bars occurs at least once with probability p. 500 bars on DIA corresponds to p ≈ 0.65; the same p gives ≈ 290 bars for UNG. Works across time frames |
+| `full` | entire in-sample history |
+
+Defaults: **`full`** in production; **`bars: 500`** in PAL-compatible mode (acceptance tests 6 and 7).
+
+**Follow-on study (Section 8.7):** choose the production setting empirically by out-of-sample survival.
+
+---
+
+## 6. Verification and acceptance
+
+Tests in order of dependency. Fixtures in Section 7.
+
+1. **Parser compatibility:** the existing `priceactionlab` parser reads every block of the DIA export
+   (including `DAYS AGO`).
+2. **Simulator (exact):** for every pattern in both exports, the C++ simulator reproduces Trades,
+   win % and CL — **DIA 12,060 / 12,060 and UNG 6,240 / 6,240 required.** This is the most important
+   test.
+3. **Index Date check:** with the delay removed, each ranking holds on its Index Date for all patterns
+   except those with ties (expected DIA 11,817 / 12,060, UNG 5,750 / 6,240).
+4. **Writer round-trip:** writing each parsed pattern reproduces its export block (12,060 / 12,060,
+   BARS/DAYS normalised).
+5. **AST equivalence:** text → parser → AST list equals `AstBuilder` output for the same patterns.
+6. **Generator vs reference:** for DIA, both sides, the C++ engine produces **exactly** the same
+   patterns as `reference/regen.py` (same rankings, delays, Index Dates, stats). Cross-implementation
+   equality is required even where PAL itself differs.
+7. **Generator vs PAL (tracked, not exact):** report recall of PAL rankings and same-delay rate on both
+   fixtures (reference values in Section 3.10). Recall must stay at or above the reference values
+   (DIA ≥ 99.4% / 99.5%, UNG ≥ 98.7% / 97.2%), with identical Trades, win % and CL for every recovered
+   ranking. Extra patterns are expected (Section 8.2).
+8. **Determinism:** identical output across runs and thread counts.
+9. **Performance:** benchmark the full DIA search; record runtime. Verify single-threaded mode and
+   inner-parallel mode give identical output.
+10. **Backtester agreement:** run every discovered pattern through the existing `libs/backtesting`
+    backtester on the same in-sample data and T/S (no commissions or slippage). Trades, win % and CL must
+    equal the search's values for all patterns. This test depends on the decision in Section 8.6: with
+    `PalFormationBar` blocking implemented in the backtester, agreement must be exact; without it,
+    differences are expected only for delayed patterns and must be reported.
+
+---
+
+## 7. Fixtures and reference material
+
+| File | Purpose |
+|---|---|
+| `fixtures/DIA_IS.txt` | DIA in-sample daily OHLC, 4,303 bars, 2000-01-10 → 2017-02-15 |
+| `fixtures/DIA_IR_1_1_Delay5.txt` | PAL export, 12,060 patterns (long T/S 1.08202/1.394308; short T/S 1.197429/1.211169; plus 1,288 short patterns exported by mistake with the long T/S, Section 8.3) |
+| `fixtures/DIA_palsetup.txt` | palsetup output for DIA (profitability thresholds, T/S) |
+| `fixtures/UNG_IS.txt` | UNG in-sample daily OHLC, 2,761 bars, 2007-05-16 → 2018-05-02 |
+| `fixtures/UNG_Patterns_1_1_Delay5.txt` | PAL export, 6,240 patterns (long T/S 2.9257312/3.323406; short T/S 2.9244484/3.4026765) |
+| `fixtures/UNG_palsetup.txt` | palsetup output for UNG |
+| `reference/pal_ref.py` | Reference implementation: loader, parser, writer, simulator, `OutcomeTable`, signature generator, delay policy, filters |
+| `reference/verify_export.py` | `python3 verify_export.py DATA EXPORT` → checks 2 and 3 of Section 6 |
+| `reference/regen.py` | `python3 regen.py DATA EXPORT CATALOG SIDE T S [--min-trades N --max-cl N --pf X --window N --max-delay N --out FILE]` → runs the reference generator and compares with PAL |
+| `reference/build_catalog.py` | `python3 build_catalog.py CATALOG.json NEW_EXPORT_OR_DIR...` → **additive** (a directory means every `*.txt` in it; non-export files are skipped): merges new exports into an existing catalog, skips exports already included, converts global Index numbers to per-mode, reports per-mode coverage; on any conflict it writes nothing and exits 1. `--rebuild` starts from scratch |
+| `reference/template_catalog.json` | Catalog recovered from 24 exports (520 of 545 templates, 0 conflicts), per-mode Index numbering |
+
+The reference code is the executable specification. Where this document and the reference code
+disagree, the reference code reflects what was measured; raise the discrepancy rather than guessing.
+
+---
+
+## 8. Open questions and known gaps
+
+### 8.1 Catalog completeness
+520 of PAL's 545 Deep templates are recovered from 24 exports (Section 3.3). Run `build_catalog.py` over all available
+exports (dozens of ETFs, stocks and commodity ETFs) to fill gaps. Some missing Indexes may never appear
+in any export (Section 3.3); if a complete catalog matters, it would have to come from PAL itself (for
+example, a PAL run with very loose filters on one market so that every template produces output).
+
+### 8.2 Patterns PAL did not export, and delay mismatches
+The reference generator recovers 97–99.5% of PAL's rankings with identical statistics, but also finds
+patterns that satisfy every known rule and are not in the export: DIA 22.9% / 5.9% (long / short),
+UNG 48.1% / 19.8%. This is not related to which side has more patterns. Ruled out by testing:
+- run splitting across PAL instances (owner runs one instance per side with all four modes);
+- requiring a counted trade, rather than an occurrence, in the last 500 bars;
+- a profit-factor filter on actual fills (including gap-through exits);
+- duplicate trade sets (exported and unexported patterns do not share trade sets);
+- Index Date age, delay, template or mode (extras are spread evenly).
+
+Separately, 4–14% of delay choices differ from the Section 3.8 rule, and some of PAL's choices contradict
+every rule based on full-history statistics. Both point to search behaviour inside PAL that is not
+visible in the exports (for example, a search order with early termination or a secondary criterion).
+
+**Recommended stance:** treat the new engine as a **superset** of PAL. Acceptance requires that it
+recovers PAL's rankings with identical statistics (Section 6, test 7); the extra patterns are legitimate
+candidates that palvalidator's statistical validation will filter, and the engine reports the full number
+of hypotheses tested. A controlled PAL run (one search mode, delay off, all settings recorded, loose
+filters) would be the best way to investigate further if exact reproduction ever becomes necessary.
+
+### 8.3 Anomalous short run
+1,288 short patterns use the **long** T/S (1.08202 / 1.394308) and have a minimum win rate of 60%,
+below any threshold in Section 3.7. They come from an export mistake (long-side settings applied to a
+short search). They still pass the simulator check and are valid evidence for the catalog, but must be
+excluded from filter and generator comparisons.
+
+### 8.4 Tie order
+PAL's order for equal prices on the Index Date is unknown (Section 3.5). Permute mode makes the
+generator a superset.
+
+### 8.5 Other pattern types
+Harris's earlier book describes matched, proportional, split, overlay and inter-market patterns. None
+appear in the exports. Out of scope unless current PAL is found to produce them.
+
+### 8.6 Delay-blocking rule in the backtester (decision needed)
+PAL decides whether a delayed signal may be taken from the **formation bar** (`t − d ≥ previous exit
+bar`, Section 3.6 step 6). A conventional "skip signals while in a position" rule, which the existing
+backtester probably uses, matched only 89% of DIA patterns, and the mismatch grows with the delay.
+Claude Code must first check what `libs/backtesting` does. Options:
+1. **Add PAL's rule to the backtester**, selected by a setting (`delayBlockingRule = PalFormationBar |
+   SignalBar`). In-sample backtests then agree exactly with the search, so a pattern selected for passing
+   the profitability threshold cannot fall below it in validation.
+2. **Keep the backtester's current rule** and accept small differences for delayed patterns; arguably
+   closer to how the pattern would be traded live.
+
+Recommendation: option 1, as a setting defaulting to `PalFormationBar`. **Owner to decide.**
+
+### 8.7 Candidate-window study
+Run the search with the window as `bars: 500` and as `full` (and optionally an occurrence-probability
+setting) on many markets and time frames; validate with palvalidator; compare out-of-sample survival
+rate and out-of-sample profit factor of the validated patterns. If recently-occurring patterns do not
+hold up better, drop the window from production use. This was impractical with PAL (6–8 hours per run).
+
+---
+
+## 9. Implementation plan
+
+1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
+   (consumption of the AST list), `libs/timeseries` (OHLC loading), `libs/concurrency`,
+   `libs/statistics` (where the hypothesis count should go). Write down the AST types to target.
+2. **Simulator first.** Implement `OutcomeTable` + delay-aware simulator; pass acceptance test 2
+   (12,060/12,060) using patterns from the existing parser. This validates data loading and every
+   trade rule before any search code exists.
+3. **Writer + AstBuilder.** Pass tests 4 and 5.
+4. **Catalog loader + signature generator** for one search mode (Close), compared with
+   `reference/regen.py` output restricted to that mode.
+5. **All four modes, both sides, delay policy, filters.** Pass test 6 (exact match with the reference),
+   track test 7.
+6. **Parallelism and determinism** (Section 5.9; tests 8, 9).
+7. **CLI / palvalidator integration:** emit text export and/or hand the AST list directly to validation;
+   pass the hypothesis count to `libs/statistics`.
+8. **Catalog expansion** with all available exports (Section 8.1).
+9. **palsetup integration:** compute T/S and the profitability thresholds inside palvalidator with the
+   existing `libs/timeseries` code and feed them into the search configuration.
+10. **Backtester agreement** (Section 8.6 decision, then test 10).
+11. **Candidate-window options** (Section 5.10) and the out-of-sample study (Section 8.7).
