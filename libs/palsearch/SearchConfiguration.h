@@ -12,6 +12,7 @@
 #include <string>
 
 #include "DelayBlockingRule.h"
+#include "ExitRules.h"
 #include "PalSearchTypes.h"
 #include "TemplateCatalog.h"
 #include "number.h"
@@ -43,9 +44,9 @@ namespace mkc_palsearch
     /// Delays 0..maxDelay are evaluated (0 = delay off).
     std::uint32_t maxDelay = 5;
 
-    /// When a delayed signal may be taken after the previous exit; the backtester takes the same
-    /// setting (StrategyOptions), so both report the same statistics (DESIGN.md 8.6).
-    /// SignalBar in production; PalFormationBar reproduces PAL (--pal-compatible).
+    /// When a delayed signal may be taken after the previous exit (DESIGN.md 8.6). SignalBar in
+    /// production, which is the backtester's rule; PalFormationBar reproduces PAL
+    /// (--pal-compatible).
     mkc_palsearch::DelayBlockingRule delayBlockingRule = mkc_palsearch::defaultDelayBlockingRule;
 
     /// If set, each trade's target and stop are rounded to this security's execution tick exactly
@@ -53,6 +54,30 @@ namespace mkc_palsearch
     /// (--pal-compatible, the reference generator, the PAL fixtures). The palsearch command sets it
     /// from the symbol unless --pal-compatible or --exit-prices unrounded is given.
     std::optional<std::string> exitTickSymbol;
+
+    /// Exit rules (ExitRules.h, DESIGN.md 8.6), palvalidator's "same day exits" and "max holding
+    /// period" answers. Production: no same-day exits, 8 bars per side. PAL: same-day exits, no
+    /// holding period (0).
+    bool sameDayExits = false;
+    std::uint32_t maxHoldingPeriodLong = kDefaultMaxHoldingPeriod;
+    std::uint32_t maxHoldingPeriodShort = kDefaultMaxHoldingPeriod;
+
+    /// The exit rules of one side.
+    ExitRules exitRules(Side side) const
+    {
+      return ExitRules{sameDayExits, side == Side::Long ? maxHoldingPeriodLong : maxHoldingPeriodShort};
+    }
+
+    /// PAL's trading rules (--pal-compatible, the reference and the PAL fixtures): PalFormationBar,
+    /// unrounded prices, same-day exits, no holding period. The candidate window is separate.
+    void usePalTradingRules()
+    {
+      delayBlockingRule = mkc_palsearch::DelayBlockingRule::PalFormationBar;
+      exitTickSymbol.reset();
+      sameDayExits = true;
+      maxHoldingPeriodLong = 0;
+      maxHoldingPeriodShort = 0;
+    }
 
     std::uint32_t minTrades = 9;
     std::uint32_t maxConsecutiveLosers = 4;

@@ -21,6 +21,7 @@
 #include <rapidjson/document.h>
 
 #include "SearchCommandLine.h"
+#include "TradeExitSettings.h"
 
 using namespace mkc_palsearch;
 using Catch::Matchers::ContainsSubstring;
@@ -217,6 +218,7 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   const SearchSummary s = runSearchCommand(
     parseSearchCommandLine(qqq({"--split", "60,30,10", "--side", "long", "--target-multiple", "2.0",
                                 "--modes", "Close", "--settings", (dir / "s.json").string(),
+                                "--same-day-exits", "yes", "--max-hold-short", "12",
                                 "--output-dir", dir.string()})), log);
   // palsetup's QQQ_2_0_LONG.TRS (golden settings: long.targetMultiples[2])
   const rapidjson::Document golden = readJson(kPalsetupGoldenDir + "/QQQ.settings.json");
@@ -229,6 +231,10 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   CHECK_FALSE(s.result.shortResult);
   const rapidjson::Document mine = readJson(dir / "s.json");
   CHECK(text(mine["search"]["targetMultiple"]) == "2.0");
+  // the exit rules the search used, for palvalidator (step 9f)
+  const auto exits = mkc_palsetup::TradeExitSettings::fromSettings(mine);
+  REQUIRE(exits);
+  CHECK(*exits == mkc_palsetup::TradeExitSettings{true, 8, 12});
   // the IR file goes where palsetup's 2:1 config CSV expects it
   const auto valDir = dir / "QQQ_Validation" / "Daily" / "Roc1" / "Validation_Files";
   CHECK(std::filesystem::exists(valDir / "Risk_Reward_2_1" / "QQQ_IR.txt"));

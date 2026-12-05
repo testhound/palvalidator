@@ -2,7 +2,8 @@
 //
 // The run summary (DESIGN.md 4.1 F6c, F7): the settings, and per side the hypotheses tested,
 // distinct rankings, eligible hypotheses and patterns, in total, per search mode and per delay,
-// plus the runtime.
+// plus the runtime; then every pattern with its trades, win %, nominal profit factor, CL and time
+// exits.
 //
 // The counts are in-sample diagnostics. Multiple-testing corrections in validation count the
 // strategies tested out-of-sample, not these (DESIGN.md 8.8).

@@ -2,6 +2,12 @@
 //
 // PAL's acceptance filters for one side (DESIGN.md 3.7, 5.5): minimum profitability (win %),
 // minimum trades, maximum consecutive losers and (optionally) minimum profit factor.
+//
+// With a maximum holding period some trades end at neither the target nor the stop. The
+// profitability test then uses the nominal win % (TradeStatistics::nominalWinPercent): each time
+// exit counts what it returned, in units of T or S, so passing still means a profit factor of at
+// least Pf (owner decision, option C nominal, DESIGN.md 8.6). Without time exits it is exactly
+// PAL's win % test.
 
 #pragma once
 
@@ -33,27 +39,22 @@ namespace mkc_palsearch
     std::uint32_t minTrades = 9;
     std::uint32_t maxConsecutiveLosses = 4;
 
-    /// Minimum profit factor; 0 = off (DESIGN.md 5.7). With fixed exits the profit factor is
-    /// wins * T / (losses * S), so the profitability threshold already implies PF >= Pf (2): a
-    /// setting at or below 2 does not bind.
+    /// Minimum profit factor; 0 = off (DESIGN.md 5.7). The profit factor is nominal
+    /// (TradeStatistics::profitFactor: wins * T / (losses * S) without time exits), so the
+    /// profitability threshold already implies PF >= Pf (2): a setting at or below 2 does not bind.
     double minProfitFactor = 0.0;
 
     /// T / S of the side, for the profit factor.
     double payoffRatio = 1.0;
 
-    /// wins * T / (losses * S); infinite with no losses.
-    double profitFactor(const TradeStatistics& s) const
-    {
-      if (s.losses() == 0)
-        return std::numeric_limits<double>::infinity();
-      return static_cast<double>(s.wins) * payoffRatio / static_cast<double>(s.losses());
-    }
+    /// The nominal profit factor; infinite with no losses.
+    double profitFactor(const TradeStatistics& s) const { return s.profitFactor(payoffRatio); }
 
     bool passes(const TradeStatistics& s) const
     {
       return s.trades >= minTrades &&
              s.maxConsecutiveLosses <= maxConsecutiveLosses &&
-             s.winPercent() >= minWinPercent - kTolerance &&
+             s.nominalWinPercent() >= minWinPercent - kTolerance &&
              (minProfitFactor <= 0.0 || profitFactor(s) >= minProfitFactor - kTolerance);
     }
   };

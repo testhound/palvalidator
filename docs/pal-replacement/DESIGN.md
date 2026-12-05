@@ -205,8 +205,16 @@ For a signal on bar t (the full delayed pattern holds at t):
 Gap handling at the open, strict vs non-strict exit comparisons, and float32 arithmetic were all
 tested and make no difference on DIA.
 
+These are PAL's rules (`--pal-compatible`). Production trades as palvalidator's backtester does
+(Section 8.6, `ExitRules.h`): step 3 starts at the bar after the entry bar (no same-day exits), and
+a **maximum holding period** N (default 8 bars per side, 0 = none) adds a time exit: a trade not
+closed by bar t+1+N exits at `Open[t+2+N]`, a win if that return is positive (an exit at exactly the
+entry price is a loss), unresolved if bar t+2+N is past the data. Targets and stops are rounded to
+the execution tick and step 6 uses the signal bar (Section 8.6).
+
 Implementation note: the outcome of a signal at bar t (win/loss, exit bar) depends only on
-(side, T, S, t). Precompute it once per side as an `OutcomeTable` and reuse it for every pattern.
+(side, T, S, exit rules, t). Precompute it once per side as an `OutcomeTable` and reuse it for every
+pattern.
 
 ### 3.7 Acceptance filters (PAL search parameters)
 
@@ -226,6 +234,17 @@ PAL's workspace asks for these per search line; the observed exports agree with 
 All of these must be configurable. Harris's own worked example (T = 2%, S = 4%, "minimum profitability
 80% (min Profit factor = 2)") matches the profitability rule exactly.
 
+**Time exits (owner decision, step 10b).** The threshold is the win % at which wins of +T and losses
+of −S give profit factor Pf. A trade closed by the maximum holding period ends at neither, so the
+threshold is compared with the **nominal win %** `100 · G / (G + L)`, where G counts one unit per
+target exit plus each time-exit gain divided by T, and L one unit per stop exit plus each time-exit
+loss divided by S. Passing it means a nominal profit factor `G·T / (L·S) ≥ Pf`. Without time exits
+G and L are the win and loss counts and the test is PAL's, bit for bit. The reported win % (export,
+CL, test 10) stays the backtester's: a trade with a positive return is a win. The run summary lists
+each pattern's nominal profit factor next to its win % (and its number of time exits);
+`minProfitFactor` uses the same nominal profit factor, and the delay policy ranks delays by the
+nominal win % (Section 3.8).
+
 **palsetup integration.** The owner intends to fold palsetup into palvalidator, so that the target,
 stop and minimum profitability per side are computed by the existing `libs/timeseries` code
 (`ComputeBootStrappedLongStopAndTarget` / `ComputeBootStrappedShortStopAndTarget`, then
@@ -241,7 +260,9 @@ each pattern discovered". Of the delays that pass the filters, PAL keeps one. Th
 
 Equivalently: scan d = 0, 1, …, N, keep the first delay that passes, and replace it only with a later
 delay whose win % is strictly higher. That is how the reference (`choose_delay`) and
-`PalCompatibleDelayPolicy` implement it; a unit test checks the two descriptions agree.
+`PalCompatibleDelayPolicy` implement it; a unit test checks the two descriptions agree. With a
+maximum holding period, `PalCompatibleDelayPolicy` ranks by the nominal win % the threshold tests
+(Section 3.7); without time exits it is the win %, bit for bit, so `--pal-compatible` is unaffected.
 
 Two measures:
 
@@ -451,6 +472,8 @@ d = 0..maxDelay, keep the first passing, replace only on a strictly higher win %
 | `catalog` | path to JSON | |
 | `threads` | hardware | output must not depend on it; 1 when called inside an outer parallel loop (5.9) |
 | `delayBlockingRule` | SignalBar (production); PalFormationBar (PAL-compatible) | Section 8.6 |
+| `sameDayExits` | no (production); yes (PAL-compatible) | Sections 3.6, 8.6; palvalidator's "same day exits" |
+| `maxHoldingPeriodLong`, `maxHoldingPeriodShort` | 8, 8 (production); 0 = none (PAL-compatible) | Sections 3.6, 3.7, 8.6; palvalidator's "max holding period" |
 
 The search configuration should be one struct, filled by the palsetup code in production and from a
 config file or command line in testing.
@@ -559,8 +582,9 @@ Tests in order of dependency. Fixtures in Section 7.
 10. **Backtester agreement:** run every discovered pattern through the existing `libs/backtesting`
     backtester on the same in-sample data and T/S (no commissions or slippage). Trades, win % and CL must
     equal the search's values for all patterns, exactly, with the production settings (SignalBar,
-    tick-rounded exits; Section 8.6). The backtester is run with one position at a time, no maximum
-    holding period and same-day exits, as Section 3.6 simulates.
+    tick-rounded exits; Section 8.6), for each exit configuration of a grid configured the same way
+    in both: same-day exits yes/no × maximum holding period none, 8/8, 5/12 (long/short). The
+    backtester trades one position at a time.
 
 ---
 
@@ -627,7 +651,7 @@ generator a superset.
 Harris's earlier book describes matched, proportional, split, overlay and inter-market patterns. None
 appear in the exports. Out of scope unless current PAL is found to produce them.
 
-### 8.6 Delay-blocking rule in the backtester (decision needed)
+### 8.6 Delay-blocking rule and exit rules (decided)
 PAL decides whether a delayed signal may be taken from the **formation bar** (`t − d ≥ previous exit
 bar`, Section 3.6 step 6). A conventional "skip signals while in a position" rule, which the existing
 backtester probably uses, matched only 89% of DIA patterns, and the mismatch grows with the delay.
@@ -654,11 +678,20 @@ backtester's own target/stop classes and tick policies), since real orders fill 
 `--pal-compatible` keeps PAL's unrounded prices. With both, test 10 agrees exactly: 21,619 patterns
 (DIA and UNG, both sides), none differ.
 
-Still different from palvalidator's defaults (not part of this decision): palvalidator's prompts
-default to no same-day exits (stop and target not active on the entry bar) and a maximum holding
-period of 8 bars; the search assumes same-day exits and no time limit (Section 3.6), and test 10
-configures the backtester that way. `PalMetaStrategy` (several patterns in one strategy) is not
-covered.
+**Exit rules (owner decision, step 10b).** The search applies palvalidator's two other exit
+settings exactly as the backtester does (`ExitRules.h`): **same-day exits** (stop and target
+active on the entry bar) and a **maximum holding period** per side (a market exit at the open after
+N bars; Section 3.6). Production defaults are palvalidator's own, **no same-day exits and 8 / 8
+bars**, which is also how the generated WealthLab 8 code trades; `--pal-compatible` keeps PAL's
+same-day exits and no limit. The profitability threshold counts time exits by their nominal profit
+(Section 3.7, option C). palsearch writes the exit settings it used to the settings file as a
+top-level `"exits"` section (`sameDayExits`, `maxHoldingBarsLong`, `maxHoldingBarsShort`; named
+apart from `holdingPeriod`, palsetup's ROC period), which palvalidator is to read in step 9f so the
+two cannot disagree. Test 10 is a grid: same-day exits yes/no × holding period none, 8/8, 5/12, for
+DIA and UNG, long and short: all 24 agree exactly (from 3,022 to 8,954 patterns each, with up to
+22,529 time exits). The default unit-test run checks PAL's exit rules and the production defaults;
+the other four combinations are tagged `[test10grid]` and run with `"[test10]"` (about 4.5 minutes in
+all), which is required before committing any change to the search's exit or simulation code. `PalMetaStrategy` (several patterns in one strategy) is not covered.
 
 ### 8.7 Candidate-window study
 Run the search with the window as `bars: 500` and as `full` (and optionally an occurrence-probability
@@ -704,6 +737,29 @@ Proposed future work (**not implemented**):
   style, so every strategy sees the same permutations however many threads run and in any order.
 - Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
   p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
+
+### 8.10 palvalidator ignores the exit answers outside the Unadjusted method (low priority)
+The owner currently validates only with the Unadjusted method, which is unaffected. palvalidator
+asks for same-day exits and the maximum holding period (long, short), but only the Unadjusted method
+uses both answers throughout. **Masters, Romano-Wolf and Benjamini-Hochberg** build their permutation
+test strategies with `defaultStrategyOptions` and no same-day exits whatever was answered
+(`StrategyDataPreparer::prepare` calls `makePalStrategy` with its defaults; the Benjamini-Hochberg
+factory takes no options), and their bootstrap/meta-strategy stage takes the same-day answer but
+always 8 bars. The **detailed surviving-patterns report** (`OutputUtils.cpp`, both sides) always uses
+`defaultStrategyOptions`, 8 bars. Also: in "Permutation Testing Only" mode the questions are not asked
+(no same-day exits, 8/8). Fix as part of step 9f, with palvalidator reading the settings file's
+`"exits"` section.
+
+### 8.11 The generated EasyLanguage code does not reproduce validated statistics (low priority)
+The owner currently generates only WealthLab 8 code, which trades as the backtester does (no
+same-day exits; `idx − EntryBar ≥ N` exits at the next open, the backtester's bar). The
+EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`) differs:
+- the holding-period exit is one bar early (`myBarsSinceEntry ≥ MaxHoldPeriod − 1`, so its M is the
+  backtester's M − 1), and `MaxHoldPeriod` is hard-coded to 10 (`MinHoldPeriod` 4);
+- an extra exit: after the minimum hold, a VChart overbought/oversold reading (`oscVChartHigh ≥ 10`,
+  `oscVChartLow ≤ −10`) exits at the next open;
+- pyramiding by default (`MaxPyramids` 5) and reversal on an opposite signal (`Reverse_Option` 2);
+- (an optional entry-bar-only stop, `TurnOnEntryBarStop`, off by default, at a different level).
 
 ## 9. Implementation plan
 

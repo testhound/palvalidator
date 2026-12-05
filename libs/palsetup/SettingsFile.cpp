@@ -217,6 +217,12 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     side(w, "short", config.getTickerSymbol(), "SHORT",
          shortStats.getProfitTargetValue(), shortStats.getStopValue(), shortStats.getBootstrap());
 
+    if (run.exits) {
+        rapidjson::Document d;
+        key(w, "exits");
+        run.exits->toJson(d.GetAllocator()).Accept(w);
+    }
+
     if (run.search) {
         key(w, "search");
         run.search->Accept(w);

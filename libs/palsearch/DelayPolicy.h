@@ -29,8 +29,11 @@ namespace mkc_palsearch
 
   /**
    * @brief The best-matching hypothesis for PAL (about 95% of DIA): scan d = 0, 1, ..., keep the
-   *        first delay that passes, and replace it only with a later delay whose win % is strictly
-   *        higher. "Strictly higher" uses the reference generator's tolerance (> best + 1e-9).
+   *        first delay that passes, and replace it only with a later delay whose nominal win % is
+   *        strictly higher. "Strictly higher" uses the reference generator's tolerance
+   *        (> best + 1e-9). The nominal win % is the one the profitability threshold tests
+   *        (TradeStatistics::nominalWinPercent, DESIGN.md 3.7); without time exits it is the win %,
+   *        bit for bit, so under PAL's trading rules this is PAL's rule.
    */
   class PalCompatibleDelayPolicy : public DelayPolicy
   {
@@ -43,7 +46,8 @@ namespace mkc_palsearch
         {
           if (!filter.passes(perDelay[d]))
             continue;
-          if (!best || perDelay[d].winPercent() > perDelay[*best].winPercent() + AcceptanceFilter::kTolerance)
+          if (!best || perDelay[d].nominalWinPercent() >
+                         perDelay[*best].nominalWinPercent() + AcceptanceFilter::kTolerance)
             best = d;
         }
       return best;
@@ -54,8 +58,8 @@ namespace mkc_palsearch
    * @brief An alternative policy: the smallest delay that passes (DESIGN.md 3.8, "delay 0 if it
    *        passes"). It matches PAL less often than PalCompatibleDelayPolicy.
    *
-   * (PalCompatibleDelayPolicy is itself "the highest win %, the smallest delay on a tie", so no
-   * separate maximum-win % policy exists.)
+   * (PalCompatibleDelayPolicy is itself "the highest nominal win %, the smallest delay on a tie",
+   * so no separate maximum-win % policy exists.)
    */
   class FirstPassingDelayPolicy : public DelayPolicy
   {

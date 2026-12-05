@@ -270,8 +270,8 @@ namespace mkc_palsearch
       "  --window N                candidate window in bars; 0 = the entire in-sample history\n"
       "                            (default 0)\n"
       "  --pal-compatible          PAL's settings: --window 500, --delay-blocking PalFormationBar,\n"
-      "                            --exit-prices unrounded (PAL's tie handling is not yet\n"
-      "                            implemented; ties are skipped)\n"
+      "                            --exit-prices unrounded, --same-day-exits yes, --max-hold 0\n"
+      "                            (PAL's tie handling is not yet implemented; ties are skipped)\n"
       "  --max-delay N             delays 0..N (default 5; 0 = no delay; at most 25)\n"
       "  --exit-prices MODE        tick: round each trade's target and stop to the security's\n"
       "                            tick exactly as the backtester does (default; the symbol is\n"
@@ -281,6 +281,13 @@ namespace mkc_palsearch
       "                            SignalBar (flat on the signal bar, as the backtester and the\n"
       "                            generated code trade it; default) or PalFormationBar (PAL's\n"
       "                            rule: the pattern's formation bar is on or after the exit bar)\n"
+      "  --same-day-exits yes|no   stop and target active on the entry bar (default no, as\n"
+      "                            palvalidator's default and the generated WealthLab 8 code;\n"
+      "                            yes with --pal-compatible)\n"
+      "  --max-hold N              maximum holding period in bars, both sides: a trade still open\n"
+      "                            N bars after its entry bar exits at the next open (default 8, as\n"
+      "                            palvalidator; 0 = none, the default with --pal-compatible)\n"
+      "  --max-hold-long N, --max-hold-short N  the same for one side\n"
       "  --min-trades N            default 9\n"
       "  --max-consecutive-losers N  default 4\n"
       "  --min-profit-factor X     default 0 = off\n"
@@ -301,6 +308,8 @@ namespace mkc_palsearch
     std::optional<std::uint32_t> window;
     std::optional<mkc_palsearch::DelayBlockingRule> delayBlocking;
     std::optional<std::string> exitPrices;   // "tick" or "unrounded"
+    std::optional<bool> sameDayExits;
+    std::optional<std::uint32_t> maxHoldLong, maxHoldShort;
     bool palCompatible = false;
     std::string name;
 
@@ -415,6 +424,18 @@ namespace mkc_palsearch
                 throw CommandLineError("--delay-blocking: " + std::string(e.what()));
               }
           }
+        else if (a == "--same-day-exits")
+          {
+            if (v != "yes" && v != "no")
+              throw CommandLineError("--same-day-exits: expected yes or no, got '" + v + "'");
+            sameDayExits = (v == "yes");
+          }
+        else if (a == "--max-hold")
+          maxHoldLong = maxHoldShort = parseCount(a, v, 100000);
+        else if (a == "--max-hold-long")
+          maxHoldLong = parseCount(a, v, 100000);
+        else if (a == "--max-hold-short")
+          maxHoldShort = parseCount(a, v, 100000);
         else if (a == "--min-trades")
           c.config.minTrades = parseCount(a, v, 1000000);
         else if (a == "--max-consecutive-losers")
@@ -608,6 +629,10 @@ namespace mkc_palsearch
       delayBlocking ? *delayBlocking
                     : (palCompatible ? mkc_palsearch::DelayBlockingRule::PalFormationBar
                                      : mkc_palsearch::defaultDelayBlockingRule);
+    c.config.sameDayExits = sameDayExits.value_or(palCompatible);
+    const std::uint32_t defaultHold = palCompatible ? 0 : kDefaultMaxHoldingPeriod;
+    c.config.maxHoldingPeriodLong = maxHoldLong.value_or(defaultHold);
+    c.config.maxHoldingPeriodShort = maxHoldShort.value_or(defaultHold);
     if (exitPrices.value_or(palCompatible ? "unrounded" : "tick") == "tick")
       {
         const std::string symbol =
@@ -683,7 +708,7 @@ namespace mkc_palsearch
             mkc_palsetup::formatSplitDate(r.last, intraday) + " (" + std::to_string(r.bars) + " bars)");
       };
       setupLines.push_back("setup: symbol " + p.config.getTickerSymbol() + ", clean start bar " +
-                           std::to_string(p.plan.inSampleFirst) + ", holding period " +
+                           std::to_string(p.plan.inSampleFirst) + ", ROC holding period " +
                            std::to_string(p.config.getHoldingPeriod()) + ", target multiple " + setup.targetMultiple);
       setupLines.push_back("split: " + mkc_palsetup::describeSplitMethod(p.config));
       setupLines.push_back(period("  in-sample:", p.dates.inSample));
@@ -754,8 +779,10 @@ namespace mkc_palsearch
       {
         writeExport(irFile, summary.result.allPatterns());
         const rapidjson::Document search = searchSettings(command, config, irFile);
+        const mkc_palsetup::TradeExitSettings exits{config.sameDayExits, config.maxHoldingPeriodLong,
+                                                    config.maxHoldingPeriodShort};
         mkc_palsetup::writeValidationOutputs(*prepared, *stats, *paths, log, "palsearch", &search,
-                                             std::filesystem::path(settingsFile));
+                                             std::filesystem::path(settingsFile), &exits);
       }
 
     if (command.summaryFile.empty())

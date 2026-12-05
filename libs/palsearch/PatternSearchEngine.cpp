@@ -147,10 +147,12 @@ namespace mkc_palsearch
       {
         const SideParameters& params = mConfig.sideParameters(side);
         const std::size_t i = sideSlot(side);
+        const ExitRules rules = mConfig.exitRules(side);
         tables[i] = rounding
-          ? std::make_unique<OutcomeTable>(mPrices, side, params.targetPercent, params.stopPercent, *rounding)
+          ? std::make_unique<OutcomeTable>(mPrices, side, params.targetPercent, params.stopPercent, *rounding,
+                                           rules)
           : std::make_unique<OutcomeTable>(mPrices, side, num::to_double(params.targetPercent),
-                                           num::to_double(params.stopPercent));
+                                           num::to_double(params.stopPercent), rules);
         filters[i].minWinPercent = params.minProfitabilityPercent;
         filters[i].minTrades = mConfig.minTrades;
         filters[i].maxConsecutiveLosses = mConfig.maxConsecutiveLosers;
@@ -340,6 +342,8 @@ namespace mkc_palsearch
                 p.trades = choice.stats.trades;
                 p.winPercentHundredths = palWinPercentHundredths(choice.stats.wins, choice.stats.trades);
                 p.maxConsecutiveLosses = choice.stats.maxConsecutiveLosses;
+                p.profitFactor = filters[i].profitFactor(choice.stats);
+                p.timeExits = choice.stats.timeExits();
                 r.patterns.push_back(std::move(p));
               }
           }

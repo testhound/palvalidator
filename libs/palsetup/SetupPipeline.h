@@ -10,6 +10,7 @@
 #include "PalSetupTypes.h"
 #include "SplitDates.h"
 #include "SplitPlan.h"
+#include "TradeExitSettings.h"
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -63,7 +64,8 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
                                          const DirectoryPaths& paths, std::ostream& log,
                                          const std::string& program,
                                          const rapidjson::Value* search = nullptr,
-                                         const std::optional<std::filesystem::path>& settingsFile = std::nullopt);
+                                         const std::optional<std::filesystem::path>& settingsFile = std::nullopt,
+                                         const TradeExitSettings* exits = nullptr);
 
 /// palsetup's default ticker for a data file: the leading letters of its name (QQQ_daily.txt -> QQQ).
 std::string defaultTickerForFile(const std::string& fileName);

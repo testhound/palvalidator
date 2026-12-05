@@ -64,7 +64,7 @@ TEST_CASE("Rounded outcomes: the DIA trade that rounding turns from a win into a
   CHECK(pal.exitBar(signal) == signal + 1);
 
   // Rounded: the target is 106.25 and is not reached; the stop 103.625 is hit the next day.
-  const OutcomeTable rounded(prices, Side::Long, Num("1.08202"), Num("1.394308"), ExitPriceRounding("DIA"));
+  const OutcomeTable rounded(prices, Side::Long, Num("1.08202"), Num("1.394308"), ExitPriceRounding("DIA"), ExitRules::pal());
   CHECK(rounded.outcome(signal) == TradeOutcome::Loss);
   CHECK(rounded.exitBar(signal) == signal + 2);
 }
@@ -79,7 +79,7 @@ TEST_CASE("Rounded outcomes: an exit on a later bar uses the previous bar's tick
                               ptime(date(2001, 4, 10))};
   const PriceMatrix prices(ts, {100, 100, 100, 100}, {100, 100, 101.07, 100}, {100, 100, 100, 90},
                            {100, 100, 100, 100});
-  const OutcomeTable table(prices, Side::Long, Num("1.08202"), Num("5"), ExitPriceRounding("DIA"));
+  const OutcomeTable table(prices, Side::Long, Num("1.08202"), Num("5"), ExitPriceRounding("DIA"), ExitRules::pal());
   CHECK(table.outcome(0) == TradeOutcome::Win);
   CHECK(table.exitBar(0) == 2);
 }

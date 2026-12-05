@@ -167,6 +167,7 @@ TEST_CASE("Settings file and config CSV hold the same split (daily, with a reser
   CHECK(doc["split"]["reserved"]["bars"].GetUint64() > 0);
   CHECK(std::string(doc["split"]["reserved"]["first"].GetString()) > doc["split"]["outOfSample"]["last"].GetString());
   CHECK(doc["holdingPeriod"].GetInt() == 1);
+  CHECK_FALSE(doc.HasMember("exits"));   // written only by a search, with the exits it used
   REQUIRE(doc["long"]["targetMultiples"].Size() == 3);
   CHECK(std::string(doc["long"]["targetMultiples"][1]["target"].GetString()) == doc["long"]["target"].GetString());
   CHECK(std::string(doc["short"]["targetMultiples"][2]["file"].GetString()) == "QQQ_2_0_SHORT.TRS");
@@ -190,4 +191,31 @@ TEST_CASE("Settings file and config CSV hold the same split (intraday, no reserv
   // intraday dates keep their time of day, so the periods cannot overlap
   CHECK(std::string(doc["split"]["inSample"]["last"].GetString()).size() == 15);
   fs::remove_all(dir);
+}
+
+TEST_CASE("The exits section: written and read back; malformed sections rejected", "[palsetup]")
+{
+  const TradeExitSettings exits{true, 5, 0};
+  rapidjson::Document doc;
+  doc.SetObject();
+  doc.AddMember("exits", exits.toJson(doc.GetAllocator()), doc.GetAllocator());
+  REQUIRE(TradeExitSettings::fromSettings(doc));
+  CHECK(*TradeExitSettings::fromSettings(doc) == exits);
+  CHECK(doc["exits"]["maxHoldingBarsLong"].GetUint() == 5);
+
+  rapidjson::Document none;
+  none.Parse("{\"holdingPeriod\": 1}");
+  CHECK_FALSE(TradeExitSettings::fromSettings(none));
+
+  for (const char* bad : {"{\"exits\": 8}",
+                          "{\"exits\": {\"maxHoldingBarsLong\": 8, \"maxHoldingBarsShort\": 8}}",
+                          "{\"exits\": {\"sameDayExits\": 0, \"maxHoldingBarsLong\": 8, \"maxHoldingBarsShort\": 8}}",
+                          "{\"exits\": {\"sameDayExits\": false, \"maxHoldingBarsLong\": -1, \"maxHoldingBarsShort\": 8}}",
+                          "{\"exits\": {\"sameDayExits\": false, \"maxHoldingBarsLong\": 8}}"})
+    {
+      rapidjson::Document d;
+      d.Parse(bad);
+      INFO(bad);
+      CHECK_THROWS_AS(TradeExitSettings::fromSettings(d), std::runtime_error);
+    }
 }

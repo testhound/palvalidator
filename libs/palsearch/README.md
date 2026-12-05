@@ -31,7 +31,8 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 7 | `palsearch` command (export + run summary); AST list for palvalidator | **done** |
 | 9a–9d | palsetup as a library (`libs/palsetup`); settings file; date split; `palsearch --setup` | **done** |
 | 9e | Threshold unification in validation | **done** |
-| 10 | Backtester agreement: delay-blocking setting, tick-rounded exits, acceptance test 10 | awaiting review |
+| 10 | Backtester agreement: delay-blocking setting, tick-rounded exits, acceptance test 10 | done |
+| 10b | Exit rules: same-day exits, maximum holding period, nominal threshold for time exits, `"exits"` settings section, test 10 as a grid | done |
 | 8, 9f+, 11 | Catalog expansion, palvalidator's self-contained mode, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
@@ -128,7 +129,7 @@ too, but only to produce it.)
 |------|---------|
 | `PalSearchTypes.h` | Basic value types: `Side` (Long/Short), `PriceField` (Open/High/Low/Close), `PricePoint` (field + bar offset), `GreaterThanCondition` (`lhs > rhs`). |
 | `PriceMatrix.h/.cpp` | Read-only OHLC data as four contiguous `double` arrays plus timestamps. `fromTimeSeries()` builds one from an `OHLCTimeSeries`. It also looks up bars by timestamp or date. |
-| `OutcomeTable.h/.cpp` | For one (side, target %, stop %), the outcome (Win / Loss / Unresolved) and exit bar of a trade signalled on every bar. It is computed once and shared by every pattern with those settings. DESIGN.md §3.6 rules 1–5. Two constructors: PAL's unrounded prices, or prices rounded as the backtester rounds them (`ExitPriceRounding`). |
+| `OutcomeTable.h/.cpp` | For one (side, target %, stop %), the outcome (Win / Loss / Unresolved) and exit bar of a trade signalled on every bar. It is computed once and shared by every pattern with those settings. DESIGN.md §3.6 rules 1–5, plus the exit rules (`ExitRules`): exit kind (stop, target, time) and nominal profit units per signal. Two constructors: PAL's unrounded prices, or prices rounded as the backtester rounds them (`ExitPriceRounding`). |
 | `PalTradeSimulator.h` | One-position-at-a-time simulation from a pattern's formation bars and delay, producing `TradeStatistics` (trades, wins, max consecutive losses). DESIGN.md §3.6 rules 6–7. |
 | `ConditionPattern.h/.cpp` | *Verification aid.* A pattern as a list of `GreaterThanCondition`s plus side, target and stop. `fromAst()` reads a parsed `PriceActionLabPattern` from `libs/priceactionlab`. It also provides the delay, firing bars and formation bars, and `withoutDelay()`. |
 | `PalPercent.h` | PAL's win-percentage rounding and formatting, using exact integer arithmetic. |
@@ -138,22 +139,24 @@ too, but only to produce it.)
 | `PalExportWriter.h/.cpp` | Writes the PAL "Code For Selected Patterns" export (DESIGN.md §3.9), in the order given. |
 | `TemplateCatalog.h/.cpp` | `SearchMode`, `Template` and the catalog: loads `template_catalog.json` (RapidJSON), validates it (2–16 points, no repeated point, smallest offset 0, unique (mode, Index)) and orders it by (mode, Index). `classifySearchMode()` recognises a mode from a set of points. |
 | `RankingSignature.h/.cpp` | `RankingSignatures`: for one template, every bar's strict ranking of the points (4 bits per position in a `RankingKey`), bars with ties skipped, grouped by ranking. `chainConditions()` turns a ranking into conditions with a delay. |
-| `AcceptanceFilter.h` | Minimum win %, minimum trades, maximum consecutive losers, optional minimum profit factor (`wins·T / (losses·S)`; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
+| `AcceptanceFilter.h` | Minimum (nominal) win %, minimum trades, maximum consecutive losers, optional minimum profit factor (nominal, `wins·T / (losses·S)` without time exits; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
 | `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
-| `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, delay-blocking rule, exit-price rounding symbol, minimum trades, maximum consecutive losers, search modes. |
+| `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, delay-blocking rule, exit-price rounding symbol, same-day exits, maximum holding period per side (`exitRules(side)`; `usePalTradingRules()` sets all of PAL's), minimum trades, maximum consecutive losers, search modes. |
 | `DelayBlockingRule.h` | `SignalBar` (default) / `PalFormationBar` (DESIGN.md §8.6). |
+| `ExitRules.h` | Same-day exits and maximum holding period (production: no, 8 bars; `ExitRules::pal()`: yes, none). |
 | `ExitPriceRounding.h/.cpp` | Targets and stops as the backtester's broker computes and rounds them (same `ProfitTarget`/`StopLoss` classes and tick policies from `libs/backtesting`). |
 | `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order; rankings, tested and eligible counts in total, per search mode and per delay); `search()` runs every configured side into a `SearchResult` with totals. Both take an optional `IParallelExecutor*` (nullptr = the calling thread). `palExportOrder()` is the output order. |
 | `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
-| `SearchSummary.h/.cpp` | The run summary (DESIGN.md F6c, F7): settings, and per side the rankings, tested and eligible hypotheses and patterns, in total, per mode and per delay, plus the runtime. In-sample diagnostics only (DESIGN.md §8.8). |
+| `SearchSummary.h/.cpp` | The run summary (DESIGN.md F6c, F7): settings, and per side the rankings, tested and eligible hypotheses and patterns, in total, per mode and per delay, plus the runtime, then every pattern with trades, win %, nominal profit factor, CL and time exits. In-sample diagnostics only (DESIGN.md §8.8). |
 | `SearchCommandLine.h/.cpp` | The `palsearch` command: `parseSearchCommandLine()` (throws `CommandLineError`), `searchUsage()`, `loadPrices()` (any format `libs/timeseries` reads, optional in-sample period, optional palsetup rounding by symbol) and `runSearchCommand()`. In the library so the tests can run the whole command; `src/palsearch/main.cpp` only maps errors to exit codes. |
 | `CMakeLists.txt` | Static library `palsearch`, linking `priceactionlab`, `timeseries` and `concurrency`, and the `palsearch_unit_tests` target. The executable is `src/palsearch` (target `palsearch_cli`, output `palsearch`). |
 | `test/TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
 | `test/PalTestSupport.h` | Parsing PAL text or files with the existing parser, `discoveredFromAst()` (parsed pattern → `DiscoveredPattern`), and `astDifference()` (compares two ASTs including the description, which `operator==` ignores). |
 | `test/OutcomeTableTest.cpp` | Entry, target, stop, same-bar conflict, unresolved and short-side rules. |
 | `test/PalTradeSimulatorTest.cpp` | Position blocking, delay blocking under both rules (formation bar, signal bar), unresolved trades under both rules, max consecutive losses. |
+| `test/ExitRulesTest.cpp` | Same-day exits, time exits (win, loss, exactly flat, last active bar, no exit bar), the first order's tick without same-day exits, time exits in the statistics, the nominal threshold and profit factor, and bit-for-bit equality with PAL's measures without time exits. |
 | `test/ExitPriceRoundingTest.cpp` | Execution ticks by date, the broker's target/stop and rounding, the DIA trade rounding turns into a loss, and the tick of an order that fills on a later bar. |
-| `test/BacktesterAgreementTest.cpp` | Acceptance test 10: every pattern of the production search (SignalBar, tick-rounded exits), DIA and UNG, both sides, backtested with `PalStrategy`: Trades, win % and CL equal. A hidden `[test10debug]` case prints one pattern's trades from both. |
+| `test/BacktesterAgreementTest.cpp` | Acceptance test 10: every pattern of the production search (SignalBar, tick-rounded exits), DIA and UNG, both sides, for each exit configuration of a grid (same-day exits yes/no × max hold none, 8/8, 5/12), backtested with `PalStrategy` configured the same way: Trades, win % and CL equal. The default run covers PAL's exit rules and the production defaults (about 1.5 minutes); the other four combinations are hidden under `[test10grid]`. Run the full grid, `palsearch_unit_tests "[test10]"` (about 4.5 minutes), before committing any change to the exit or simulation code. `PALSEARCH_TEST10_VERBOSE=1` prints a line per case; a hidden `[test10debug]` case prints one pattern's trades from both. |
 | `test/ConditionPatternTest.cpp` | Strict `>` evaluation, delay handling, reading parsed long and short patterns. |
 | `test/PalPercentTest.cpp` | Half-up rounding and formatting. |
 | `test/PalExportFixtureTest.cpp` | Golden acceptance tests 2 and 3: PAL's exported DIA and UNG patterns, simulated by the search's simulation core. |
@@ -187,8 +190,15 @@ them.
   2001-04-09, then cents). The order that can fill on the entry bar is rounded with the entry bar's
   tick; one that fills on a later bar k, with bar k-1's (the bar it is placed on). With
   `--pal-compatible` (and in the reference comparisons) the prices are PAL's: unrounded, in double.
-- **Exits are checked from the entry bar itself** onward, using each bar's High and Low.
-  Touching a level counts: for a long, `Low <= stop` or `High >= target`.
+- **Exits are checked** with each bar's High and Low, from the entry bar itself with **same-day
+  exits** (PAL, `--pal-compatible`), otherwise from the bar after it (production, as palvalidator's
+  default and the generated WealthLab 8 code; `ExitRules`, DESIGN.md §3.6, §8.6). Touching a level
+  counts: for a long, `Low <= stop` or `High >= target`.
+- **Maximum holding period** N per side (production 8/8; 0 = none, PAL): the stop and target are
+  active up to bar `t+1+N`; a trade still open then exits at `Open[t+2+N]` (a *time exit*, the
+  backtester's market-on-open exit), a win if its return is positive (exactly the entry price is a
+  loss), unresolved if that bar is past the data. Each trade also has its profit in nominal units
+  (`OutcomeTable::profitUnits`: +1 target, -1 stop, a time exit's return / T or / S).
 - **Stop is checked first.** If target and stop are both hit on the same bar, the trade is a
   loss.
 - A trade with no exit by the last bar is **unresolved** and is not counted.
@@ -243,8 +253,15 @@ reference has the matching `pal_percents()`.
 - **Counts:** `tested` = (ranking, delay) pairs simulated; `eligible` = those with at least
   `minTrades` signal bars inside the data.
 - **Tolerances:** the filter accepts `win% >= threshold - 1e-9`, and the delay policy replaces a
-  delay only if `win% > best + 1e-9`. Both match the reference exactly; don't change one without the
+  delay only if `win% > best + 1e-9` (both on the nominal win %). Both match the reference exactly; don't change one without the
   other.
+- **Time exits and the threshold** (owner decision, DESIGN.md §3.7): the minimum profitability is
+  compared with the *nominal* win % `100·G/(G+L)` (`TradeStatistics::nominalWinPercent`): G counts
+  target exits plus time-exit gains / T, L stop exits plus time-exit losses / S, so passing means a
+  nominal profit factor `G·T/(L·S) >= Pf`. Without time exits it is PAL's win % test, bit for bit
+  (`ExitRulesTest` checks every win/trade count up to 200). The reported win % stays the
+  backtester's (return > 0). The delay policy ranks by the nominal win % (identical without time
+  exits).
 - **Threshold:** in production palsetup supplies the minimum profitability. Its printed values
   differ from `profitabilityThreshold()` by up to 5e-8. Both use the same target and stop (palsetup's
   are `decimal<8>` and printed exactly); palsetup computes `100·2/(2 + T/S)` in `decimal<8>`, rounding
@@ -308,9 +325,14 @@ build/src/palsearch/palsearch --data DIA_IS.txt --catalog docs/pal-replacement/r
   bars. PAL's tie handling is not implemented yet: ties are always skipped.
 - Production statistics are the backtester's: `--delay-blocking SignalBar` and `--exit-prices tick`
   (rounded to the tick of `--symbol`, or of the file name's leading letters; a symbol without
-  security attributes is an error unless `--exit-prices unrounded`). `--pal-compatible` switches to
-  `PalFormationBar` and unrounded prices; either can still be given explicitly. The summary and the
-  settings file record both.
+  security attributes is an error unless `--exit-prices unrounded`), `--same-day-exits no` and
+  `--max-hold 8` (`--max-hold-long`/`--max-hold-short` for one side; 0 = none), palvalidator's
+  defaults. `--pal-compatible` switches to `PalFormationBar`, unrounded prices, same-day exits and no
+  holding period; each can still be given explicitly. The summary records all of them and lists
+  every pattern with its trades, win %, nominal profit factor, CL and time exits. With `--setup`
+  the settings file gets a top-level `"exits"` section (`sameDayExits`, `maxHoldingBarsLong`,
+  `maxHoldingBarsShort`) for palvalidator to read (step 9f); its `"holdingPeriod"` is palsetup's
+  ROC period, not a time limit.
 - `--out` writes both sides in one file (one header, long blocks then short blocks);
   `--out-long`/`--out-short` write one side each. palvalidator reads any of them through its
   config file's `IRPath`, unchanged.

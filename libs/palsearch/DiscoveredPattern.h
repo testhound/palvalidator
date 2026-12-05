@@ -45,6 +45,12 @@ namespace mkc_palsearch
     std::uint32_t winPercentHundredths = 0;   ///< traded side, see palWinPercentHundredths()
     std::uint32_t maxConsecutiveLosses = 0;
 
+    /// Not in PAL's export: the nominal profit factor (TradeStatistics::profitFactor; infinite
+    /// with no losses) and the number of trades closed by the maximum holding period. Reported in
+    /// the run summary.
+    double profitFactor = 0.0;
+    std::uint32_t timeExits = 0;
+
     /// Smallest bar offset in the conditions (DESIGN.md 3.4).
     std::uint32_t delay() const;
 

@@ -6,11 +6,19 @@
 //   1. entry at Open[t+1];
 //   2. long:  target = entry * (1 + T/100), stop = entry * (1 - S/100)
 //      short: target = entry * (1 - T/100), stop = entry * (1 + S/100);
-//   3. exits are checked from the entry bar (t+1) onward with each bar's High and Low:
+//   3. exits are checked with each bar's High and Low, from the entry bar (t+1) with same-day exits,
+//      otherwise from t+2 (ExitRules):
 //      long  stop hit if Low <= stop,  target hit if High >= target;
 //      short stop hit if High >= stop, target hit if Low <= target;
 //   4. if both are hit on the same bar the trade is a loss;
-//   5. a trade with no exit by the last bar is unresolved (not counted).
+//   5. with a maximum holding period N, a trade not closed by bar t+1+N exits at Open[t+2+N]
+//      (a time exit; ExitRules.h);
+//   6. a trade with no exit by the last bar is unresolved (not counted).
+// PAL's rules (ExitRules::pal()) are same-day exits and no holding period.
+//
+// Besides win or loss, each trade has its profit in nominal units (profitUnits()): +1 for the
+// target, -1 for the stop, and for a time exit its return divided by T (a gain) or by S (a loss).
+// The acceptance filter uses them (AcceptanceFilter, DESIGN.md 3.7).
 //
 // Two price conventions:
 //   - unrounded (PAL, --pal-compatible): target and stop in double, operation for operation as
@@ -18,7 +26,8 @@
 //   - rounded to the execution tick (production): target and stop exactly as the backtester's
 //     broker computes and rounds them (ExitPriceRounding), so the outcome is the backtest's.
 //
-// The outcome depends only on (side, T, S, t), so one table per side serves every pattern.
+// The outcome depends only on (side, T, S, exit rules, t), so one table per side serves every
+// pattern.
 // The table is immutable after construction and safe to share between threads.
 
 #pragma once
@@ -28,6 +37,7 @@
 #include <vector>
 
 #include "ExitPriceRounding.h"
+#include "ExitRules.h"
 #include "PalSearchTypes.h"
 #include "PriceMatrix.h"
 #include "number.h"
@@ -41,6 +51,15 @@ namespace mkc_palsearch
     Win = 1
   };
 
+  /// How a trade ended.
+  enum class ExitKind : std::int8_t
+  {
+    None = -1,   ///< unresolved
+    Stop = 0,
+    Target = 1,
+    Time = 2     ///< maximum holding period reached: exit at the next open
+  };
+
   class OutcomeTable
   {
   public:
@@ -49,19 +68,22 @@ namespace mkc_palsearch
      * @param side       Trade direction.
      * @param targetPct  Profit target in percent of the entry price (> 0).
      * @param stopPct    Stop loss in percent of the entry price (> 0).
+     * @param rules      Same-day exits and maximum holding period (default: PAL's).
      * @throws std::invalid_argument if a percentage is not positive.
      */
-    OutcomeTable(const PriceMatrix& prices, Side side, double targetPct, double stopPct);
+    OutcomeTable(const PriceMatrix& prices, Side side, double targetPct, double stopPct,
+                 ExitRules rules = ExitRules::pal());
 
     /**
      * @brief Outcomes with target and stop rounded to the execution tick, as the backtester trades
      *        them: for a signal on bar t the entry is Open[t+1] (as a decimal<8>); the exit orders
-     *        checked on the entry bar are dated t+1, those checked on a later bar k are dated k-1.
+     *        checked on the entry bar (same-day exits) are dated t+1, those checked on a later bar k
+     *        are dated k-1.
      * @throws std::invalid_argument if a percentage is not positive, or a price in `prices` is not
      *         a decimal<8> value (prices must come from a decimal time series).
      */
     OutcomeTable(const PriceMatrix& prices, Side side, const num::DefaultNumber& targetPct,
-                 const num::DefaultNumber& stopPct, const ExitPriceRounding& rounding);
+                 const num::DefaultNumber& stopPct, const ExitPriceRounding& rounding, ExitRules rules);
 
     /// Number of bars (equals the PriceMatrix size).
     std::size_t size() const { return mOutcome.size(); }
@@ -75,6 +97,15 @@ namespace mkc_palsearch
     /// Bar on which the trade for a signal on `signalBar` exits; size() if unresolved.
     std::uint32_t exitBar(std::size_t signalBar) const { return mExitBar[signalBar]; }
 
+    /// How the trade for a signal on `signalBar` ended.
+    ExitKind exitKind(std::size_t signalBar) const { return static_cast<ExitKind>(mExitKind[signalBar]); }
+
+    /// The trade's profit in nominal units: +1 target, -1 stop; a time exit's return in percent
+    /// divided by T if positive, by S otherwise. 0 if unresolved.
+    double profitUnits(std::size_t signalBar) const { return mProfitUnits[signalBar]; }
+
+    const ExitRules& exitRules() const { return mRules; }
+
     Side side() const { return mSide; }
     double targetPercent() const { return mTargetPct; }
     double stopPercent() const { return mStopPct; }
@@ -83,7 +114,15 @@ namespace mkc_palsearch
     Side mSide;
     double mTargetPct;
     double mStopPct;
+    ExitRules mRules;
     std::vector<std::int8_t> mOutcome;
+    std::vector<std::int8_t> mExitKind;
     std::vector<std::uint32_t> mExitBar;
+    std::vector<double> mProfitUnits;
+
+    /// Fills the table; `levels.start(t)` prepares signal t, `levels.at(t, k)` gives the target
+    /// and stop active on bar k.
+    template <class Levels>
+    void build(const PriceMatrix& prices, Levels& levels);
   };
 } // namespace mkc_palsearch

@@ -4,7 +4,7 @@
 //
 // A pattern with delay d fires on signal bar t exactly when its undelayed ranking holds on the
 // formation bar f = t - d. Whether the signal is taken after the previous trade's exit bar e
-// depends on the delay-blocking rule (libs/backtesting/DelayBlockingRule.h, DESIGN.md 8.6):
+// depends on the delay-blocking rule (DelayBlockingRule.h, DESIGN.md 8.6):
 //   PalFormationBar  f >= e (PAL's rule 6). Unresolved trades (no exit before the end of data) are
 //                    not counted and do not block later signals (PAL's rule 5).
 //   SignalBar        t >= e, as the backtester and the generated strategy code trade it. An
@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "DelayBlockingRule.h"
@@ -26,14 +27,22 @@
 
 namespace mkc_palsearch
 {
-  /// Trade statistics as PAL reports them.
+  /// Trade statistics as PAL reports them, plus the time exits (maximum holding period).
   struct TradeStatistics
   {
     std::uint32_t trades = 0;               ///< counted (resolved) trades
-    std::uint32_t wins = 0;                 ///< trades that hit the target
+    std::uint32_t wins = 0;                 ///< trades with a positive return (target, or a time exit)
     std::uint32_t maxConsecutiveLosses = 0; ///< PAL's CL
 
+    /// Time exits among the wins and losses, and their summed profit in nominal units
+    /// (OutcomeTable::profitUnits: return / T for a gain, |return| / S for a loss).
+    std::uint32_t timeExitWins = 0;
+    std::uint32_t timeExitLosses = 0;
+    double timeExitGainUnits = 0.0;
+    double timeExitLossUnits = 0.0;
+
     std::uint32_t losses() const { return trades - wins; }
+    std::uint32_t timeExits() const { return timeExitWins + timeExitLosses; }
 
     /// Percentage of winning trades, computed as 100.0 * wins / trades (0 if no trades).
     double winPercent() const
@@ -41,10 +50,41 @@ namespace mkc_palsearch
       return trades == 0 ? 0.0 : 100.0 * static_cast<double>(wins) / static_cast<double>(trades);
     }
 
+    /// Gains in units of T: one per target exit, plus the time exits' gains.
+    double gainUnits() const { return static_cast<double>(wins - timeExitWins) + timeExitGainUnits; }
+
+    /// Losses in units of S: one per stop exit, plus the time exits' losses.
+    double lossUnits() const { return static_cast<double>(losses() - timeExitLosses) + timeExitLossUnits; }
+
+    /**
+     * @brief The win % the profitability threshold is compared with (DESIGN.md 3.7, owner decision
+     *        8.6): 100 * gainUnits / (gainUnits + lossUnits). The threshold Pf / (Pf + T/S) is the
+     *        win % at which wins at +T and losses at -S give profit factor Pf; this measure counts a
+     *        time exit by what it actually returned, so passing it means a nominal profit factor of
+     *        at least Pf. Without time exits it equals winPercent(), bit for bit.
+     */
+    double nominalWinPercent() const
+    {
+      const double gain = gainUnits(), total = gain + lossUnits();
+      return total > 0.0 ? 100.0 * gain / total : 0.0;
+    }
+
+    /// Nominal profit factor (gainUnits * T) / (lossUnits * S), given payoffRatio = T / S;
+    /// infinite with no losses. Without time exits: wins * T / (losses * S).
+    double profitFactor(double payoffRatio) const
+    {
+      const double loss = lossUnits();
+      if (loss <= 0.0)
+        return std::numeric_limits<double>::infinity();
+      return gainUnits() * payoffRatio / loss;
+    }
+
     friend bool operator==(const TradeStatistics& a, const TradeStatistics& b)
     {
       return a.trades == b.trades && a.wins == b.wins &&
-             a.maxConsecutiveLosses == b.maxConsecutiveLosses;
+             a.maxConsecutiveLosses == b.maxConsecutiveLosses && a.timeExitWins == b.timeExitWins &&
+             a.timeExitLosses == b.timeExitLosses && a.timeExitGainUnits == b.timeExitGainUnits &&
+             a.timeExitLossUnits == b.timeExitLossUnits;
     }
   };
 
@@ -88,14 +128,26 @@ namespace mkc_palsearch
             }
 
           ++stats.trades;
+          const bool timeExit = table.exitKind(signalBar) == ExitKind::Time;
           if (outcome == TradeOutcome::Win)
             {
               ++stats.wins;
               lossRun = 0;
+              if (timeExit)
+                {
+                  ++stats.timeExitWins;
+                  stats.timeExitGainUnits += table.profitUnits(signalBar);
+                }
             }
-          else if (++lossRun > stats.maxConsecutiveLosses)
+          else
             {
-              stats.maxConsecutiveLosses = lossRun;
+              if (++lossRun > stats.maxConsecutiveLosses)
+                stats.maxConsecutiveLosses = lossRun;
+              if (timeExit)
+                {
+                  ++stats.timeExitLosses;
+                  stats.timeExitLossUnits -= table.profitUnits(signalBar);
+                }
             }
           busyUntil = table.exitBar(signalBar);
         }

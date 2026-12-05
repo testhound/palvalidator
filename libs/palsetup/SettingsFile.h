@@ -8,6 +8,7 @@
 #include "PalSetupTypes.h"
 #include "SplitDates.h"
 #include "SplitPlan.h"
+#include "TradeExitSettings.h"
 #include <filesystem>
 #include <rapidjson/document.h>
 #include <string>
@@ -29,6 +30,9 @@ struct SetupRunRecord
     const SplitPlan& plan;
     /// A search's own settings (catalog, search parameters), written as "search"; nullptr = none.
     const rapidjson::Value* search = nullptr;
+    /// The trade exits the search used and palvalidator is to use, written as "exits";
+    /// nullptr = none (palsetup alone).
+    const TradeExitSettings* exits = nullptr;
 };
 
 /// The settings as JSON text (2-space indented, ends with a newline).

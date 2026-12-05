@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -149,6 +150,29 @@ TEST_CASE("Command line: defaults and settings", "[cli]")
     REQUIRE_FALSE(parseSearchCommandLine({"--data", "d/NOSUCH_IS.txt", "--catalog", "c.json", "--long", "1,1",
                                           "--exit-prices", "unrounded"}).config.exitTickSymbol);
   }
+  SECTION("exit rules (DESIGN.md 8.6)")
+  {
+    // Production: palvalidator's defaults.
+    const SearchCommand c = parseSearchCommandLine(diaArgs());
+    REQUIRE_FALSE(c.config.sameDayExits);
+    REQUIRE(c.config.maxHoldingPeriodLong == 8);
+    REQUIRE(c.config.maxHoldingPeriodShort == 8);
+    REQUIRE(c.config.exitRules(Side::Short) == ExitRules{false, 8});
+    // PAL-compatible: same-day exits, no holding period, unless given.
+    const SearchCommand pal = parseSearchCommandLine(with(diaArgs(), {"--pal-compatible"}));
+    REQUIRE(pal.config.sameDayExits);
+    REQUIRE(pal.config.exitRules(Side::Long) == ExitRules::pal());
+    REQUIRE(pal.config.exitRules(Side::Short) == ExitRules::pal());
+    const SearchCommand palHold = parseSearchCommandLine(
+      with(diaArgs(), {"--pal-compatible", "--same-day-exits", "no", "--max-hold-short", "6"}));
+    REQUIRE(palHold.config.exitRules(Side::Long) == ExitRules{false, 0});
+    REQUIRE(palHold.config.exitRules(Side::Short) == ExitRules{false, 6});
+    // Both sides, then one side overridden (later options win).
+    const SearchCommand both = parseSearchCommandLine(
+      with(diaArgs(), {"--same-day-exits", "yes", "--max-hold", "10", "--max-hold-long", "0"}));
+    REQUIRE(both.config.exitRules(Side::Long) == ExitRules{true, 0});
+    REQUIRE(both.config.exitRules(Side::Short) == ExitRules{true, 10});
+  }
   SECTION("help")
   {
     REQUIRE(parseSearchCommandLine({"--help"}).help);
@@ -182,6 +206,9 @@ TEST_CASE("Command line: errors", "[cli]")
   requireError(with(diaArgs(), {"--name", "DIA IS.txt"}), "white space");
   requireError(with(diaArgs(), {"--bogus", "1"}), "unknown option '--bogus'");
   requireError(with(diaArgs(), {"--delay-blocking", "Formation"}), "expected SignalBar or PalFormationBar");
+  requireError(with(diaArgs(), {"--same-day-exits", "true"}), "--same-day-exits: expected yes or no");
+  requireError(with(diaArgs(), {"--max-hold", "-1"}), "whole number");
+  requireError(with(diaArgs(), {"--max-hold-long", "x"}), "whole number");
   requireError(with(diaArgs(), {"--exit-prices", "round"}), "expected tick or unrounded");
   requireError({"--data", "d/NOSUCH_IS.txt", "--catalog", "c.json", "--long", "1,1"},
                "'NOSUCH' has no security attributes; give --symbol, or --exit-prices unrounded");
@@ -223,6 +250,29 @@ TEST_CASE("palsearch writes exactly the reference outputs, on any thread count",
         REQUIRE_THAT(summary, ContainsSubstring("hypotheses eligible: 148219"));
         REQUIRE_THAT(summary, ContainsSubstring("total patterns: 12838"));
         REQUIRE_THAT(summary, ContainsSubstring("target 1.08202%, stop 1.394308%"));
+        REQUIRE_THAT(summary, ContainsSubstring("same-day exits: yes\n"));
+        REQUIRE_THAT(summary, ContainsSubstring("maximum holding period: long none, short none\n"));
+
+        // One summary line per pattern (mode, Index, Index Date, delay, trades, win %, PF, CL, time
+        // exits). PAL's threshold Pf/(Pf + T/S) with Pf = 2 means every pattern has a nominal profit
+        // factor of at least 2; PAL's rules have no time exits.
+        std::size_t patternLines = 0;
+        std::istringstream lines(summary);
+        for (std::string line; std::getline(lines, line);)
+          {
+            std::istringstream fields(line);
+            std::vector<std::string> f{std::istream_iterator<std::string>(fields), {}};
+            if (f.size() == 9 && (f[0] == "Close" || f[0] == "HighLow" || f[0] == "Mixed" || f[0] == "OpenClose"))
+              {
+                ++patternLines;
+                INFO(line);
+                REQUIRE((f[6] == "inf" || std::stod(f[6]) >= 2.0 - 1e-9));
+                REQUIRE(f[8] == "0");
+              }
+          }
+        REQUIRE(patternLines == 12838);
+        for (const auto& p : s.result.allPatterns())
+          REQUIRE(p.profitFactor >= 2.0 - 1e-9);
         REQUIRE(s.numTemplates == 521);
         REQUIRE(s.result.numPatterns() == 12838);
       }

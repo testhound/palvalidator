@@ -53,7 +53,8 @@ DirectoryPaths createOutputDirectories(const PreparedSetup& setup, const std::fi
 ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const CombinedStatisticsResults& stats,
                                          const DirectoryPaths& paths, std::ostream& log,
                                          const std::string& program, const rapidjson::Value* search,
-                                         const std::optional<std::filesystem::path>& settingsFile)
+                                         const std::optional<std::filesystem::path>& settingsFile,
+                                         const TradeExitSettings* exits)
 {
     const SetupConfiguration& config = setup.config;
     BidAskAnalyzer bidAsk(log);
@@ -64,7 +65,7 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
     files.writeValidationFiles(paths, setup.split, config, *setup.series, setup.dates);
     files.writeSeparateDetailsFile(paths.getValDir(), config, stats, setup.selection.cleanStart,
                                    setup.split, out.spreads);
-    SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search};
+    SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search, exits};
     if (settingsFile) {
         writeSetupSettingsFileAs(*settingsFile, record);
         out.settingsFile = *settingsFile;

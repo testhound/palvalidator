@@ -2,6 +2,7 @@
 
 #include "SearchSummary.h"
 
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 
@@ -27,6 +28,37 @@ namespace mkc_palsearch
           << std::setw(10) << c.patterns << "\n";
     }
 
+    std::string holdText(std::uint32_t bars)
+    {
+      return bars == 0 ? std::string("none") : std::to_string(bars) + " bars";
+    }
+
+    /// One line per pattern, in export order: what the export holds, plus the nominal profit
+    /// factor and the time exits.
+    void writePatterns(std::ostream& out, const SideSearchResult& r)
+    {
+      out << "  patterns (export order; PF = nominal profit factor, DESIGN.md 3.7):\n"
+          << "    " << std::left << std::setw(10) << "mode" << std::right << std::setw(6) << "Index"
+          << std::setw(16) << "Index Date" << std::setw(7) << "delay" << std::setw(8) << "trades"
+          << std::setw(9) << "win %" << std::setw(10) << "PF" << std::setw(5) << "CL"
+          << std::setw(12) << "time exits" << "\n";
+      for (const DiscoveredPattern& p : r.patterns)
+        {
+          std::ostringstream win, pf;
+          win << p.winPercentHundredths / 100 << '.' << std::setw(2) << std::setfill('0')
+              << p.winPercentHundredths % 100;
+          if (std::isinf(p.profitFactor))
+            pf << "inf";
+          else
+            pf << std::fixed << std::setprecision(3) << p.profitFactor;
+          out << "    " << std::left << std::setw(10) << searchModeName(p.searchMode()) << std::right
+              << std::setw(6) << p.index << std::setw(16) << p.indexDate.toString() << std::setw(7)
+              << p.delay() << std::setw(8) << p.trades << std::setw(9) << win.str() << std::setw(10)
+              << pf.str() << std::setw(5) << p.maxConsecutiveLosses << std::setw(12) << p.timeExits
+              << "\n";
+        }
+    }
+
     void writeSide(std::ostream& out, const char* name, const SideSearchResult& r)
     {
       out << name << ":\n"
@@ -44,6 +76,7 @@ namespace mkc_palsearch
           << std::setw(14) << "tested" << std::setw(14) << "eligible" << std::setw(10) << "patterns" << "\n";
       for (std::size_t d = 0; d < r.perDelay.size(); ++d)
         row(out, std::to_string(d), r.perDelay[d]);
+      writePatterns(out, r);
     }
   } // namespace
 
@@ -74,6 +107,9 @@ namespace mkc_palsearch
         << "exit prices: "
         << (c.exitTickSymbol ? "rounded to the " + *c.exitTickSymbol + " tick" : std::string("unrounded (PAL)"))
         << "\n"
+        << "same-day exits: " << (c.sameDayExits ? "yes" : "no") << "\n"
+        << "maximum holding period: long " << holdText(c.maxHoldingPeriodLong) << ", short "
+        << holdText(c.maxHoldingPeriodShort) << "\n"
         << "minimum trades: " << c.minTrades << "\n"
         << "maximum consecutive losers: " << c.maxConsecutiveLosers << "\n"
         << "minimum profit factor: " << (c.minProfitFactor > 0 ? std::to_string(c.minProfitFactor) : "off") << "\n"

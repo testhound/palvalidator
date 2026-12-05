@@ -48,7 +48,7 @@ namespace
     config.shortSide = params;
     config.minTrades = 3;
     config.maxConsecutiveLosers = 100;
-    config.delayBlockingRule = mkc_palsearch::DelayBlockingRule::PalFormationBar;   // the expected values follow PAL's rule
+    config.usePalTradingRules();   // the expected values follow PAL's trading rules
     config.maxDelay = 2;
     return config;
   }

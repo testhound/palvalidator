@@ -4,21 +4,26 @@
 // (PalStrategy, unchanged) on the same in-sample data, target and stop. Trades, win % and CL must
 // equal the search's values exactly.
 //
-// The search runs as in production: delay blocking SignalBar (the backtester's rule) and each
-// trade's target and stop rounded to the security's execution tick (ExitPriceRounding, the
-// backtester's rounding). The backtester is configured as the search simulates (DESIGN.md 3.6):
-// one position at a time (no pyramiding), no maximum holding period, and stop and target active
-// from the entry bar (same-day exits). Neither models commissions or slippage.
+// The search runs with the production trading rules: delay blocking SignalBar (the backtester's
+// rule) and each trade's target and stop rounded to the security's execution tick
+// (ExitPriceRounding, the backtester's rounding). The exit rules are a grid, each configured the
+// same way in both (palvalidator's "same day exits" and "max holding period" answers):
+//   same-day exits yes / no  x  maximum holding period none / 8 and 8 / 5 long and 12 short
+// for DIA and UNG, long and short. The default run checks PAL's exit rules and the production
+// defaults; the other four combinations are hidden (tag [test10grid]), and "[test10]" runs all six.
+// The backtester trades one position at a time (no pyramiding).
+// Neither models commissions or slippage.
 //
-// PAL's rule (PalFormationBar, unrounded prices) is not part of this test: it is checked against
-// PAL's exports and the Python reference (acceptance tests 2, 6, 7); the backtester does not
-// implement it.
+// PAL's rules (PalFormationBar, unrounded prices) are not part of this test: they are checked
+// against PAL's exports and the Python reference (acceptance tests 2, 6, 7); the backtester does
+// not implement them.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <initializer_list>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -31,6 +36,7 @@
 #include "DelayBlockingRule.h"
 #include "PalPercent.h"
 #include "PalStrategy.h"
+#include "ParallelExecutors.h"
 #include "PatternSearchEngine.h"
 #include "Portfolio.h"
 #include "Security.h"
@@ -45,6 +51,9 @@ namespace
   const std::string kFixtureDir = PALSEARCH_FIXTURE_DIR;
   const std::string kCatalogFile = PALSEARCH_CATALOG_FILE;
 
+  /// Threads for the search and for the backtests (more only adds contention).
+  constexpr unsigned kThreads = 8;
+
   struct Market
   {
     std::string symbol, dataFile;
@@ -54,6 +63,27 @@ namespace
 
   const Market kDIA{"DIA", "DIA_IS.txt", "1.08202", "1.394308", "1.197429", "1.211169", 9};
   const Market kUNG{"UNG", "UNG_IS.txt", "2.9257312", "3.323406", "2.9244484", "3.4026765", 10};
+
+  /// One exit configuration of the grid.
+  struct Exits
+  {
+    bool sameDayExits;
+    std::uint32_t holdLong, holdShort;   // 0 = none
+
+    std::string name() const
+    {
+      std::ostringstream s;
+      s << "same-day exits " << (sameDayExits ? "yes" : "no") << ", max hold ";
+      if (holdLong == 0 && holdShort == 0)
+        s << "none";
+      else
+        s << holdLong << "/" << holdShort;
+      return s.str();
+    }
+  };
+
+  const Exits kGrid[] = {{true, 0, 0}, {true, 8, 8}, {true, 5, 12},
+                         {false, 0, 0}, {false, 8, 8}, {false, 5, 12}};
 
   std::shared_ptr<mkc_timeseries::OHLCTimeSeries<Num>> loadSeries(const Market& m)
   {
@@ -72,34 +102,42 @@ namespace
     return p;
   }
 
-  /// The production search for one side of a market (window 500 keeps the run time down; the
-  /// window does not change how a pattern is simulated).
-  SideSearchResult search(const Market& m, Side side, const PriceMatrix& prices)
+  SearchConfiguration searchConfiguration(const Market& m, Side side, const Exits& exits)
   {
-    static const TemplateCatalog catalog = TemplateCatalog::loadFromFile(kCatalogFile);
     SearchConfiguration config;
     config.sourceFile = m.dataFile;
     (side == Side::Long ? config.longSide : config.shortSide) = sideParameters(m, side);
     config.minTrades = m.minTrades;
     config.maxDelay = 5;
-    config.candidateWindowBars = 500;
+    config.candidateWindowBars = 500;   // keeps the run time down; does not change a simulation
     config.delayBlockingRule = DelayBlockingRule::SignalBar;
     config.exitTickSymbol = m.symbol;
-    return PatternSearchEngine(prices, catalog, config).searchSide(side);
+    config.sameDayExits = exits.sameDayExits;
+    config.maxHoldingPeriodLong = exits.holdLong;
+    config.maxHoldingPeriodShort = exits.holdShort;
+    return config;
+  }
+
+  /// The production search for one side of a market.
+  SideSearchResult search(const Market& m, Side side, const Exits& exits, const PriceMatrix& prices)
+  {
+    static const TemplateCatalog catalog = TemplateCatalog::loadFromFile(kCatalogFile);
+    concurrency::ThreadPoolExecutor<kThreads> pool;
+    return PatternSearchEngine(prices, catalog, searchConfiguration(m, side, exits)).searchSide(side, &pool);
   }
 
   /// The backtester run for one pattern, configured as the search simulates.
   std::shared_ptr<mkc_timeseries::BackTester<Num>>
   backtest(const std::shared_ptr<PriceActionLabPattern>& pattern,
            const std::shared_ptr<mkc_timeseries::OHLCTimeSeries<Num>>& series,
-           const std::string& symbol)
+           const std::string& symbol, const Exits& exits)
   {
     using namespace mkc_timeseries;
     auto security = std::make_shared<EquitySecurity<Num>>(symbol, symbol, series);
     auto portfolio = std::make_shared<Portfolio<Num>>("Test 10");
     portfolio->addSecurity(security);
-    const StrategyOptions options(false, 0, 0);   // one position, no maximum holding period
-    auto strategy = makePalStrategy<Num>("Test 10", pattern, portfolio, options, /*sameDayExits*/ true);
+    const StrategyOptions options(false, 0, exits.holdLong, exits.holdShort);   // one position
+    auto strategy = makePalStrategy<Num>("Test 10", pattern, portfolio, options, exits.sameDayExits);
     const DateRange range(series->getFirstDateTime(), series->getLastDateTime());
     return BackTesterFactory<Num>::backTestStrategy(strategy, TimeFrame::DAILY, range);
   }
@@ -136,11 +174,17 @@ namespace
     BacktestStatistics backtest;
   };
 
-  void checkAgreement(const Market& m, Side side)
+  struct AgreementResult
+  {
+    std::size_t patterns = 0, timeExits = 0;
+    std::vector<Mismatch> mismatches;
+  };
+
+  AgreementResult agreement(const Market& m, Side side, const Exits& exits)
   {
     const auto series = loadSeries(m);
     const PriceMatrix prices = PriceMatrix::fromTimeSeries(*series);
-    const SideSearchResult result = search(m, side, prices);
+    const SideSearchResult result = search(m, side, exits, prices);
 
     const AstBuilder builder;
     std::vector<std::shared_ptr<PriceActionLabPattern>> asts;
@@ -149,76 +193,110 @@ namespace
       asts.push_back(builder.build(p));
 
     // Each pattern has its own portfolio, strategy and backtester.
-    std::vector<Mismatch> mismatches;
+    AgreementResult out;
+    out.patterns = result.patterns.size();
+    for (const auto& p : result.patterns)
+      out.timeExits += p.timeExits;
     std::mutex mutex;
     std::atomic<std::size_t> next{0};
-    const unsigned numThreads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
     std::vector<std::thread> workers;
-    for (unsigned w = 0; w < numThreads; ++w)
+    for (unsigned w = 0; w < kThreads; ++w)
       workers.emplace_back([&] {
         for (std::size_t i = next++; i < asts.size(); i = next++)
           {
             const DiscoveredPattern& p = result.patterns[i];
-            const BacktestStatistics b = statistics(*backtest(asts[i], series, m.symbol));
+            const BacktestStatistics b = statistics(*backtest(asts[i], series, m.symbol, exits));
             if (b.trades != p.trades || palWinPercentHundredths(b.wins, b.trades) != p.winPercentHundredths ||
                 b.maxConsecutiveLosses != p.maxConsecutiveLosses)
               {
                 std::lock_guard<std::mutex> lock(mutex);
-                mismatches.push_back({i, p.delay(), p.trades, p.winPercentHundredths,
-                                      p.maxConsecutiveLosses, b});
+                out.mismatches.push_back({i, p.delay(), p.trades, p.winPercentHundredths,
+                                          p.maxConsecutiveLosses, b});
               }
           }
       });
     for (auto& t : workers)
       t.join();
-    std::sort(mismatches.begin(), mismatches.end(),
+    std::sort(out.mismatches.begin(), out.mismatches.end(),
               [](const Mismatch& a, const Mismatch& b) { return a.patternNumber < b.patternNumber; });
+    return out;
+  }
 
+  void checkAgreement(const Market& m, Side side, const Exits& exits)
+  {
+    const AgreementResult r = agreement(m, side, exits);
     std::ostringstream report;
-    report << m.symbol << (side == Side::Long ? " long" : " short") << ": " << result.patterns.size()
-           << " patterns, " << mismatches.size() << " differ";
-    for (const auto& x : mismatches)
+    report << m.symbol << (side == Side::Long ? " long" : " short") << ", " << exits.name() << ": "
+           << r.patterns << " patterns (" << r.timeExits << " time exits), " << r.mismatches.size()
+           << " differ";
+    for (const auto& x : r.mismatches)
       report << "\n  pattern " << x.patternNumber << " delay " << x.delay << ": search "
              << x.searchTrades << " trades, " << x.searchWinHundredths << "/100 %, CL " << x.searchCL
              << "; backtester " << x.backtest.trades << " trades, "
              << palWinPercentHundredths(x.backtest.wins, x.backtest.trades) << "/100 %, CL "
              << x.backtest.maxConsecutiveLosses;
     INFO(report.str());
-    CHECK(result.patterns.size() > 0);
-    CHECK(mismatches.empty());
+    CHECK(r.patterns > 0);
+    CHECK(r.mismatches.empty());
+    if (std::getenv("PALSEARCH_TEST10_VERBOSE"))
+      WARN(report.str());
   }
 }
 
+namespace
+{
+  void checkGridEntries(std::initializer_list<std::size_t> entries)
+  {
+    for (const std::size_t e : entries)
+      for (const Market* m : {&kDIA, &kUNG})
+        for (const Side side : {Side::Long, Side::Short})
+          {
+            DYNAMIC_SECTION(m->symbol << (side == Side::Long ? " long, " : " short, ") << kGrid[e].name())
+              {
+                checkAgreement(*m, side, kGrid[e]);
+              }
+          }
+  }
+}
+
+// The default run: PAL's exit rules (grid entry 0: same-day exits, no limit) and the production defaults (entry 4: no
+// same-day exits, 8/8).
 TEST_CASE("Acceptance test 10: the backtester agrees with the search", "[fixture][backtester][test10]")
 {
-  for (const Market* m : {&kDIA, &kUNG})
-    for (const Side side : {Side::Long, Side::Short})
-      {
-        DYNAMIC_SECTION(m->symbol << (side == Side::Long ? " long" : " short"))
-          {
-            checkAgreement(*m, side);
-          }
-      }
+  checkGridEntries({0, 4});
+}
+
+// The rest of the grid (hidden; about three minutes). Run the full grid with
+//   palsearch_unit_tests "[test10]"
+// before committing any change to the search's exit or simulation code (CLAUDE.md).
+TEST_CASE("Acceptance test 10, the rest of the grid", "[.][fixture][backtester][test10][test10grid]")
+{
+  checkGridEntries({1, 2, 3, 5});
 }
 
 // Diagnostic (hidden): one pattern's trades from the search and from the backtester.
 // PALSEARCH_TEST10_PATTERN=<n> [PALSEARCH_TEST10_MARKET=UNG] [PALSEARCH_TEST10_SIDE=short]
+// [PALSEARCH_TEST10_EXITS=<0..5>, the grid entry; default 4: no same-day exits, 8/8]
 TEST_CASE("Test 10 diagnostic: one pattern's trades", "[.][test10debug]")
 {
   const char* env = std::getenv("PALSEARCH_TEST10_PATTERN");
   REQUIRE(env != nullptr);
   const char* market = std::getenv("PALSEARCH_TEST10_MARKET");
   const char* sideName = std::getenv("PALSEARCH_TEST10_SIDE");
+  const char* exitsIndex = std::getenv("PALSEARCH_TEST10_EXITS");
   const Market& m = (market && std::string(market) == "UNG") ? kUNG : kDIA;
   const Side side = (sideName && std::string(sideName) == "short") ? Side::Short : Side::Long;
+  const Exits& exits = kGrid[exitsIndex ? std::stoul(exitsIndex) : 4];
 
   const auto series = loadSeries(m);
   const PriceMatrix prices = PriceMatrix::fromTimeSeries(*series);
-  const SideSearchResult result = search(m, side, prices);
+  const SideSearchResult result = search(m, side, exits, prices);
   const DiscoveredPattern& p = result.patterns.at(std::stoul(env));
   const SideParameters params = sideParameters(m, side);
+  const SearchConfiguration config = searchConfiguration(m, side, exits);
 
-  const OutcomeTable table(prices, side, params.targetPercent, params.stopPercent, ExitPriceRounding(m.symbol));
+  const OutcomeTable table(prices, side, params.targetPercent, params.stopPercent, ExitPriceRounding(m.symbol),
+                           config.exitRules(side));
   const auto ast = AstBuilder().build(p);
   std::size_t busy = 0;
   for (auto f : ConditionPattern::fromAst(*ast).formationBars(prices))
@@ -232,11 +310,12 @@ TEST_CASE("Test 10 diagnostic: one pattern's trades", "[.][test10debug]")
           break;
         }
       WARN("search: " << (table.outcome(t) == TradeOutcome::Win ? "WIN  " : "LOSS ")
-           << prices.timestamp(t).date() << " exit " << prices.timestamp(table.exitBar(t)).date());
+           << prices.timestamp(t).date() << " exit " << prices.timestamp(table.exitBar(t)).date()
+           << (table.exitKind(t) == ExitKind::Time ? " (time)" : ""));
       busy = table.exitBar(t);
     }
 
-  const auto bt = backtest(ast, series, m.symbol);
+  const auto bt = backtest(ast, series, m.symbol, exits);
   const auto& h = (*bt->beginStrategies())->getStrategyBroker().getClosedPositionHistory();
   for (auto it = h.beginTradingPositions(); it != h.endTradingPositions(); ++it)
     WARN("bt: " << (it->second->isWinningPosition() ? "WIN  " : "LOSS ") << it->second->getEntryPrice()
