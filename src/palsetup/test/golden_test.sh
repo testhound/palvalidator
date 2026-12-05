@@ -6,8 +6,10 @@
 #
 #   golden_test.sh PALSETUP DATASET_DIR MANIFEST_DIR [--update]
 #
-# --update rewrites the manifests (only after an intended, reviewed output change). stdout is not
-# compared: it contains absolute paths.
+# stdout is compared too (golden/NAME.stdout), with the dataset directory replaced by <DATASET>:
+# it prints numbers no output file holds (bar counts, clean-start date, zero-spread diagnostic, ...).
+#
+# --update rewrites the manifests and stdout files (only after an intended, reviewed change).
 set -u
 bin=$1; data=$2; manifests=$3; update=${4:-}
 work=$(mktemp -d)
@@ -30,13 +32,24 @@ for c in "${cases[@]}"; do
   fi
   actual="$work/$name.sha256"
   (cd "$dir" && find . -type f ! -name stdout.txt -print0 | sort -z | xargs -0 sha256sum) > "$actual"
+  stdout="$work/$name.stdout"
+  sed "s|$data/|<DATASET>/|g" "$dir/stdout.txt" > "$stdout"
   if [ "$update" = "--update" ]; then
-    cp "$actual" "$manifests/$name.sha256"; echo "updated $manifests/$name.sha256"
-  elif diff -u "$manifests/$name.sha256" "$actual" > "$work/$name.diff"; then
+    cp "$actual" "$manifests/$name.sha256"; cp "$stdout" "$manifests/$name.stdout"
+    echo "updated $manifests/$name.sha256 and $name.stdout"
+    continue
+  fi
+  if diff -u "$manifests/$name.sha256" "$actual" > "$work/$name.diff"; then
     echo "ok   $name: $(wc -l < "$actual") files identical"
   else
-    echo "FAIL $name: output differs from the manifest (lines starting - expected, + actual):"
+    echo "FAIL $name: output files differ from the manifest (lines starting - expected, + actual):"
     sed 's/^/  /' "$work/$name.diff"; status=1
+  fi
+  if diff -u "$manifests/$name.stdout" "$stdout" > "$work/$name.stdout.diff"; then
+    echo "ok   $name: stdout identical"
+  else
+    echo "FAIL $name: stdout differs (lines starting - expected, + actual):"
+    sed 's/^/  /' "$work/$name.stdout.diff"; status=1
   fi
 done
 exit $status
