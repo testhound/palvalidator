@@ -228,6 +228,25 @@ def simulate(fz, delay, table):
         cl = max(cl, run)
     return n, (100.0 * w / n if n else 0.0), cl
 
+def pal_win_hundredths(wins, trades):
+    """
+    Win percentage in hundredths of a percent, rounded as PAL prints it: exact halves
+    round UP (25/32 = 78.125% -> 7813 -> "78.13"). Python's round() and '%.2f' round
+    that tie down (78.12), so they must not be used. Exact integer arithmetic.
+    """
+    if trades == 0:
+        return 0
+    return (20000 * wins + trades) // (2 * trades)
+
+def pal_percents(wins, trades, side):
+    """
+    (PL, PS) as PAL prints them: the traded side rounded half up, the other side
+    100 minus that ROUNDED value (25/32 long -> PL 78.13, PS 21.87).
+    """
+    h = pal_win_hundredths(wins, trades)
+    traded, other = h / 100.0, (10000 - h) / 100.0
+    return (traded, other) if side == 'L' else (other, traded)
+
 def min_profitability(target_pct, stop_pct, pf=2.0):
     """PAL acceptance threshold (Harris profitability rule, alpha=1): P >= Pf/(Pf + T/S)."""
     return 100.0 * pf / (pf + target_pct / stop_pct)
@@ -330,9 +349,10 @@ def generate(A, dates, catalog, side, target_pct, stop_pct,
             if d is None:
                 continue
             N, w, cl = stats[d]
-            pl = w if side == 'L' else 100.0 - w
+            wins = round(w * N / 100.0)
+            pl, ps = pal_percents(wins, N, side)
             out.append(Pattern(index=index, index_date=dates[t_idx],
-                               pl=round(pl, 2), ps=round(100.0 - pl, 2),
+                               pl=pl, ps=ps,
                                trades=N, cl=cl, side=side,
                                target_pct=target_pct, stop_pct=stop_pct,
                                conds=chain_from_order(shape, order[t_idx], d)))

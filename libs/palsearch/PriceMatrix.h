@@ -1,0 +1,97 @@
+// PriceMatrix.h
+//
+// Contiguous, read-only OHLC price arrays for the search engine.
+//
+// Prices are stored as double. The conversion from the project's decimal type is exact in the
+// sense that matters for PAL (DESIGN.md N3): dec::decimal<8>::getAsDouble() divides the scaled
+// integer by 1e8, which yields the double nearest to the decimal value -- the same value Python's
+// float() produces for the same text, so comparisons match the reference implementation.
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <optional>
+#include <stdexcept>
+#include <vector>
+
+#include <boost/date_time/gregorian/gregorian.hpp>
+#include <boost/date_time/posix_time/posix_time.hpp>
+
+#include "PalSearchTypes.h"
+#include "TimeSeries.h"
+#include "number.h"
+
+namespace mkc_palsearch
+{
+  class PriceMatrix
+  {
+  public:
+    /**
+     * @brief Builds a matrix from parallel arrays.
+     * @throws std::invalid_argument if the arrays differ in length or the timestamps are not
+     *         strictly increasing.
+     */
+    PriceMatrix(std::vector<boost::posix_time::ptime> timestamps,
+                std::vector<double> open,
+                std::vector<double> high,
+                std::vector<double> low,
+                std::vector<double> close);
+
+    /// Builds a matrix from a time series (bars in time order).
+    template <class Decimal>
+    static PriceMatrix fromTimeSeries(const mkc_timeseries::OHLCTimeSeries<Decimal>& series)
+    {
+      const std::size_t n = series.getNumEntries();
+      std::vector<boost::posix_time::ptime> timestamps;
+      std::vector<double> open, high, low, close;
+      timestamps.reserve(n);
+      open.reserve(n);
+      high.reserve(n);
+      low.reserve(n);
+      close.reserve(n);
+
+      for (auto it = series.beginSortedAccess(); it != series.endSortedAccess(); ++it)
+        {
+          timestamps.push_back(it->getDateTime());
+          open.push_back(num::to_double(it->getOpenValue()));
+          high.push_back(num::to_double(it->getHighValue()));
+          low.push_back(num::to_double(it->getLowValue()));
+          close.push_back(num::to_double(it->getCloseValue()));
+        }
+
+      return PriceMatrix(std::move(timestamps), std::move(open), std::move(high),
+                         std::move(low), std::move(close));
+    }
+
+    std::size_t size() const { return mTimestamps.size(); }
+
+    double value(PriceField field, std::size_t bar) const
+    {
+      return mFields[static_cast<std::size_t>(field)][bar];
+    }
+
+    /// Pointer to the contiguous array of one field (size() elements).
+    const double* fieldData(PriceField field) const
+    {
+      return mFields[static_cast<std::size_t>(field)].data();
+    }
+
+    double open(std::size_t bar) const { return value(PriceField::Open, bar); }
+    double high(std::size_t bar) const { return value(PriceField::High, bar); }
+    double low(std::size_t bar) const { return value(PriceField::Low, bar); }
+    double close(std::size_t bar) const { return value(PriceField::Close, bar); }
+
+    const boost::posix_time::ptime& timestamp(std::size_t bar) const { return mTimestamps[bar]; }
+
+    /// Index of the first bar whose timestamp falls on `date`, if any.
+    std::optional<std::size_t> findFirstBarOnDate(const boost::gregorian::date& date) const;
+
+    /// Index of the bar with exactly this timestamp, if any.
+    std::optional<std::size_t> findBar(const boost::posix_time::ptime& timestamp) const;
+
+  private:
+    std::vector<boost::posix_time::ptime> mTimestamps;
+    std::array<std::vector<double>, kNumPriceFields> mFields;
+  };
+} // namespace mkc_palsearch
