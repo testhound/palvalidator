@@ -368,7 +368,8 @@ the first measurements (834,540 and 631,218) predate both.
   Python script as a tool).
 - **F9 Compatibility mode:** a `--pal-compatible` switch enabling the tie-permutation behaviour of
   Section 3.5, the PAL delay policy and the 500-bar candidate window, intended for regression against
-  PAL exports.
+  PAL exports. *(Not implemented: tie permutation. The search skips tie-containing rankings in every
+  mode, `--pal-compatible` included; the summary reports `ties: skipped`.)*
 - **F10 Candidate window:** configurable as bars, calendar duration, fraction of the in-sample period,
   occurrence probability, or the entire in-sample history (Section 5.10).
 - **F11 Backtester agreement:** the existing `libs/backtesting` backtester must reproduce the search's
@@ -913,6 +914,30 @@ To re-enable it after the redesign:
 - add it back to both enabled lists;
 - update `PolicyConfigurationSyncTest` (it now requires the policy to be absent) and the
   `PolicySelectorTest` menu.
+
+### 8.15 The meta-strategy's required return ignores participation (open)
+The meta-strategy stage passes a level only if its annualized lower bound clears the required return,
+`max(cost-based hurdle, risk-free rate + risk premium)`; with the defaults, 3% + 5% = 8%. The hurdle is
+an annual return on capital committed all year. A meta-strategy invested part of the time earns its
+return only while invested; the rest of the time the capital is free (in cash or other strategies).
+
+On IEF (Unadjusted, `BootStrappedLogProfitFactorPolicy`), the meta-strategy was invested about 10% of
+the time, at about 10 trades a year. Its annualized lower bound was 2.77% (level 0) and 3.33% (levels
+1 to 3), so every level failed the 8% hurdle. Per unit of time invested, that is far above 8%.
+
+Open: whether, and how, the hurdle accounts for participation. For example, scale the
+risk-free-plus-premium part by the fraction of time invested; or compare the return per invested day
+with the hurdle. The cost-based part already scales with trades a year. Any change changes
+validation results.
+
+### 8.16 Idea: pooling out-of-sample evidence across related markets (open)
+For a market with few regimes in its history (for example, Treasury ETFs with one long rate cycle),
+one market's out-of-sample period gives little independent evidence. Related markets that trade the
+same factor (IEF, IEI, TLH, TLT, GOVT: Treasuries of different maturities) could be tested together:
+a pattern validated on one is tested out of sample on the others, or the evidence is pooled across
+them. The markets are strongly correlated, so pooled evidence is not independent; any test must
+allow for that (for example, by block or cluster resampling across markets on the same dates). Not
+designed or scheduled.
 
 ## 9. Implementation plan
 
