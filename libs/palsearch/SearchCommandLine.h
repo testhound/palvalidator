@@ -26,6 +26,7 @@
 #include "CsvReaderFactory.h"
 #include "PalSetupTypes.h"
 #include "PriceMatrix.h"
+#include "ResourceLocator.h"
 #include "SearchConfiguration.h"
 #include "SearchSummary.h"
 #include "TimeFrame.h"
@@ -75,7 +76,10 @@ namespace mkc_palsearch
   {
     DataSource data;
     std::optional<SetupSource> setup;   ///< set: --setup
-    std::string catalogFile;
+    std::string catalogFile;         ///< --catalog; "" = locateCatalog's lookup (DESIGN.md 9.3)
+    /// The palsearch executable's directory (set by main, not by the command line): where the
+    /// installed and build-tree catalogs are looked for. "" = only --catalog and PALSEARCH_CATALOG.
+    std::string executableDir;
     SearchConfiguration config;      ///< sourceFile defaults to the data file's name
 
     std::string outFile;             ///< both sides, long first ("" = none)
@@ -91,6 +95,18 @@ namespace mkc_palsearch
   SearchCommand parseSearchCommandLine(const std::vector<std::string>& args);
 
   std::string searchUsage();
+
+  /// The environment variable naming the catalog (lookup step 2).
+  inline constexpr const char* kCatalogEnvironmentVariable = "PALSEARCH_CATALOG";
+
+  /**
+   * @brief The template catalog (DESIGN.md 9.3): --catalog, then PALSEARCH_CATALOG, then the
+   *        installed file (<executable dir>/../share/palvalidator/template_catalog.json), then the
+   *        build-tree copy next to the executable.
+   * @throws std::runtime_error if a named file does not exist, or if none is found (listing every
+   *         place looked)
+   */
+  mkc_palsetup::LocatedResource locateCatalog(const SearchCommand& command);
 
   /// Loads the data source as a PriceMatrix (restricted to the in-sample period if one is given).
   /// @throws std::runtime_error if the file cannot be read or the period holds no bars

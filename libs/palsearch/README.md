@@ -33,7 +33,9 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 9e | Threshold unification in validation | **done** |
 | 10 | Backtester agreement: delay-blocking setting, tick-rounded exits, acceptance test 10 | done |
 | 10b | Exit rules: same-day exits, maximum holding period, nominal threshold for time exits, `"exits"` settings section, test 10 as a grid | done |
-| 9f | palvalidator's settings-file mode (`palvalidator --settings`) and exit rules in every method (DESIGN.md §9.2); the thin driver (palsearch --setup, then palvalidator --settings) follows | 9f-1–9f-3 done; driver not started |
+| 9f | palvalidator's settings-file mode (`palvalidator --settings`) and exit rules in every method (DESIGN.md §9.2) | done |
+| 9g | Installed template catalog and policies.json: `--catalog` optional (`PALSEARCH_CATALOG`, `<prefix>/share/palvalidator`, build-tree copy); palvalidator `--policies` with the same lookup (DESIGN.md §9.3) | done |
+| 9h | Thin driver `palpipeline` (DESIGN.md §9.4) | design for review |
 | 8, 11 | Catalog expansion, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
@@ -70,6 +72,13 @@ palsearch --setup --data QQQ.txt --catalog template_catalog.json \
 palsearch --setup --data SSO_Hourly.txt --format tradestation --timeframe Intraday \
           --intraday-minutes 60 --is-end 20120507T150000 --reserve 20 --holding-period 2 --out SSO_IR.txt
 ```
+
+`--catalog` is optional (step 9g, DESIGN.md §9.3): without it palsearch uses `PALSEARCH_CATALOG`,
+else the installed `<prefix>/share/palvalidator/template_catalog.json`, else the copy next to the
+binary in the build tree. A named but missing catalog is an error, and the summary prints the file
+used, its source and its FNV-1a 64 fingerprint. palvalidator finds `policies.json` the same way
+(`--policies`, `PALVALIDATOR_POLICIES`, `./policies.json`, installed, build-tree copy; built-in
+defaults if none).
 
 `SetupModeTest` checks that the settings file (data, clean start, split, target, stop, threshold,
 bootstrap seed) equals palsetup's golden settings file for the same request, that the target

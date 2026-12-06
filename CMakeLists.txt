@@ -164,4 +164,6 @@ install(PROGRAMS "${CMAKE_SOURCE_DIR}/src/palholdingcomparison/holding_compariso
         DESTINATION bin
         RENAME holding_period_comparison)
 install(TARGETS bcastats DESTINATION bin)
-install(FILES "${CMAKE_SOURCE_DIR}/policies.json" DESTINATION bin)
+# palvalidator finds it there through its policies lookup (DESIGN.md 9.3); before step 9g it was
+# installed to bin, where palvalidator only found it when run from bin.
+install(FILES "${CMAKE_SOURCE_DIR}/policies.json" DESTINATION share/palvalidator)

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "ResourceLocator.h"
 #include "SearchCommandLine.h"
 
 int main(int argc, char** argv)
@@ -14,7 +15,9 @@ int main(int argc, char** argv)
   using namespace mkc_palsearch;
   try
     {
-      const SearchCommand command = parseSearchCommandLine(std::vector<std::string>(argv + 1, argv + argc));
+      SearchCommand command = parseSearchCommandLine(std::vector<std::string>(argv + 1, argv + argc));
+      // For the installed and build-tree catalogs (DESIGN.md 9.3).
+      command.executableDir = mkc_palsetup::executableDirectory(argv[0]).string();
       if (command.help)
         {
           std::cout << searchUsage();

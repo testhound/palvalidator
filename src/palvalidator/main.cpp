@@ -18,6 +18,7 @@
 #include <optional>
 #include "ValidatorConfiguration.h"
 #include "SettingsMode.h"
+#include "PolicyFileLookup.h"
 #include "SecurityAttributesFactory.h"
 #include "PALMastersMonteCarloValidation.h"
 #include "PALRomanoWolfMonteCarloValidation.h"
@@ -748,6 +749,9 @@ void usage()
     printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
     printf("                file records no search (default 1.0)\n");
     printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
+    printf("  --policies  : Policy configuration file (default: PALVALIDATOR_POLICIES, else ./policies.json,\n");
+    printf("                else the installed <prefix>/share/palvalidator/policies.json, else the copy next\n");
+    printf("                to the executable; built-in defaults if none is found)\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -759,7 +763,7 @@ int main(int argc, char **argv)
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
     std::optional<palvalidator::SettingsModeRequest> settingsRequest;
-    std::optional<std::string> targetMultipleArg, irFileArg;
+    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -770,7 +774,7 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
-        if (a == "--settings" || a == "--target-multiple" || a == "--ir") {
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--policies") {
             if (i + 1 >= argc) {
                 std::cout << "Error: " << a << " needs a value." << std::endl;
                 usage();
@@ -781,6 +785,8 @@ int main(int argc, char **argv)
                 settingsRequest = palvalidator::SettingsModeRequest{value, std::nullopt, std::nullopt};
             else if (a == "--target-multiple")
                 targetMultipleArg = value;
+            else if (a == "--policies")
+                policiesArg = value;
             else
                 irFileArg = value;
             continue;
@@ -817,12 +823,17 @@ int main(int argc, char **argv)
     std::cout << "Initializing policy registry..." << std::endl;
     statistics::initializePolicyRegistry();
 
-    // Load policy configuration (optional)
+    // Load policy configuration (optional): --policies, PALVALIDATOR_POLICIES, ./policies.json,
+    // the installed file, the copy next to the executable (DESIGN.md 9.3); built-in defaults if none.
+    // A named but missing file, or a file found that does not load, is an error.
     palvalidator::PolicyConfiguration policyConfig;
-    std::string configPath = "policies.json";
-    if (!policyConfig.loadFromFile(configPath)) {
-        std::cout << "No policy configuration file found, using defaults." << std::endl;
-        policyConfig = palvalidator::PolicyConfiguration::createDefault();
+    try {
+        policyConfig = palvalidator::loadPolicyConfiguration(
+            policiesArg, mkc_palsetup::executableDirectory(argv[0]), std::cout);
+    }
+    catch (const std::exception& e) {
+        std::cout << "Error: " << e.what() << std::endl;
+        return 1;
     }
 
     // -- Configuration File Reading with existence check --

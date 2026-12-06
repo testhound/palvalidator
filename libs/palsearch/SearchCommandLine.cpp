@@ -170,7 +170,7 @@ namespace mkc_palsearch
 
     /// The "search" section of the settings file.
     rapidjson::Document searchSettings(const SearchCommand& command, const SearchConfiguration& config,
-                                       const std::string& irFile)
+                                       const std::string& irFile, const SearchSummary& summary)
     {
       rapidjson::Document d;
       d.SetObject();
@@ -179,8 +179,9 @@ namespace mkc_palsearch
       const SetupSource& setup = *command.setup;
 
       rapidjson::Value catalog(rapidjson::kObjectType);
-      catalog.AddMember("file", str(command.catalogFile), alloc);
-      catalog.AddMember("contentHashFnv1a64", str(mkc_palsetup::fileContentHash(command.catalogFile)), alloc);
+      catalog.AddMember("file", str(summary.catalogFile), alloc);
+      catalog.AddMember("source", str(summary.catalogSource), alloc);
+      catalog.AddMember("contentHashFnv1a64", str(summary.catalogHash), alloc);
       d.AddMember("catalog", catalog, alloc);
 
       rapidjson::Value sides(rapidjson::kArrayType);
@@ -219,8 +220,8 @@ namespace mkc_palsearch
   std::string searchUsage()
   {
     return
-      "Usage: palsearch --data FILE --catalog FILE (--long T,S | --short T,S | both) [options]\n"
-      "       palsearch --setup --data FILE --catalog FILE [split and setup options] [options]\n"
+      "Usage: palsearch --data FILE [--catalog FILE] (--long T,S | --short T,S | both) [options]\n"
+      "       palsearch --setup --data FILE [--catalog FILE] [split and setup options] [options]\n"
       "\n"
       "Searches in-sample data for PAL price-action patterns (DESIGN.md) and writes them in PAL's\n"
       "export format, which palvalidator reads. palsearch never prompts.\n"
@@ -266,7 +267,9 @@ namespace mkc_palsearch
       "                            (default: 100*2/(2 + T/S), computed from T and S)\n"
       "\n"
       "Search:\n"
-      "  --catalog FILE            template catalog (template_catalog.json)\n"
+      "  --catalog FILE            template catalog (default: PALSEARCH_CATALOG, else the installed\n"
+      "                            <prefix>/share/palvalidator/template_catalog.json, else the copy\n"
+      "                            next to the palsearch executable)\n"
       "  --window N                candidate window in bars; 0 = the entire in-sample history\n"
       "                            (default 0)\n"
       "  --pal-compatible          PAL's settings: --window 500, --delay-blocking PalFormationBar,\n"
@@ -562,8 +565,6 @@ namespace mkc_palsearch
 
     if (c.data.path.empty())
       throw CommandLineError("--data is required");
-    if (c.catalogFile.empty())
-      throw CommandLineError("--catalog is required");
     if (!setupMode && !setupOptions.empty())
       throw CommandLineError(setupOptions.front() + " needs --setup");
     if (setupMode)
@@ -678,8 +679,32 @@ namespace mkc_palsearch
     return prices;
   }
 
+  mkc_palsetup::LocatedResource locateCatalog(const SearchCommand& command)
+  {
+    mkc_palsetup::ResourceRequest request;
+    request.what = "template catalog";
+    request.optionName = "--catalog";
+    if (!command.catalogFile.empty())
+      request.optionValue = command.catalogFile;
+    request.environmentVariable = kCatalogEnvironmentVariable;
+    if (!command.executableDir.empty())
+      {
+        const std::filesystem::path dir(command.executableDir);
+        request.places = {{"installed", mkc_palsetup::installedDataDirectory(dir) / "template_catalog.json"},
+                          {"next to the executable", dir / "template_catalog.json"}};
+      }
+    const auto search = mkc_palsetup::locateResource(request);
+    if (!search.found)
+      throw std::runtime_error("no template catalog found; looked at: " + search.lookedText() +
+                               ". Give --catalog FILE or set " + kCatalogEnvironmentVariable + ".");
+    return *search.found;
+  }
+
   SearchSummary runSearchCommand(const SearchCommand& command, std::ostream& log)
   {
+    // The catalog first: a missing catalog is reported before the (possibly long) setup.
+    const mkc_palsetup::LocatedResource catalogFile = locateCatalog(command);
+
     SearchConfiguration config = command.config;
     std::vector<std::string> setupLines;
     std::optional<mkc_palsetup::PreparedSetup> prepared;
@@ -724,8 +749,8 @@ namespace mkc_palsearch
     };
 
     const PriceMatrix prices = inSamplePrices();
-    const TemplateCatalog catalog =
-      TemplateCatalog::loadFromFile(command.catalogFile).restrictedTo(config.searchModes);
+    const TemplateCatalog fullCatalog = TemplateCatalog::loadFromFile(catalogFile.file.string());
+    const TemplateCatalog catalog = fullCatalog.restrictedTo(config.searchModes);
 
     // --setup: palsetup's tree (validation part); the IR file goes in the target multiple's directory.
     std::optional<mkc_palsetup::DirectoryPaths> paths;
@@ -748,7 +773,10 @@ namespace mkc_palsearch
     summary.config = config;
     summary.setupLines = setupLines;
     summary.dataFile = command.data.path;
-    summary.catalogFile = command.catalogFile;
+    summary.catalogFile = catalogFile.file.string();
+    summary.catalogSource = catalogFile.source;
+    summary.catalogHash = mkc_palsetup::fileContentHash(catalogFile.file);
+    summary.catalogTemplates = fullCatalog.size();
     summary.numTemplates = catalog.size();
     summary.numBars = prices.size();
     summary.firstBar = timeText(prices.timestamp(0), prices.isIntraday());
@@ -778,7 +806,7 @@ namespace mkc_palsearch
     if (prepared)
       {
         writeExport(irFile, summary.result.allPatterns());
-        const rapidjson::Document search = searchSettings(command, config, irFile);
+        const rapidjson::Document search = searchSettings(command, config, irFile, summary);
         const mkc_palsetup::TradeExitSettings exits{config.sameDayExits, config.maxHoldingPeriodLong,
                                                     config.maxHoldingPeriodShort};
         mkc_palsetup::writeValidationOutputs(*prepared, *stats, *paths, log, "palsearch", &search,

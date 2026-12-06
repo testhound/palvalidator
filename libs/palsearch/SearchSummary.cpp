@@ -93,7 +93,8 @@ namespace mkc_palsearch
       out << line << "\n";
     out << ""
         << "bars: " << s.numBars << " (" << s.firstBar << " to " << s.lastBar << ")\n"
-        << "catalog: " << s.catalogFile << " (" << s.numTemplates << " templates searched)\n"
+        << "catalog: " << s.catalogFile << " (" << s.catalogSource << "), FNV-1a 64 " << s.catalogHash << ", "
+        << s.catalogTemplates << " templates (" << s.numTemplates << " searched)\n"
         << "search modes:";
     for (SearchMode m : c.searchModes)
       out << " " << searchModeName(m);

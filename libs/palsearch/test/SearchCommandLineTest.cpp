@@ -183,7 +183,6 @@ TEST_CASE("Command line: defaults and settings", "[cli]")
 TEST_CASE("Command line: errors", "[cli]")
 {
   requireError({"--catalog", "c.json", "--long", "1,1"}, "--data is required");
-  requireError({"--data", "d.txt", "--long", "1,1"}, "--catalog is required");
   requireError({"--data", "d.txt", "--catalog", "c.json"}, "--long T,S, --short T,S or both");
   requireError(with(diaArgs(), {"--long", "1.2"}), "TARGET,STOP");
   requireError(with(diaArgs(), {"--long", "1,2,3"}), "TARGET,STOP");

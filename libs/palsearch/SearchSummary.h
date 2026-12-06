@@ -24,7 +24,10 @@ namespace mkc_palsearch
   {
     SearchConfiguration config;
     std::string dataFile;
-    std::string catalogFile;
+    std::string catalogFile;        ///< absolute path
+    std::string catalogSource;      ///< "--catalog", "PALSEARCH_CATALOG", "installed", "next to the executable"
+    std::string catalogHash;        ///< FNV-1a 64 of the file
+    std::size_t catalogTemplates = 0;   ///< templates in the catalog
     std::size_t numTemplates = 0;   ///< templates of the searched modes
     std::size_t numBars = 0;
     std::string firstBar, lastBar;  ///< in-sample period searched

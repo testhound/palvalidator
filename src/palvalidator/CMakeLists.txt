@@ -34,6 +34,10 @@ target_link_libraries(${LIB_NAME} PRIVATE statistics)
 target_link_libraries(${LIB_NAME} PUBLIC palsetup_lib)
 
 add_executable(PalValidator main.cpp)
+
+# policies.json (DESIGN.md 9.3): a copy next to the binary in the build tree; installed to
+# <prefix>/share/palvalidator (top-level CMakeLists.txt).
+configure_file("${CMAKE_SOURCE_DIR}/policies.json" "${CMAKE_CURRENT_BINARY_DIR}/policies.json" COPYONLY)
 target_link_libraries(PalValidator PRIVATE
     ${LIB_NAME}
     priceactionlab
@@ -62,6 +66,8 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE "-lcurl")
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE testinfra)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE palvalidator)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE backtesting)
+target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
+    PALVALIDATOR_POLICIES_FILE="${CMAKE_SOURCE_DIR}/policies.json")
 
 enable_testing()
 

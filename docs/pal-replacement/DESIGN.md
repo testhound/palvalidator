@@ -1168,7 +1168,30 @@ exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures
 - The settings file's `search.catalog` records the absolute path (today: the path as typed) and gains
   `"source"`. The hash is already recorded.
 
-**Tests.** The lookup order with temporary directories and the environment variable; given but
+**As built.**
+- The shared lookup is `libs/palsetup/ResourceLocator` (`locateResource`, `executableDirectory`,
+  `installedDataDirectory`). palsearch uses it through `locateCatalog` (`SearchCommandLine`;
+  `SearchCommand::executableDir` is set by palsearch's `main`), and palvalidator through
+  `locatePolicyFile` (`src/palvalidator/PolicyFileLookup`).
+- `--catalog` is no longer required. The catalog is located first, before the setup.
+- The summary line reads, for example, `catalog: /…/share/palvalidator/template_catalog.json
+  (installed), FNV-1a 64 fb34fbc0421a3684, 521 templates (58 searched)`.
+- `search.catalog` in the settings file records `file` (absolute), `source` and the hash.
+- palvalidator prints `Policy configuration: <path> (<source>)`, or the places looked before using
+  the defaults (`loadPolicyConfiguration`). A file that does not load stops it with exit status 1.
+- Build-tree copies: `build/src/palsearch/template_catalog.json` and
+  `build/src/palvalidator/policies.json` (`configure_file`, refreshed when the source changes).
+- Install: `bin/palsearch`, `share/palvalidator/template_catalog.json` and
+  `share/palvalidator/policies.json` (moved from `bin/`).
+- Tests: `libs/palsetup/test/ResourceLocatorTest.cpp`, `libs/palsearch/test/CatalogLookupTest.cpp`,
+  `src/palvalidator/test/PolicyFileLookupTest.cpp` (including a found file that does not load: an
+  error, even with a valid file later in the order), and the ctest `palsearch_catalog_lookup_test`
+  (the built binary, no `--catalog`, `PALSEARCH_CATALOG` empty, another working directory).
+- Checked by hand: `cmake --install` to a scratch prefix, then palsearch and palvalidator run from a
+  per-symbol directory find the installed files. A local `./policies.json` takes precedence, and a
+  named but missing file is an error for both programs.
+
+**Tests (planned).** The lookup order with temporary directories and the environment variable; given but
 missing is an error for both explicit sources; the error text lists every place; the summary line;
 the build-tree copy is found by the built binary (a ctest run without `--catalog`).
 
@@ -1186,8 +1209,9 @@ not found. It gets the same kind of lookup, with the same shared code (`libs/pal
 
 A named but missing file (option or variable) is an error. If none is found, palvalidator uses the
 built-in defaults, as before (owner), and prints every place it looked. It always prints which file
-it used: `Policy configuration: <path> (<source>)`. A file that is found but does not load keeps
-today's fallback to the defaults, now with the loader's error message.
+it used: `Policy configuration: <path> (<source>)`. A file that is found but does not load is an
+error naming the file, its source and the loader's message (owner). Before this step palvalidator
+fell back to the defaults; now the defaults apply only when no file is found anywhere.
 
 The driver (Section 9.4) therefore needs no `--policies` handling of its own beyond passing the
 option through.
@@ -1242,12 +1266,12 @@ Running it in the settings file's own directory instead would put runs of differ
 multiples in the same result directories, because the output names record neither the multiple nor
 the holding periods.
 
-palvalidator reads `policies.json` from its working directory, so changing that directory would
-silently drop the user's policy configuration. Proposal: palvalidator gets a `--policies FILE`
-option (additive; without it, behavior is unchanged). The driver passes `--policies` if given,
-otherwise `./policies.json` from the directory it was started in, if that file exists. The rejected
-alternative is copying `policies.json` into the `Risk_Reward_*` directory, which leaves a copy
-behind and can overwrite one already there.
+palvalidator finds `policies.json` by the lookup of Section 9.3 (step 9g, done), whose third place
+is its working directory. Because the driver changes that directory, it passes `--policies` itself:
+the user's `--policies` if given, otherwise `./policies.json` from the directory the driver was
+started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
+`Risk_Reward_*` directory, the installed file), and its `Policy configuration:` line shows which file
+was used.
 
 Before starting palvalidator, the driver prints the directory and the exact command, so that the
 validation can be rerun by hand. `--search-only` prints the same and stops.
@@ -1299,6 +1323,7 @@ would need a separate `CreateProcess` path, which is not planned.
 1. Name: `palpipeline`.
 2. palvalidator's working directory: the target multiple's `Risk_Reward_*` directory (proposed), or
    the settings file's directory.
-3. `policies.json`: add `--policies FILE` to palvalidator (proposed), or copy the file.
+3. `policies.json`: settled by step 9g (`--policies` and the lookup); the driver passes the
+   starting directory's `./policies.json` as above (proposed).
 4. `--answers FILE` for batch runs (proposed), or interactive only.
 5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.
