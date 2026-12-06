@@ -182,6 +182,10 @@ private:
                                     Rule612SubPenny,                     // type name…
                                     /*PricesAreSplitAdjusted=*/true>;    // …but sub-penny under $1 is OFF
 
+      /// The broker's tick policy choices (fractional ticks, sub-penny, split-adjusted). The search's
+      /// ExitPriceRounding rounds its exits with these, so a change to Broker reaches it too.
+      using BrokerTickRules = typename Broker::TickRules;
+
       typedef typename Portfolio<Decimal>::ConstPortfolioIterator PortfolioIterator;
 
       /**

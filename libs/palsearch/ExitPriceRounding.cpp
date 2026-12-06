@@ -4,9 +4,8 @@
 
 #include <stdexcept>
 
-#include "DecimalConstants.h"
+#include "BacktesterStrategy.h"
 #include "PercentNumber.h"
-#include "PriceTickPolicies.h"
 #include "ProfitTarget.h"
 #include "SecurityAttributesFactory.h"
 #include "StopLoss.h"
@@ -25,17 +24,13 @@ namespace mkc_palsearch
     mAttributes = it->second;
   }
 
-  // StrategyBroker::computeExecutionTick, for the broker type BacktesterStrategy uses
-  // (NysePre2001Fractions, Rule612SubPenny, prices split-adjusted).
-  Num ExitPriceRounding::executionTick(const boost::gregorian::date& orderDate, const Num& entry) const
+  // StrategyBroker::computeExecutionTick, with the policy choices of the broker BacktesterStrategy
+  // uses.
+  ExitPriceRounding::Tick ExitPriceRounding::executionTick(const boost::gregorian::date& orderDate,
+                                                           const Num& entry) const
   {
-    Num tick = mAttributes->getTick();
-    if (mAttributes->isEquitySecurity())
-      {
-        tick = mkc_timeseries::NysePre2001Fractions<Num>::apply(orderDate, mAttributes, tick);
-        tick = mkc_timeseries::Rule612SubPenny<Num, true>::apply(entry, mAttributes, tick);
-      }
-    return tick;
+    using Rules = mkc_timeseries::BacktesterStrategy<Num>::BrokerTickRules;
+    return Rules::compute<Num>(mAttributes, orderDate, entry);
   }
 
   // StrategyBroker::Exit{Long,Short}AllUnitsAt{Limit,Stop}: the price from the percentage, before
@@ -54,13 +49,9 @@ namespace mkc_palsearch
                               : Num(mkc_timeseries::ShortStopLoss<Num>(entry, pct).getStopLoss());
   }
 
-  // StrategyBroker::roundToExecutionTick: tickDiv2 is the attributes' value when the tick was not
-  // changed by a policy, otherwise tick / 2.
-  Num ExitPriceRounding::round(const Num& price, const Num& tick) const
+  // StrategyBroker::roundToExecutionTick.
+  Num ExitPriceRounding::round(const Num& price, const Tick& tick)
   {
-    const Num tickDiv2 = (tick == mAttributes->getTick())
-                           ? mAttributes->getTickDiv2()
-                           : tick / mkc_timeseries::DecimalConstants<Num>::DecimalTwo;
-    return num::Round2Tick(price, tick, tickDiv2);
+    return num::Round2Tick(price, tick.tick, tick.tickDiv2);
   }
 } // namespace mkc_palsearch

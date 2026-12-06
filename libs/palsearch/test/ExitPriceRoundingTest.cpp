@@ -22,11 +22,15 @@ TEST_CASE("Execution tick: the security's tick, widened before decimalization", 
 {
   const ExitPriceRounding dia("DIA");
   const Num entry("105.085");
-  CHECK(dia.executionTick(date(1997, 5, 30), entry) == Num("0.125"));    // 1/8
-  CHECK(dia.executionTick(date(1997, 6, 1), entry) == Num("0.0625"));    // 1/16
-  CHECK(dia.executionTick(date(2001, 4, 6), entry) == Num("0.0625"));
-  CHECK(dia.executionTick(date(2001, 4, 9), entry) == Num("0.01"));      // decimals
-  CHECK(dia.executionTick(date(2016, 1, 26), entry) == Num("0.01"));
+  CHECK(dia.executionTick(date(1997, 5, 30), entry).tick == Num("0.125"));    // 1/8
+  CHECK(dia.executionTick(date(1997, 6, 1), entry).tick == Num("0.0625"));    // 1/16
+  CHECK(dia.executionTick(date(2001, 4, 6), entry).tick == Num("0.0625"));
+  CHECK(dia.executionTick(date(2001, 4, 9), entry).tick == Num("0.01"));      // decimals
+  CHECK(dia.executionTick(date(2016, 1, 26), entry).tick == Num("0.01"));
+
+  // The half tick: tick / 2 when a policy widened the tick, else the attributes' own.
+  CHECK(dia.executionTick(date(1997, 5, 30), entry).tickDiv2 == Num("0.0625"));
+  CHECK(dia.executionTick(date(2016, 1, 26), entry).tickDiv2 == Num("0.005"));
 
   CHECK_THROWS_AS(ExitPriceRounding("NOSUCH"), std::invalid_argument);
 }
@@ -41,9 +45,9 @@ TEST_CASE("Target and stop: the broker's prices, then its rounding", "[ExitPrice
   const Num stop = ExitPriceRounding::unroundedStop(Side::Long, entry, Num("1.394308"));
   CHECK(target == Num("106.22204072"));
   CHECK(stop == Num("103.61979144"));
-  const Num tick = dia.executionTick(date(2000, 11, 29), entry);
-  CHECK(dia.round(target, tick) == Num("106.25"));
-  CHECK(dia.round(stop, tick) == Num("103.625"));
+  const ExitPriceRounding::Tick tick = dia.executionTick(date(2000, 11, 29), entry);
+  CHECK(ExitPriceRounding::round(target, tick) == Num("106.25"));
+  CHECK(ExitPriceRounding::round(stop, tick) == Num("103.625"));
 
   // Short: target below the entry, stop above it.
   CHECK(ExitPriceRounding::unroundedTarget(Side::Short, Num("100"), Num("2")) == Num("98"));

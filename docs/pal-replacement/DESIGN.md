@@ -809,15 +809,15 @@ EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`)
 - pyramiding by default (`MaxPyramids` 5) and reversal on an opposite signal (`Reverse_Option` 2);
 - (an optional entry-bar-only stop, `TurnOnEntryBarStop`, off by default, at a different level).
 
-### 8.12 One source for the execution-tick rules (decided, pending: after the owner's standalone run)
-`ExitPriceRounding` (libs/palsearch) repeats about 15 lines of
+### 8.12 One source for the execution-tick rules (done)
+Before this change, `ExitPriceRounding` (libs/palsearch) repeated about 15 lines of
 `StrategyBroker::computeExecutionTick` / `roundToExecutionTick` (libs/backtesting): start from the base
 tick; for equities, apply the fractional-tick policy, then the sub-penny policy; use the attributes'
-half-tick if the tick is unchanged, otherwise tick / 2; round with `num::Round2Tick`. It also names
+half-tick if the tick is unchanged, otherwise tick / 2; round with `num::Round2Tick`. It also named
 the broker's policy choices itself (`NysePre2001Fractions`, `Rule612SubPenny`, split-adjusted =
-true). A change to `BacktesterStrategy<Decimal>::Broker` would therefore make the search stop
-matching the backtester. Only `BacktesterAgreementTest` and the test-10 grid would catch it, and only
-for the symbols and dates they cover.
+true). A change to `BacktesterStrategy<Decimal>::Broker` would therefore have made the search stop
+matching the backtester. Only `BacktesterAgreementTest` and the test-10 grid would have caught it, and
+only for the symbols and dates they cover.
 
 Decided (owner):
 - One header-only function in `PriceTickPolicies.h` combines the tick policies (policies as template
@@ -829,6 +829,22 @@ Decided (owner):
   differences are deliberate: the 1% split-adjusted fallback, and always tick / 2.
 - Before committing: the backtester unit tests, `BacktesterAgreementTest` and the full test-10 grid
   must all pass unchanged.
+
+Done:
+- `PriceTickPolicies.h` has `computeExecutionTick<Decimal, FractionPolicy, SubPennyPolicy,
+  PricesAreSplitAdjusted>(attrs, orderDate, refPrice)`, returning `ExecutionTick<Decimal>` (`tick`,
+  `tickDiv2`). `ExecutionTickRules<FractionPolicy, SubPennyPolicy, PricesAreSplitAdjusted>` bundles
+  the three choices.
+- `StrategyBroker` exposes its choices as `TickRules`. Its `TickPair` is now `ExecutionTick<Decimal>`,
+  and `computeExecutionTick` calls the shared function.
+- `BacktesterStrategy` exposes its broker's choices as `BrokerTickRules`. The `Broker` type itself is
+  unchanged: it is not re-declared through alias templates, which GCC can treat as different
+  templates.
+- `ExitPriceRounding::executionTick` returns the tick and half-tick from
+  `BacktesterStrategy<Num>::BrokerTickRules`; `round` takes that pair. Its own copy of the half-tick
+  rule is gone.
+- Pure refactor: the backtester unit tests, `BacktesterAgreementTest`, the full test-10 grid and all
+  other unit tests pass unchanged.
 
 ### 8.13 Permutation-test policy selection (done; class renames pending)
 palvalidator's prompt for the permutation-test policy (the Monte Carlo statistic) was hard to use

@@ -24,6 +24,7 @@ namespace mkc_timeseries
   //
   // These are consumed by:
   //   - StrategyBroker, when rounding order prices to a realistic execution grid
+  //     (through computeExecutionTick, below)
   //   - SecurityAttributesAwareRounding (RoundingPolicies.h), when snapping raw
   //     OHLC prices read from CSV files to the same grid
   //
@@ -137,6 +138,82 @@ namespace mkc_timeseries
       }
 
       return tick;
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // The execution tick: the tick policies combined
+  //
+  // The one place that combines the policies for order prices. StrategyBroker
+  // (computeExecutionTick) and the search's ExitPriceRounding (libs/palsearch)
+  // both call it, with the broker's policy choices (ExecutionTickRules), so the
+  // search rounds its exits exactly as the backtester does (DESIGN.md 8.12).
+  //
+  // SecurityAttributesAwareRounding (RoundingPolicies.h) does not use it: its
+  // differences for data-file prices are deliberate.
+  // ---------------------------------------------------------------------------
+
+  /// An execution tick and its half, as num::Round2Tick takes them.
+  template <class Decimal>
+  struct ExecutionTick
+  {
+    Decimal tick;
+    Decimal tickDiv2;
+  };
+
+  /**
+   * @brief The execution tick for an order placed on `orderDate` near `refPrice`.
+   *
+   * Starts from the security's tick; for equities only, applies the fractional
+   * policy (by date), then the sub-penny policy (by reference price). The half
+   * tick is the attributes' precomputed value when no policy changed the tick,
+   * otherwise tick / 2.
+   */
+  template <class Decimal,
+            template<class> class FractionPolicy,
+            template<class, bool> class SubPennyPolicy,
+            bool PricesAreSplitAdjusted>
+  ExecutionTick<Decimal> computeExecutionTick(const std::shared_ptr<SecurityAttributes<Decimal>>& attrs,
+                                              const boost::gregorian::date& orderDate,
+                                              const Decimal& refPrice)
+  {
+    const Decimal baseTick = attrs->getTick();
+    Decimal execTick = baseTick;
+
+    if (attrs->isEquitySecurity())
+    {
+      execTick = FractionPolicy<Decimal>::apply(orderDate, attrs, execTick);
+      execTick = SubPennyPolicy<Decimal, PricesAreSplitAdjusted>::apply(refPrice, attrs, execTick);
+    }
+
+    ExecutionTick<Decimal> out;
+    out.tick = execTick;
+    out.tickDiv2 = (execTick == baseTick) ? attrs->getTickDiv2()
+                                          : execTick / DecimalConstants<Decimal>::DecimalTwo;
+    return out;
+  }
+
+  /**
+   * @brief A set of policy choices for computeExecutionTick.
+   *
+   * StrategyBroker exposes its own as StrategyBroker::TickRules, and
+   * BacktesterStrategy its broker's as BacktesterStrategy::BrokerTickRules, so
+   * other code can round as the broker does without naming the policies.
+   */
+  template <template<class> class FractionPolicy,
+            template<class, bool> class SubPennyPolicy,
+            bool PricesAreSplitAdjusted>
+  struct ExecutionTickRules
+  {
+    static constexpr bool kPricesAreSplitAdjusted = PricesAreSplitAdjusted;
+
+    template <class Decimal>
+    static ExecutionTick<Decimal> compute(const std::shared_ptr<SecurityAttributes<Decimal>>& attrs,
+                                          const boost::gregorian::date& orderDate,
+                                          const Decimal& refPrice)
+    {
+      return computeExecutionTick<Decimal, FractionPolicy, SubPennyPolicy, PricesAreSplitAdjusted>(
+        attrs, orderDate, refPrice);
     }
   };
 

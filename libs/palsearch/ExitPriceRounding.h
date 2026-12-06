@@ -6,10 +6,13 @@
 // The backtester (libs/backtesting, BacktesterStrategy<Decimal>::Broker) computes an exit price
 // from the entry fill price with LongProfitTarget / LongStopLoss (or the Short versions), in
 // decimal<8>, then rounds it with num::Round2Tick to the execution tick: the security's tick from
-// SecurityAttributesFactory, widened for equities by NysePre2001Fractions (1/8 before 1997-06-01,
-// 1/16 before 2001-04-09) and adjusted by Rule612SubPenny<Decimal, true>. This class calls the same
-// classes and policies, so the search's trade outcomes are the ones palvalidator's backtest gets.
-// Real orders fill at real ticks, so these are also the more truthful statistics.
+// SecurityAttributesFactory, adjusted for equities by the broker's tick policies (today
+// NysePre2001Fractions: 1/8 before 1997-06-01, 1/16 before 2001-04-09; and Rule612SubPenny with
+// split-adjusted prices). This class calls the same function, mkc_timeseries::computeExecutionTick,
+// with the policy choices BacktesterStrategy<Decimal> exposes (BrokerTickRules); it does not name
+// the policies itself, so a change to the backtester's broker reaches the search (DESIGN.md 8.12).
+// The search's trade outcomes are therefore the ones palvalidator's backtest gets. Real orders
+// fill at real ticks, so these are also the more truthful statistics.
 //
 // The tick regime depends on the date the exit order is placed: the entry bar for the stop and
 // target active on the entry bar (same-day exits), and bar k - 1 for the orders that fill on a
@@ -25,6 +28,7 @@
 #include <boost/date_time/gregorian/gregorian.hpp>
 
 #include "PalSearchTypes.h"
+#include "PriceTickPolicies.h"
 #include "SecurityAttributes.h"
 #include "number.h"
 
@@ -34,6 +38,7 @@ namespace mkc_palsearch
   {
   public:
     using Num = num::DefaultNumber;
+    using Tick = mkc_timeseries::ExecutionTick<Num>;   ///< the tick and its half
 
     /// @throws std::invalid_argument if the symbol has no SecurityAttributes (the backtester
     ///         cannot trade it either).
@@ -41,16 +46,17 @@ namespace mkc_palsearch
 
     const std::string& symbol() const { return mSymbol; }
 
-    /// The execution tick for an exit order placed on `orderDate` for a trade entered at `entry`.
-    Num executionTick(const boost::gregorian::date& orderDate, const Num& entry) const;
+    /// The execution tick (and half tick) for an exit order placed on `orderDate` for a trade
+    /// entered at `entry`: StrategyBroker::computeExecutionTick for BacktesterStrategy's broker.
+    Tick executionTick(const boost::gregorian::date& orderDate, const Num& entry) const;
 
     /// Target and stop for a trade entered at `entry` (target/stop in percent of the entry),
     /// unrounded, as the broker computes them before rounding.
     static Num unroundedTarget(Side side, const Num& entry, const Num& targetPercent);
     static Num unroundedStop(Side side, const Num& entry, const Num& stopPercent);
 
-    /// `price` rounded to `tick` as the broker rounds it.
-    Num round(const Num& price, const Num& tick) const;
+    /// `price` rounded to `tick` as the broker rounds it (StrategyBroker::roundToExecutionTick).
+    static Num round(const Num& price, const Tick& tick);
 
   private:
     std::string mSymbol;

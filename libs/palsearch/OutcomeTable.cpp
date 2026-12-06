@@ -75,7 +75,7 @@ namespace mkc_palsearch
         mEntry = decimalPrice(mOpen[t + 1]);
         mRawTarget = ExitPriceRounding::unroundedTarget(mSide, mEntry, mTargetPct);
         mRawStop = ExitPriceRounding::unroundedStop(mSide, mEntry, mStopPct);
-        mTick = Num(-1);
+        mTick.tick = Num(-1);
       }
 
       std::pair<double, double> at(std::size_t t, std::size_t k)
@@ -83,14 +83,14 @@ namespace mkc_palsearch
         // Orders active on the entry bar (same-day exits) are placed on it; any other order that
         // can fill on bar k is placed while processing bar k - 1.
         const std::size_t orderBar = (mSameDayExits && k == t + 1) ? k : k - 1;
-        const Num barTick = mRounding.executionTick(mPrices.timestamp(orderBar).date(), mEntry);
-        if (barTick != mTick)
+        const ExitPriceRounding::Tick barTick = mRounding.executionTick(mPrices.timestamp(orderBar).date(), mEntry);
+        if (barTick.tick != mTick.tick)
           {
             // Recomputed only when the tick changes (the fractional-pricing regime can change
-            // while a trade is open).
+            // while a trade is open). The half tick follows from the tick.
             mTick = barTick;
-            mTarget = num::to_double(mRounding.round(mRawTarget, mTick));
-            mStop = num::to_double(mRounding.round(mRawStop, mTick));
+            mTarget = num::to_double(ExitPriceRounding::round(mRawTarget, mTick));
+            mStop = num::to_double(ExitPriceRounding::round(mRawStop, mTick));
           }
         return {mTarget, mStop};
       }
@@ -102,7 +102,8 @@ namespace mkc_palsearch
       Num mTargetPct, mStopPct;
       const ExitPriceRounding& mRounding;
       bool mSameDayExits;
-      Num mEntry, mRawTarget, mRawStop, mTick;
+      Num mEntry, mRawTarget, mRawStop;
+      ExitPriceRounding::Tick mTick;
       double mTarget = 0.0, mStop = 0.0;
     };
   } // namespace
