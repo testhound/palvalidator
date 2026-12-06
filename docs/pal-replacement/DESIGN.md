@@ -764,7 +764,7 @@ Proposed future work (**not implemented**):
 - Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
   p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
 
-### 8.10 palvalidator ignores the exit answers outside the Unadjusted method (low priority)
+### 8.10 palvalidator ignores the exit answers outside the Unadjusted method (fixed in step 9f-1)
 The owner currently validates only with the Unadjusted method, which is unaffected. palvalidator
 asks for same-day exits and the maximum holding period (long, short), but only the Unadjusted method
 uses both answers throughout. **Masters, Romano-Wolf and Benjamini-Hochberg** build their permutation
@@ -774,8 +774,9 @@ factory takes no options), and their bootstrap/meta-strategy stage takes the sam
 always 8 bars. In **Bootstrap-only mode** the survivors loaded from file (`OutputUtils.cpp`,
 both sides) always use `defaultStrategyOptions`, 8 bars; the detailed surviving-patterns report
 clones the survivors and inherits whatever they were built with (Section 9.2). Also: in "Permutation Testing Only" mode the questions are not asked
-(no same-day exits, 8/8). Fix as part of step 9f, with palvalidator reading the settings file's
-`"exits"` section.
+(no same-day exits, 8/8). **Fixed in step 9f-1** (Section 9.2): every method, the Bootstrap-only
+loader and the meta-strategy use the answers, which are asked in every pipeline mode; settings mode
+(9f-3) takes them from the settings file's `"exits"` section.
 
 ### 8.11 The generated EasyLanguage code does not reproduce validated statistics (low priority)
 The owner currently generates only WealthLab 8 code, which trades as the backtester does (no
@@ -1047,7 +1048,8 @@ main.cpp). This changes the order of answers for anyone piping answers into a pe
 
 #### Commits, each stopping for review
 
-- 9f-1: exit rules everywhere (the table above), legacy mode; verification 1 and 3.
+- 9f-1: exit rules everywhere (the table above), legacy mode; verification 1 and 3. Done; unit tests
+  `src/palvalidator/test/ExitRulesPropagationTest.cpp`.
 - 9f-2: `validationFiles` in the settings file (palsetup and palsearch); golden settings text
   regenerated.
 - 9f-3: `--settings` mode, checks and report lines; verification 2 and 4.

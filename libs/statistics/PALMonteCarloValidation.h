@@ -486,6 +486,17 @@ namespace mkc_timeseries
         std::cout << "PALMonteCarloValidation finished validation" << std::endl;
     }
 
+    /**
+     * @brief Replaces the strategy options and same-day-exits flag given to the constructor; for
+     *        selection policies constructed with extra arguments (e.g. Benjamini-Hochberg's FDR),
+     *        whose constructor does not take them.
+     */
+    void setStrategyOptions(const StrategyOptions& strategyOptions, bool sameDayExits)
+    {
+      mStrategyOptions = strategyOptions;
+      mSameDayExits = sameDayExits;
+    }
+
   private:
     // Observer for collecting granular permutation statistics (only if MCPT supports observer pattern)
     std::unique_ptr<PermutationStatisticsCollector<Decimal>> mStatisticsCollector;

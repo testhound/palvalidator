@@ -68,6 +68,9 @@ namespace mkc_timeseries
      * @param templateBacktester BackTester pre-configured with date ranges.
      * @param baseSecurity       Security to trade (full series).
      * @param patterns           PriceActionLabSystem containing patterns.
+     * @param strategyOptions    Options for every strategy built (maximum holding periods etc.);
+     *                           the default is the legacy symmetric 8-bar configuration.
+     * @param sameDayExits       Whether stop and target are active on the entry bar.
      * @return Container of StrategyContext, in insertion order.
      * @throws std::runtime_error on null inputs.
      */
@@ -76,7 +79,9 @@ namespace mkc_timeseries
     (
      const std::shared_ptr<BackTester<Decimal>>& templateBacktester,
      const std::shared_ptr<Security<Decimal>>&    baseSecurity,
-     std::shared_ptr<PriceActionLabSystem>        patterns
+     std::shared_ptr<PriceActionLabSystem>        patterns,
+     const StrategyOptions&                       strategyOptions = defaultStrategyOptions,
+     bool                                         sameDayExits = false
      )
     {
       // Validate inputs
@@ -116,7 +121,7 @@ namespace mkc_timeseries
 	    (pattern->isLongPattern() ? "PAL Long " : "PAL Short ")
 	    + std::to_string(idx);
 
-	  auto strategy = makePalStrategy<Decimal>(name, pattern, portfolio);
+	  auto strategy = makePalStrategy<Decimal>(name, pattern, portfolio, strategyOptions, sameDayExits);
 
 	  // Task: run baseline backtest and record statistic
 	  auto task = [strategy,

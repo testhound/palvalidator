@@ -68,6 +68,12 @@ namespace statistics
     {
       return validation.getStrategyPValue(s);
     }
+
+    void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
+                            bool sameDayExits) override
+    {
+      validation.setStrategyOptions(strategyOptions, sameDayExits);
+    }
   };
 
   // Romano-Wolf Validation Wrapper Template
@@ -115,6 +121,12 @@ namespace statistics
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
+    }
+
+    void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
+                            bool sameDayExits) override
+    {
+      validation.setStrategyOptions(strategyOptions, sameDayExits);
     }
   };
 
@@ -170,6 +182,12 @@ namespace statistics
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
+    }
+
+    void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
+                            bool sameDayExits) override
+    {
+      validation.setStrategyOptions(strategyOptions, sameDayExits);
     }
   };
 
@@ -241,6 +259,12 @@ namespace statistics
     Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> s) const override
     {
       return validation.getStrategyPValue(s);
+    }
+
+    void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
+                            bool sameDayExits) override
+    {
+      validation.setStrategyOptions(strategyOptions, sameDayExits);
     }
   };
 
@@ -805,36 +829,48 @@ namespace statistics
   // Public factory methods
   std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidation(
                                                                               const std::string& policyName,
-                                                                              unsigned long permutations)
+                                                                              unsigned long permutations,
+                                                                              bool sameDayExits,
+                                                                              const mkc_timeseries::StrategyOptions& strategyOptions)
   {
     auto it = mastersFactories_.find(policyName);
     if (it == mastersFactories_.end()) {
       throw std::invalid_argument("Policy not registered for Masters validation: " + policyName);
     }
-    return it->second(permutations);
+    auto validation = it->second(permutations);
+    validation->setStrategyOptions(strategyOptions, sameDayExits);
+    return validation;
   }
 
   std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidation(
                                                                                  const std::string& policyName,
-                                                                                 unsigned long permutations)
+                                                                                 unsigned long permutations,
+                                                                                 bool sameDayExits,
+                                                                                 const mkc_timeseries::StrategyOptions& strategyOptions)
   {
     auto it = romanoWolfFactories_.find(policyName);
     if (it == romanoWolfFactories_.end()) {
       throw std::invalid_argument("Policy not registered for Romano-Wolf validation: " + policyName);
     }
-    return it->second(permutations);
+    auto validation = it->second(permutations);
+    validation->setStrategyOptions(strategyOptions, sameDayExits);
+    return validation;
   }
 
   std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidation(
                                                                                         const std::string& policyName,
                                                                                         unsigned long permutations,
-                                                                                        double falseDiscoveryRate)
+                                                                                        double falseDiscoveryRate,
+                                                                                        bool sameDayExits,
+                                                                                        const mkc_timeseries::StrategyOptions& strategyOptions)
   {
     auto it = benjaminiHochbergFactories_.find(policyName);
     if (it == benjaminiHochbergFactories_.end()) {
       throw std::invalid_argument("Policy not registered for Benjamini-Hochberg validation: " + policyName);
     }
-    return it->second(permutations, falseDiscoveryRate);
+    auto validation = it->second(permutations, falseDiscoveryRate);
+    validation->setStrategyOptions(strategyOptions, sameDayExits);
+    return validation;
   }
 
   // Unadjusted validation factory.

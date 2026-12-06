@@ -32,24 +32,34 @@ public:
      * 
      * @param policyName The name of the policy to use
      * @param permutations Number of permutations for the validation
+     * @param sameDayExits Whether stop and target are active on the entry bar
+     * @param strategyOptions Options for every strategy built from the patterns (maximum holding
+     *        periods); the default is the legacy symmetric 8-bar configuration
      * @return Unique pointer to ValidationInterface
      * @throws std::invalid_argument if policy not found or not registered
      */
     static std::unique_ptr<ValidationInterface> createMastersValidation(
         const std::string& policyName,
-        unsigned long permutations);
+        unsigned long permutations,
+        bool sameDayExits = false,
+        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions);
     
     /**
      * @brief Create a validation object for Romano-Wolf validation
      * 
      * @param policyName The name of the policy to use
      * @param permutations Number of permutations for the validation
+     * @param sameDayExits Whether stop and target are active on the entry bar
+     * @param strategyOptions Options for every strategy built from the patterns (maximum holding
+     *        periods); the default is the legacy symmetric 8-bar configuration
      * @return Unique pointer to ValidationInterface
      * @throws std::invalid_argument if policy not found or not registered
      */
     static std::unique_ptr<ValidationInterface> createRomanoWolfValidation(
         const std::string& policyName,
-        unsigned long permutations);
+        unsigned long permutations,
+        bool sameDayExits = false,
+        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions);
     
     /**
      * @brief Create a validation object for Benjamini-Hochberg validation
@@ -57,13 +67,18 @@ public:
      * @param policyName The name of the policy to use
      * @param permutations Number of permutations for the validation
      * @param falseDiscoveryRate FDR parameter for Benjamini-Hochberg
+     * @param sameDayExits Whether stop and target are active on the entry bar
+     * @param strategyOptions Options for every strategy built from the patterns (maximum holding
+     *        periods); the default is the legacy symmetric 8-bar configuration
      * @return Unique pointer to ValidationInterface
      * @throws std::invalid_argument if policy not found or not registered
      */
     static std::unique_ptr<ValidationInterface> createBenjaminiHochbergValidation(
         const std::string& policyName,
         unsigned long permutations,
-        double falseDiscoveryRate);
+        double falseDiscoveryRate,
+        bool sameDayExits = false,
+        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions);
     
     /**
      * @brief Create a validation object for Unadjusted validation

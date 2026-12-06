@@ -79,6 +79,17 @@ namespace mkc_timeseries
 
     ~PALRomanoWolfMonteCarloValidation() = default;
 
+    /**
+     * @brief Options for every strategy built from the patterns (maximum holding periods,
+     *        same-day exits). Without a call: the legacy defaults (defaultStrategyOptions, no
+     *        same-day exits). Permutation runs clone the strategies and keep their options.
+     */
+    void setStrategyOptions(const StrategyOptions& strategyOptions, bool sameDayExits)
+    {
+      mStrategyOptions = strategyOptions;
+      mSameDayExits = sameDayExits;
+    }
+
     void runPermutationTests(
         std::shared_ptr<Security<Decimal>> baseSecurity,
         std::shared_ptr<PriceActionLabSystem> patterns,
@@ -100,7 +111,8 @@ namespace mkc_timeseries
 
       // 1. Prepare baseline stats for ALL strategies first
       auto templateBackTester = BackTesterFactory<Decimal>::getBackTester(baseSecurity->getTimeSeries()->getTimeFrame(), dateRange);
-      StrategyDataContainerType allStrategyData = StrategyDataPreparer<Decimal, BaselineStatPolicy>::prepare(templateBackTester, baseSecurity, patterns);
+      StrategyDataContainerType allStrategyData = StrategyDataPreparer<Decimal, BaselineStatPolicy>::prepare(templateBackTester, baseSecurity, patterns,
+                                                                                                                mStrategyOptions, mSameDayExits);
       
       if (allStrategyData.empty())
       {
@@ -309,5 +321,7 @@ namespace mkc_timeseries
   private:
     unsigned long mNumPermutations;
     UnadjustedPValueStrategySelection<Decimal> mStrategySelectionPolicy;
+    StrategyOptions mStrategyOptions = defaultStrategyOptions;
+    bool mSameDayExits = false;
   };
 } // namespace mkc_timeseries

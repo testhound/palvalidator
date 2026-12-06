@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "BacktesterStrategy.h"
 
 namespace palvalidator
@@ -69,6 +71,17 @@ public:
   }
 
   /**
+   * @brief The exit rules as one line of text, as the reports print them:
+   *        "same-day exits no, max hold long 8, short 8" (0 bars is printed as "none").
+   */
+  std::string describeExitRules() const
+  {
+    auto bars = [](unsigned int n) { return n == 0 ? std::string("none") : std::to_string(n); };
+    return std::string("same-day exits ") + (mSameDayExits ? "yes" : "no") + ", max hold long " +
+           bars(mMaxHoldingPeriodLong) + ", short " + bars(mMaxHoldingPeriodShort);
+  }
+
+  /**
    * @brief Build a mkc_timeseries::StrategyOptions for use at strategy
    *        construction sites.
    *
@@ -98,4 +111,4 @@ private:
 };
 
 }  // namespace utils
-}  // namespace palvalidator
+}  // namespace palvalidator

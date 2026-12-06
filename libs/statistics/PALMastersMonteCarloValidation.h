@@ -99,6 +99,17 @@ template <class Decimal, class BaselineStatPolicy>
 
       virtual ~PALMastersMonteCarloValidation() = default;
 
+      /**
+       * @brief Options for every strategy built from the patterns (maximum holding periods,
+       *        same-day exits). Without a call: the legacy defaults (defaultStrategyOptions, no
+       *        same-day exits). Permutation runs clone the strategies and keep their options.
+       */
+      void setStrategyOptions(const StrategyOptions& strategyOptions, bool sameDayExits)
+      {
+        mStrategyOptions = strategyOptions;
+        mSameDayExits = sameDayExits;
+      }
+
       /// @brief Iterator to the first surviving strategy after the permutation test.
       SurvivingStrategiesIterator beginSurvivingStrategies() const
       {
@@ -159,7 +170,9 @@ template <class Decimal, class BaselineStatPolicy>
         // 1. Prepare data for ALL strategies
         mStrategyData = StrategyDataPreparer<Decimal, BaselineStatPolicy>::prepare(templateBackTester,
                                                                                  baseSecurity,
-                                                                                 patterns);
+                                                                                 patterns,
+                                                                                 mStrategyOptions,
+                                                                                 mSameDayExits);
             
         if (mStrategyData.empty()) {
           if (verbose) std::cout << "No strategies found for permutation testing." << std::endl;
@@ -303,6 +316,8 @@ template <class Decimal, class BaselineStatPolicy>
       UnadjustedPValueStrategySelection<Decimal> mStrategySelectionPolicy;
       std::unique_ptr<IMastersSelectionBiasAlgorithm<Decimal, BaselineStatPolicy>>  mAlgorithm;
       std::unique_ptr<PermutationStatisticsCollector<Decimal>> mStatisticsCollector;
+      StrategyOptions mStrategyOptions = defaultStrategyOptions;
+      bool mSameDayExits = false;
     };
 } // namespace mkc_timeseries
 

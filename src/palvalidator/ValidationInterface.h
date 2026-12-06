@@ -77,4 +77,13 @@ public:
      * @return The p-value for the given strategy
      */
     virtual Num getStrategyPValue(std::shared_ptr<PalStrategy<Num>> strategy) const = 0;
+
+    /**
+     * @brief Set the options of every strategy the validation builds from the patterns: the
+     *        maximum holding periods (StrategyOptions) and same-day exits. Call before
+     *        runPermutationTests; without a call the legacy defaults apply
+     *        (defaultStrategyOptions, no same-day exits).
+     */
+    virtual void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
+                                    bool sameDayExits) = 0;
 };

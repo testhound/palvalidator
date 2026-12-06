@@ -136,7 +136,8 @@ template<typename Num>
 std::vector<std::shared_ptr<PalStrategy<Num>>>
 loadPermutationTestSurvivors(const std::string& filename,
                            std::shared_ptr<Security<Num>> security,
-                           bool sameDayExits)
+                           bool sameDayExits,
+                           const mkc_timeseries::StrategyOptions& strategyOptions)
 {
     std::vector<std::shared_ptr<PalStrategy<Num>>> strategies;
     
@@ -168,7 +169,7 @@ loadPermutationTestSurvivors(const std::string& filename,
                                       std::to_string(pattern->getIndexDate());
             
             // Use the global makePalStrategy function with security parameter
-            auto strategy = makePalStrategy<Num>(strategyName, pattern, security, defaultStrategyOptions, sameDayExits);
+            auto strategy = makePalStrategy<Num>(strategyName, pattern, security, strategyOptions, sameDayExits);
             strategies.push_back(strategy);
         }
         
@@ -181,7 +182,7 @@ loadPermutationTestSurvivors(const std::string& filename,
                                       std::to_string(pattern->getIndexDate());
             
             // Use the global makePalStrategy function with security parameter
-            auto strategy = makePalStrategy<Num>(strategyName, pattern, security, defaultStrategyOptions, sameDayExits);
+            auto strategy = makePalStrategy<Num>(strategyName, pattern, security, strategyOptions, sameDayExits);
             strategies.push_back(strategy);
         }
         
@@ -208,7 +209,8 @@ template std::vector<std::shared_ptr<PalStrategy<num::DefaultNumber>>>
 loadPermutationTestSurvivors<num::DefaultNumber>(
     const std::string& filename,
     std::shared_ptr<Security<num::DefaultNumber>> security,
-    bool sameDayExits);
+    bool sameDayExits,
+    const mkc_timeseries::StrategyOptions& strategyOptions);
 
 } // namespace utils
 } // namespace palvalidator
