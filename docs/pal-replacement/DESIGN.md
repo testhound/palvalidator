@@ -1127,3 +1127,178 @@ main.cpp). This changes the order of answers for anyone piping answers into a pe
 4. The `validationFiles` section in the settings file (palsetup and palsearch).
 5. Both report header lines.
 6. A target/stop mismatch is an error.
+
+### 9.3 Step 9g design: the installed template catalog and policies.json (decided)
+
+**Goal.** The catalog is installed with palsearch and found without `--catalog`, so a run from any
+directory (for example one directory per symbol) needs only the data and the split. It is a small
+step of its own, before the driver (Section 9.4): it is useful for runs by hand, it can be tested on
+its own, and the driver then has nothing catalog-related to pass.
+
+**Install and build tree.**
+- `install(TARGETS palsearch_cli DESTINATION bin)`: palsearch has no install rule today.
+- `install(FILES docs/pal-replacement/reference/template_catalog.json DESTINATION share/palvalidator)`.
+- Build tree: a copy next to the binary (`build/src/palsearch/template_catalog.json`), made with
+  `configure_file(... COPYONLY)` so it is refreshed whenever the source catalog changes.
+
+**Lookup** (a library function, `locateCatalog`, unit-tested; palsearch's `main` gives it its own
+location: `/proc/self/exe`, falling back to `argv[0]` made absolute):
+
+1. `--catalog FILE`.
+2. The environment variable `PALSEARCH_CATALOG`.
+3. `<executable dir>/../share/palvalidator/template_catalog.json`: the installed file.
+4. `<executable dir>/template_catalog.json`: the build-tree copy.
+
+(Installed before the build-tree copy: in an installed tree, a file left next to the executable by
+an older install, such as `bin/policies.json` before this step, must not win over the installed one.
+The build tree has no `../share/palvalidator`, so there the copy is found.)
+
+Decided rule: a source that is **given but missing** is an error and does not fall through to the
+next one. A mistyped `--catalog` or a stale `PALSEARCH_CATALOG` must not silently search with
+another catalog. If nothing is given and neither file exists, the error lists every place looked and
+why, for example `--catalog: not given; PALSEARCH_CATALOG: not set; /…/bin/template_catalog.json:
+not found; /…/share/palvalidator/template_catalog.json: not found`. `--catalog` stays accepted
+exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures) are unchanged.
+
+**What is recorded.**
+- The run summary's catalog line gives the absolute path, where it came from and the fingerprint:
+  `catalog: /usr/local/share/palvalidator/template_catalog.json (installed), FNV-1a 64
+  fb34fbc0421a3684, 521 templates (521 searched)`. This is the fingerprint already in
+  `fixtures/reference_output/catalog_fingerprint.txt`.
+- The settings file's `search.catalog` records the absolute path (today: the path as typed) and gains
+  `"source"`. The hash is already recorded.
+
+**Tests.** The lookup order with temporary directories and the environment variable; given but
+missing is an error for both explicit sources; the error text lists every place; the summary line;
+the build-tree copy is found by the built binary (a ctest run without `--catalog`).
+
+**policies.json (decided, part of this step).** Before this step `policies.json` was installed to
+`bin/`, but palvalidator read it only from its working directory, so the installed copy was normally
+not found. It gets the same kind of lookup, with the same shared code (`libs/palsetup/ResourceLocator`):
+
+1. `--policies FILE` (a new palvalidator option).
+2. The environment variable `PALVALIDATOR_POLICIES`.
+3. `./policies.json` in the working directory: the only place looked before, kept (owner) so that
+   a per-directory policy file still applies.
+4. `<executable dir>/../share/palvalidator/policies.json`: the installed file (the install rule
+   moves from `bin/` to `share/palvalidator`).
+5. `<executable dir>/policies.json`: the build-tree copy.
+
+A named but missing file (option or variable) is an error. If none is found, palvalidator uses the
+built-in defaults, as before (owner), and prints every place it looked. It always prints which file
+it used: `Policy configuration: <path> (<source>)`. A file that is found but does not load keeps
+today's fallback to the defaults, now with the loader's error message.
+
+The driver (Section 9.4) therefore needs no `--policies` handling of its own beyond passing the
+option through.
+
+### 9.4 Step 9h design: the thin driver (proposed, for review)
+
+**Goal.** One command from a data file to validation results: `palsearch --setup`, then
+`palvalidator --settings` on the settings file it wrote (Section 9.2, scope). The driver adds no
+computation; every value reaches palvalidator through the settings file.
+
+#### Command
+
+```
+palpipeline [driver options] <palsearch --setup options>
+palpipeline --data QQQ.txt --split 60,30,10 --same-day-exits yes --max-hold-long 5
+```
+
+Name: **`palpipeline`** (a new program, `src/palpipeline`). Not `palsearch --validate`: palsearch
+would then launch palvalidator, and the option would mean nothing without `--setup`.
+
+Driver options (none collides with a palsearch option):
+
+| Option | Meaning |
+|---|---|
+| `--answers FILE` | palvalidator's standard input is FILE instead of the terminal (batch runs) |
+| `--bcastats` | passed to palvalidator |
+| `--policies FILE` | the policy configuration palvalidator uses (see "Working directory") |
+| `--palvalidator PATH` | the palvalidator executable (default: the one built with the driver, then `PalValidator` on PATH) |
+| `--search-only` | stop after the search and print the palvalidator command it would run |
+
+#### What goes where
+
+- **To palsearch:** every other argument, unchanged, with `--setup` added. These include the data,
+  split, target multiple, sides, search filters, exit rules (`--same-day-exits`, `--max-hold*`),
+  `--output-dir`, `--settings`, and `--catalog` only if the user gives one. Otherwise the in-process
+  search finds the installed catalog by the lookup of Section 9.3 (step 9g, done first), from the
+  driver's own executable location. palsearch's own checks, errors and `--help` apply.
+- **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--bcastats` and
+  `--policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
+  both (the `search` section and `validationFiles`). The exit rules are never passed on the command
+  line; palvalidator reads them from the file (Section 9.2, decision 2).
+- If the search exports no pattern, the driver stops before validation with a message and exit
+  status 0. palvalidator would have nothing to test.
+
+#### Working directory
+
+palvalidator writes its results under its working directory (`<Method>_SameDayExit_<bool>/...`,
+time-stamped). The driver runs it **in the target multiple's `Risk_Reward_*` directory**: the
+`validationFiles` entry that records the IR file, which sits one level below the settings file. That is
+where a legacy run is made today, next to the config CSV, `<SYM>_ALL.txt` and `<SYM>_IR.txt`.
+Running it in the settings file's own directory instead would put runs of different target
+multiples in the same result directories, because the output names record neither the multiple nor
+the holding periods.
+
+palvalidator reads `policies.json` from its working directory, so changing that directory would
+silently drop the user's policy configuration. Proposal: palvalidator gets a `--policies FILE`
+option (additive; without it, behavior is unchanged). The driver passes `--policies` if given,
+otherwise `./policies.json` from the directory it was started in, if that file exists. The rejected
+alternative is copying `policies.json` into the `Risk_Reward_*` directory, which leaves a copy
+behind and can overwrite one already there.
+
+Before starting palvalidator, the driver prints the directory and the exact command, so that the
+validation can be rerun by hand. `--search-only` prints the same and stops.
+
+#### Validation prompts
+
+palvalidator stays interactive and the driver does not ask its questions. It runs palvalidator as a
+child process that inherits the terminal (standard input, output, error), so the prompts appear
+after the search finishes and are answered as today. The exit questions are not asked, because a
+palsearch settings file always has an `exits` section. With `--answers FILE`, standard input comes
+from the file, in the same order `palvalidator --settings` asks (documented with the command). Asking
+the questions up front in the driver would duplicate palvalidator's prompt logic, which is
+mode-dependent, and the two would drift apart. A palvalidator answers or configuration file remains
+a later option. The driver returns palvalidator's exit status, or palsearch's error status if the
+search fails.
+
+#### C++ or script
+
+**C++ (recommended).**
+- The search runs **in-process** through the library (`parseSearchCommandLine` on the passed-through
+  arguments plus `--setup`, then `runSearchCommand`), so no option parsing is duplicated. The
+  settings file's path comes back from the run (`SearchSummary` gains it), and the `validationFiles`
+  entry is read with the code palvalidator uses.
+- **palvalidator runs as a child process** (`posix_spawn` with the working directory set). Its `main` is
+  not a library and has global state; running it in-process would mean restructuring `main.cpp`,
+  which is out of scope.
+- It is built and versioned with the tree, has no jq or Python dependency, and can have a ctest
+  smoke test.
+
+A bash script would be about 30 lines. It would have to rebuild palsetup's directory naming, or
+require `--settings`, to find the settings file, and parse `validationFiles` with jq or Python. Those
+are the conventions the settings file exists to avoid duplicating, so the script is not proposed.
+
+**Platform.** The child-process call is POSIX (Linux and WSL, where the project is built). Windows
+would need a separate `CreateProcess` path, which is not planned.
+
+#### Verification
+
+1. A driver run and the same two steps run by hand (`palsearch --setup ...`, then
+   `palvalidator --settings ...` in the `Risk_Reward_*` directory) give identical outputs, using the
+   fixed-seed, single-thread build of Section 8.9.
+2. Unit tests for splitting the arguments (driver options versus palsearch's), the working directory
+   from `validationFiles`, `--search-only`, and the "no patterns" stop.
+3. A ctest smoke test: QQQ, Permutation Testing Only, a few permutations, `--answers`.
+
+#### Decisions for the owner
+
+0. Catalog: located by palsearch (Section 9.3, step 9g, before the driver), not passed by the driver.
+1. Name: `palpipeline`.
+2. palvalidator's working directory: the target multiple's `Risk_Reward_*` directory (proposed), or
+   the settings file's directory.
+3. `policies.json`: add `--policies FILE` to palvalidator (proposed), or copy the file.
+4. `--answers FILE` for batch runs (proposed), or interactive only.
+5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.
