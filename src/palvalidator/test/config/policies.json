@@ -14,11 +14,11 @@
     "default": "BootStrappedLogProfitFactorPolicy",
     "groups": {
       "recommended": {
-        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedLogProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy"],
+        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy"],
         "description": "Primary bootstrap-based policies for robust statistical analysis"
       },
       "basic": {
-        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedLogProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"],
+        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"],
         "description": "Bootstrap and basic profit factor policies for standard analysis"
       },
       "advanced": {

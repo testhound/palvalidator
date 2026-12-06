@@ -882,7 +882,7 @@ The policy is registered, but it is no longer in the enabled list of `permutatio
 or of `createDefault()`. It is not on the menu, and `--permutation-policy` rejects it as registered but
 not enabled. The menu now has 9 policies. The default is still number 2; the policies after
 `BootStrappedLogProfitFactorPolicy` move up one. Its code, registry entry and `PolicyFactory`
-wrappers are unchanged. The unused `groups` still name it.
+wrappers are unchanged; it is removed from the unused `groups` too.
 
 Already fixed: its target and stop were used as fractions but are in percent, so a stop of 1% or more
 took the log of 0 or of a negative number. Now both are divided by 100 first. On IEF (fixed seed, one

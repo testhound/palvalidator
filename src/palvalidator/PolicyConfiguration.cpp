@@ -120,12 +120,12 @@ PolicyConfiguration PolicyConfiguration::createDefault() {
     
     // Create default groups
     config.policyGroups_["recommended"] = PolicyGroup(
-        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedLogProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy"},
+        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy"},
         "Primary bootstrap-based policies for robust statistical analysis"
     );
     
     config.policyGroups_["basic"] = PolicyGroup(
-        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedLogProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"},
+        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"},
         "Bootstrap and basic profit factor policies for standard analysis"
     );
     
