@@ -66,15 +66,15 @@ relative to the settings file, its config CSV, `<SYM>_ALL.txt` and that file's F
 `--setup` the command is unchanged.
 
 ```
-palsearch --setup --data QQQ.txt --catalog template_catalog.json --split 60,30,10 --out QQQ_IR.txt
-palsearch --setup --data QQQ.txt --catalog template_catalog.json \
+palsearch --setup --data QQQ.txt --catalog pal_template_catalog.json --split 60,30,10 --out QQQ_IR.txt
+palsearch --setup --data QQQ.txt --catalog pal_template_catalog.json \
           --is-start 20211001 --is-end 20231231 --oos-end 20241231 --out QQQ_IR.txt
 palsearch --setup --data SSO_Hourly.txt --format tradestation --timeframe Intraday \
           --intraday-minutes 60 --is-end 20120507T150000 --reserve 20 --holding-period 2 --out SSO_IR.txt
 ```
 
 `--catalog` is optional (step 9g, DESIGN.md §9.3): without it palsearch uses `PALSEARCH_CATALOG`,
-else the installed `<prefix>/share/palvalidator/template_catalog.json`, else the copy next to the
+else the installed `<prefix>/share/palvalidator/pal_template_catalog.json`, else the copy next to the
 binary in the build tree. A named but missing catalog is an error, and the summary prints the file
 used, its source and its FNV-1a 64 fingerprint. palvalidator finds
 `permutation_test_policies.json` (formerly `policies.json`) the same way: `--permutation-policies`,
@@ -120,7 +120,7 @@ There is no per-pattern scan of the history and no per-bar evaluation of conditi
 | `OutcomeTable` | Trade outcomes for every bar, computed once per side and shared by all candidates (step 3 above) | 2 |
 | `PalTradeSimulator` | Scores one candidate at one delay (step 3 above) | 2 |
 | `PalPercent.h` | Win % as PAL rounds it, for the acceptance comparison and the export text | 2 |
-| `TemplateCatalog` | The templates, loaded from `template_catalog.json`, in (mode, Index) order | 4 |
+| `TemplateCatalog` | The templates, loaded from `pal_template_catalog.json`, in (mode, Index) order | 4 |
 | `RankingSignatures` | Step 1 above: one template's rankings and their bars | 4 |
 | `PatternSearchEngine` | Steps 2–4 above, one side (`searchSide`) or every configured side (`search`), optionally on an executor; `SearchConfiguration` holds the settings | 4–6 |
 | `AcceptanceFilter`, `DelayPolicy` | Step 4 above: PAL's filters and the pluggable delay choice | 4, 5 |
@@ -153,7 +153,7 @@ too, but only to produce it.)
 | `DiscoveredPattern.h/.cpp` | One accepted pattern: file name, template Index, Index Date, side, exact target and stop (`num::DefaultNumber`), the chain conditions with the delay applied, Trades, traded-side win % (hundredths) and CL. The search's provenance is derived from the conditions: `delay()`, `points()`, `searchMode()` and `fieldFamily()`. `validate()` rejects anything that could not be written and parsed back. |
 | `PalExportFormat.h/.cpp` | The export's text conventions, shared by the writer and `AstBuilder`: separator, field names, exact target/stop text, PL/PS text, and the check that a file name is readable by the parser. |
 | `PalExportWriter.h/.cpp` | Writes the PAL "Code For Selected Patterns" export (DESIGN.md §3.9), in the order given. |
-| `TemplateCatalog.h/.cpp` | `SearchMode`, `Template` and the catalog: loads `template_catalog.json` (RapidJSON), validates it (2–16 points, no repeated point, smallest offset 0, unique (mode, Index)) and orders it by (mode, Index). `classifySearchMode()` recognises a mode from a set of points. |
+| `TemplateCatalog.h/.cpp` | `SearchMode`, `Template` and the catalog: loads `pal_template_catalog.json` (RapidJSON), validates it (2–16 points, no repeated point, smallest offset 0, unique (mode, Index)) and orders it by (mode, Index). `classifySearchMode()` recognises a mode from a set of points. |
 | `RankingSignature.h/.cpp` | `RankingSignatures`: for one template, every bar's strict ranking of the points (4 bits per position in a `RankingKey`), bars with ties skipped, grouped by ranking. `chainConditions()` turns a ranking into conditions with a delay. |
 | `AcceptanceFilter.h` | Minimum (nominal) win %, minimum trades, maximum consecutive losers, optional minimum profit factor (nominal, `wins·T / (losses·S)` without time exits; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
 | `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
@@ -328,7 +328,7 @@ reference has the matching `pal_percents()`.
 ## The `palsearch` command
 
 ```bash
-build/src/palsearch/palsearch --data DIA_IS.txt --catalog docs/pal-replacement/reference/template_catalog.json \
+build/src/palsearch/palsearch --data DIA_IS.txt --catalog docs/pal-replacement/reference/pal_template_catalog.json \
     --long 1.08202,1.394308 --short 1.197429,1.211169 \
     --long-min-profitability 72.04542098 --short-min-profitability 66.91972159 \
     --out DIA_patterns.txt --summary DIA_summary.txt
@@ -409,7 +409,7 @@ make -j 10 tests                    # all suites through ctest
   `docs/pal-replacement/fixtures/reference_output/`, made by `regenerate.sh` there. Rerun it after
   changing the catalog or the reference generator, and update the counts in
   `ReferenceGeneratorTest.cpp` and `FullCatalogTest.cpp`. `regenerate.sh` also records a fingerprint of
-  `template_catalog.json` (`catalog_fingerprint.txt`); the test fails, naming `regenerate.sh`, if
+  `pal_template_catalog.json` (`catalog_fingerprint.txt`); the test fails, naming `regenerate.sh`, if
   the catalog has changed since.
 
   | Case | Window | Patterns | Tested | Eligible |

@@ -26,7 +26,7 @@ namespace mkc_palsearch
     /// The "File:" field: the in-sample data file name, e.g. "DIA_IS.txt".
     std::string sourceFile;
 
-    /// The template's Index within its search mode (template_catalog.json numbering).
+    /// The template's Index within its search mode (pal_template_catalog.json numbering).
     std::uint32_t index = 0;
 
     IndexDate indexDate = IndexDate::fromValue(19700101);

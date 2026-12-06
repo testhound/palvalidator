@@ -1,7 +1,7 @@
 // TemplateCatalog.h
 //
 // PAL's catalog of templates (DESIGN.md 3.3), loaded from
-// docs/pal-replacement/reference/template_catalog.json, the authoritative catalog.
+// docs/pal-replacement/reference/pal_template_catalog.json, the authoritative catalog.
 //
 // A template is a set of (field, offset) price points with smallest offset 0; the ordering of
 // the points is not part of the template. Templates are identified by (search mode, per-mode
@@ -66,7 +66,7 @@ namespace mkc_palsearch
      */
     explicit TemplateCatalog(std::vector<Template> templates);
 
-    /// Loads template_catalog.json. @throws std::runtime_error on I/O or format errors.
+    /// Loads pal_template_catalog.json. @throws std::runtime_error on I/O or format errors.
     static TemplateCatalog loadFromFile(const std::string& path);
 
     /// Parses the JSON text of a catalog. @throws std::runtime_error on format errors.

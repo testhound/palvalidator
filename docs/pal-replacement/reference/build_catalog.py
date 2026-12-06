@@ -11,12 +11,12 @@ directory, every *.txt file in it (not subdirectories) is read, in name order.
 Files that contain no PAL patterns (for example price data files) are reported
 and skipped, so a directory may hold other .txt files too:
 
-  python3 build_catalog.py template_catalog.json ~/pal_exports/
+  python3 build_catalog.py pal_template_catalog.json ~/pal_exports/
 
 ADDITIVE BY DEFAULT: if CATALOG.json already exists, its templates are kept and the
 new exports are merged into it. You only need to pass the NEW exports, e.g.
 
-  python3 build_catalog.py template_catalog.json QQQ_export.txt
+  python3 build_catalog.py pal_template_catalog.json QQQ_export.txt
 
 An export whose file name is already recorded in the catalog is skipped, so running
 the same file twice does not double-count it. --rebuild ignores any existing catalog

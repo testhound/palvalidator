@@ -56,7 +56,7 @@ struct ResourceSearch
 {
     std::optional<LocatedResource> found;
     std::vector<std::string> looked;   ///< every place looked, with why it was not used
-    /// "--catalog: not given; PALSEARCH_CATALOG: not set; /x/template_catalog.json (installed): not found"
+    /// "--catalog: not given; PALSEARCH_CATALOG: not set; /x/pal_template_catalog.json (installed): not found"
     std::string lookedText() const;
 };
 

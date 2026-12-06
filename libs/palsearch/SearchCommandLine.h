@@ -101,7 +101,7 @@ namespace mkc_palsearch
 
   /**
    * @brief The template catalog (DESIGN.md 9.3): --catalog, then PALSEARCH_CATALOG, then the
-   *        installed file (<executable dir>/../share/palvalidator/template_catalog.json), then the
+   *        installed file (<executable dir>/../share/palvalidator/pal_template_catalog.json), then the
    *        build-tree copy next to the executable.
    * @throws std::runtime_error if a named file does not exist, or if none is found (listing every
    *         place looked)

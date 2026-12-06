@@ -268,8 +268,8 @@ namespace mkc_palsearch
       "\n"
       "Search:\n"
       "  --catalog FILE            template catalog (default: PALSEARCH_CATALOG, else the installed\n"
-      "                            <prefix>/share/palvalidator/template_catalog.json, else the copy\n"
-      "                            next to the palsearch executable)\n"
+      "                            <prefix>/share/palvalidator/pal_template_catalog.json, else the\n"
+      "                            copy next to the palsearch executable)\n"
       "  --window N                candidate window in bars; 0 = the entire in-sample history\n"
       "                            (default 0)\n"
       "  --pal-compatible          PAL's settings: --window 500, --delay-blocking PalFormationBar,\n"
@@ -690,8 +690,8 @@ namespace mkc_palsearch
     if (!command.executableDir.empty())
       {
         const std::filesystem::path dir(command.executableDir);
-        request.places = {{"installed", mkc_palsetup::installedDataDirectory(dir) / "template_catalog.json"},
-                          {"next to the executable", dir / "template_catalog.json"}};
+        request.places = {{"installed", mkc_palsetup::installedDataDirectory(dir) / "pal_template_catalog.json"},
+                          {"next to the executable", dir / "pal_template_catalog.json"}};
       }
     const auto search = mkc_palsetup::locateResource(request);
     if (!search.found)

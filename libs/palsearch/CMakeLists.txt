@@ -43,7 +43,7 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE ZLIB::ZLIB)
 # Golden PAL fixtures are read in place (the DIA export alone is 7 MB).
 target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
     PALSEARCH_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/docs/pal-replacement/fixtures"
-    PALSEARCH_CATALOG_FILE="${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json"
+    PALSEARCH_CATALOG_FILE="${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/pal_template_catalog.json"
     PALSEARCH_DATASET_DIR="${CMAKE_SOURCE_DIR}/dataset"
     PALSEARCH_PALSETUP_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/src/palsetup/test/golden")
 

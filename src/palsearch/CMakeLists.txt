@@ -6,8 +6,8 @@ target_link_libraries(palsearch_cli PRIVATE palsearch ${Boost_LIBRARIES})
 
 # The template catalog (DESIGN.md 9.3): a copy next to the binary in the build tree (refreshed when
 # the source catalog changes), and the installed file in <prefix>/share/palvalidator.
-set(PALSEARCH_CATALOG_SOURCE "${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/template_catalog.json")
-configure_file("${PALSEARCH_CATALOG_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/template_catalog.json" COPYONLY)
+set(PALSEARCH_CATALOG_SOURCE "${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference/pal_template_catalog.json")
+configure_file("${PALSEARCH_CATALOG_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/pal_template_catalog.json" COPYONLY)
 install(TARGETS palsearch_cli DESTINATION bin)
 install(FILES "${PALSEARCH_CATALOG_SOURCE}" DESTINATION share/palvalidator)
 
@@ -19,4 +19,4 @@ add_test(NAME palsearch_catalog_lookup_test
          WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/libs")
 set_tests_properties(palsearch_catalog_lookup_test PROPERTIES
     ENVIRONMENT "PALSEARCH_CATALOG="
-    PASS_REGULAR_EXPRESSION "catalog: [^\n]*/src/palsearch/template_catalog\\.json \\(next to the executable\\), FNV-1a 64 [0-9a-f]+, 521 templates \\(58 searched\\)")
+    PASS_REGULAR_EXPRESSION "catalog: [^\n]*/src/palsearch/pal_template_catalog\\.json \\(next to the executable\\), FNV-1a 64 [0-9a-f]+, 521 templates \\(58 searched\\)")

@@ -56,8 +56,8 @@ namespace
     fs::path root, bin, installed, nextToExe;
     explicit Tree(const std::string& name)
       : root(fs::temp_directory_path() / ("palsearch_catalog_lookup_" + name)), bin(root / "bin"),
-        installed(root / "share" / "palvalidator" / "template_catalog.json"),
-        nextToExe(bin / "template_catalog.json")
+        installed(root / "share" / "palvalidator" / "pal_template_catalog.json"),
+        nextToExe(bin / "pal_template_catalog.json")
     {
       fs::remove_all(root);
       fs::create_directories(bin);

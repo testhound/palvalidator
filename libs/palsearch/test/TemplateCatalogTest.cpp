@@ -1,4 +1,4 @@
-// TemplateCatalogTest.cpp - loading template_catalog.json and search-mode classification.
+// TemplateCatalogTest.cpp - loading pal_template_catalog.json and search-mode classification.
 
 #include <catch2/catch_test_macros.hpp>
 

@@ -5,7 +5,7 @@
 - docs/pal-replacement/reference/ is the executable specification (Python).
   Where DESIGN.md and the reference code disagree, the code reflects what was
   measured; raise the discrepancy instead of guessing.
-- docs/pal-replacement/reference/template_catalog.json is the authoritative template catalog
+- docs/pal-replacement/reference/pal_template_catalog.json is the authoritative template catalog
   (per-mode Index numbering; currently 521 of 545 templates).
 - libs/pasearchalgo is legacy code. Do not use it, extend it or copy from it.
 - Do not change existing backtester or validation behavior without asking.

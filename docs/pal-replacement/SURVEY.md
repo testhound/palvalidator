@@ -30,7 +30,7 @@ Other observations about the fixtures and catalog:
 
 - `fixtures/*_IS.txt` have **CRLF** line endings (4,303 / 2,761 `\r`), and prices have at most 8 decimals.
   8 decimals fit `num::DefaultNumber` (`dec::decimal<8>`) exactly.
-- `reference/template_catalog.json` now holds **521** templates from **42** source exports, with 0 conflicts.
+- `reference/pal_template_catalog.json` now holds **521** templates from **42** source exports, with 0 conflicts.
   DESIGN.md still says 520 from 24 (see §6.1 below). Current gaps:
   Close 1, 9, 10, 14, 15, 20–23 (58/67); Mixed 110–119, 156–160 (157/172); High Low and Open Close
   complete (153/153 each; Open Close 130 is now recovered).

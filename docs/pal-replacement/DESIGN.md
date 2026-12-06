@@ -142,7 +142,7 @@ Verified properties:
   presumably the 3-point C0,C1,C2) that fire too often to ever reach the profitability threshold, so
   they may never appear in any export. Their exact shapes are unknown.
 
-The recovered catalog is `reference/template_catalog.json` (keyed by mode and Index), built by
+The recovered catalog is `reference/pal_template_catalog.json` (keyed by mode and Index), built by
 `reference/build_catalog.py`, which merges any number of exports and reports conflicts.
 
 ### 3.4 Pattern generation
@@ -625,7 +625,7 @@ Tests in order of dependency. Fixtures in Section 7.
 | `reference/verify_export.py` | `python3 verify_export.py DATA EXPORT` → checks 2 and 3 of Section 6 |
 | `reference/regen.py` | `python3 regen.py DATA EXPORT CATALOG SIDE T S [--min-trades N --max-cl N --pf X --window N --max-delay N --out FILE]` → runs the reference generator and compares with PAL |
 | `reference/build_catalog.py` | `python3 build_catalog.py CATALOG.json NEW_EXPORT_OR_DIR...` → **additive** (a directory means every `*.txt` in it; non-export files are skipped): merges new exports into an existing catalog, skips exports already included, converts global Index numbers to per-mode, reports per-mode coverage; on any conflict it writes nothing and exits 1. `--rebuild` starts from scratch |
-| `reference/template_catalog.json` | Catalog recovered from 42 exports (521 of 545 templates, 0 conflicts), per-mode Index numbering |
+| `reference/pal_template_catalog.json` | Catalog recovered from 42 exports (521 of 545 templates, 0 conflicts), per-mode Index numbering |
 
 The reference code is the executable specification. Where this document and the reference code
 disagree, the reference code reflects what was measured; raise the discrepancy rather than guessing.
@@ -1135,10 +1135,16 @@ directory (for example one directory per symbol) needs only the data and the spl
 step of its own, before the driver (Section 9.4): it is useful for runs by hand, it can be tested on
 its own, and the driver then has nothing catalog-related to pass.
 
+**Renamed `pal_template_catalog.json` (owner, after step 9g).** The catalog was
+`template_catalog.json`; the file, the install, the build-tree copy and both looked-up names now use
+`pal_template_catalog.json`. Its contents did not change (fingerprint fb34fbc0421a3684). There is
+no transition for the old name: it was never installed. The lookup ignores a `template_catalog.json`
+left in the build tree or an install prefix. `--catalog` and `PALSEARCH_CATALOG` are unchanged.
+
 **Install and build tree.**
 - `install(TARGETS palsearch_cli DESTINATION bin)`: palsearch has no install rule today.
-- `install(FILES docs/pal-replacement/reference/template_catalog.json DESTINATION share/palvalidator)`.
-- Build tree: a copy next to the binary (`build/src/palsearch/template_catalog.json`), made with
+- `install(FILES docs/pal-replacement/reference/pal_template_catalog.json DESTINATION share/palvalidator)`.
+- Build tree: a copy next to the binary (`build/src/palsearch/pal_template_catalog.json`), made with
   `configure_file(... COPYONLY)` so it is refreshed whenever the source catalog changes.
 
 **Lookup** (a library function, `locateCatalog`, unit-tested; palsearch's `main` gives it its own
@@ -1146,8 +1152,8 @@ location: `/proc/self/exe`, falling back to `argv[0]` made absolute):
 
 1. `--catalog FILE`.
 2. The environment variable `PALSEARCH_CATALOG`.
-3. `<executable dir>/../share/palvalidator/template_catalog.json`: the installed file.
-4. `<executable dir>/template_catalog.json`: the build-tree copy.
+3. `<executable dir>/../share/palvalidator/pal_template_catalog.json`: the installed file.
+4. `<executable dir>/pal_template_catalog.json`: the build-tree copy.
 
 (Installed before the build-tree copy: in an installed tree, a file left next to the executable by
 an older install, such as `bin/policies.json` before this step, must not win over the installed one.
@@ -1156,13 +1162,13 @@ The build tree has no `../share/palvalidator`, so there the copy is found.)
 Decided rule: a source that is **given but missing** is an error and does not fall through to the
 next one. A mistyped `--catalog` or a stale `PALSEARCH_CATALOG` must not silently search with
 another catalog. If nothing is given and neither file exists, the error lists every place looked and
-why, for example `--catalog: not given; PALSEARCH_CATALOG: not set; /…/bin/template_catalog.json:
-not found; /…/share/palvalidator/template_catalog.json: not found`. `--catalog` stays accepted
+why, for example `--catalog: not given; PALSEARCH_CATALOG: not set; /…/bin/pal_template_catalog.json:
+not found; /…/share/palvalidator/pal_template_catalog.json: not found`. `--catalog` stays accepted
 exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures) are unchanged.
 
 **What is recorded.**
 - The run summary's catalog line gives the absolute path, where it came from and the fingerprint:
-  `catalog: /usr/local/share/palvalidator/template_catalog.json (installed), FNV-1a 64
+  `catalog: /usr/local/share/palvalidator/pal_template_catalog.json (installed), FNV-1a 64
   fb34fbc0421a3684, 521 templates (521 searched)`. This is the fingerprint already in
   `fixtures/reference_output/catalog_fingerprint.txt`.
 - The settings file's `search.catalog` records the absolute path (today: the path as typed) and gains
@@ -1174,15 +1180,15 @@ exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures
   `SearchCommand::executableDir` is set by palsearch's `main`), and palvalidator through
   `locatePolicyFile` (`src/palvalidator/PolicyFileLookup`).
 - `--catalog` is no longer required. The catalog is located first, before the setup.
-- The summary line reads, for example, `catalog: /…/share/palvalidator/template_catalog.json
+- The summary line reads, for example, `catalog: /…/share/palvalidator/pal_template_catalog.json
   (installed), FNV-1a 64 fb34fbc0421a3684, 521 templates (58 searched)`.
 - `search.catalog` in the settings file records `file` (absolute), `source` and the hash.
 - palvalidator prints `Policy configuration: <path> (<source>)`, or the places looked before using
   the defaults (`loadPolicyConfiguration`). A file that does not load stops it with exit status 1.
-- Build-tree copies: `build/src/palsearch/template_catalog.json` and
+- Build-tree copies: `build/src/palsearch/pal_template_catalog.json` and
   `build/src/palvalidator/permutation_test_policies.json` (`configure_file`, refreshed when the
   source changes).
-- Install: `bin/palsearch`, `share/palvalidator/template_catalog.json` and
+- Install: `bin/palsearch`, `share/palvalidator/pal_template_catalog.json` and
   `share/palvalidator/permutation_test_policies.json` (moved from `bin/policies.json`).
 - Tests: `libs/palsetup/test/ResourceLocatorTest.cpp`, `libs/palsearch/test/CatalogLookupTest.cpp`,
   `src/palvalidator/test/PolicyFileLookupTest.cpp` (including a found file that does not load: an

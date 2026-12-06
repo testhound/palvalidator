@@ -43,7 +43,7 @@ namespace
   const std::string kCatalogFile = PALSEARCH_CATALOG_FILE;
 
   const std::string kRegenerateHint =
-    "If template_catalog.json or the reference generator changed, the golden files are stale: run "
+    "If pal_template_catalog.json or the reference generator changed, the golden files are stale: run "
     "docs/pal-replacement/fixtures/reference_output/regenerate.sh and update the expected counts "
     "in kCases (regenerate.sh prints them).";
 

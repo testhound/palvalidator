@@ -92,7 +92,7 @@ namespace
   }
 
   const std::string kRegenerateHint =
-    "If template_catalog.json or the reference generator (reference/pal_ref.py, regen.py) changed, "
+    "If pal_template_catalog.json or the reference generator (reference/pal_ref.py, regen.py) changed, "
     "the golden files are stale: run docs/pal-replacement/fixtures/reference_output/regenerate.sh "
     "and update the expected counts in kCases (regenerate.sh prints them).";
 
@@ -126,7 +126,7 @@ TEST_CASE("The reference outputs were generated from the current catalog", "[fix
   const std::string recorded =
     trimmed(readFile(kFixtureDir + "/reference_output/catalog_fingerprint.txt"));
   const std::string current = fingerprint(kCatalogFile);
-  INFO("template_catalog.json fingerprint " << current << ", reference outputs made from "
+  INFO("pal_template_catalog.json fingerprint " << current << ", reference outputs made from "
                                             << recorded << ". " << kRegenerateHint);
   REQUIRE(current == recorded);
 }
