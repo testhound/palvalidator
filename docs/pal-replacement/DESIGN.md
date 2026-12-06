@@ -21,8 +21,10 @@ reverse-engineered from its exports and **verified against real data** (Section 
    already consumes: the list of pattern ASTs produced today by the `libs/priceactionlab` parser,
    one entry per strategy.
 4. Be fast, deterministic and parallel.
-5. Report the **true number of hypotheses tested**, so the multiple-testing corrections in
-   `libs/statistics` can account for the full search rather than only the surviving patterns.
+5. Report the number of hypotheses tested in-sample (tested and eligible), as diagnostics in the run
+   summary. *(Superseded: this item first asked for the count to feed the multiple-testing
+   corrections in `libs/statistics`. Section 8.8 decided otherwise: validation tests the survivors
+   out-of-sample, so its corrections count the strategies tested out-of-sample.)*
 
 `libs/pasearchalgo` is legacy code from an earlier attempt and must be ignored.
 
@@ -107,15 +109,19 @@ PAL has a fixed **catalog** of templates ("index groups" in the PAL manual). The
 practice is PAL's **Deep** search (gold add-on), the union of four **search modes**. PAL writes the
 header field `Index` in one of **two numberings**, depending on how the search was run:
 
-| Mode | Groups (PAL manual) | Per-mode Index | Global Index | Pattern content | Recovered (24 exports) |
+| Mode | Groups (PAL manual) | Per-mode Index | Global Index | Pattern content | Recovered (42 exports) |
 |---|---|---|---|---|---|
 | Mixed | 172 | 1–172 | 1–172 | mixtures of O, H, L, C | 157 |
 | High Low | 153 | 1–153 | 173–325 | H and L of each bar | **153 (complete)** |
-| Open Close | 153 | 1–153 | 326–478 | O and C of each bar | 152 |
+| Open Close | 153 | 1–153 | 326–478 | O and C of each bar | **153 (complete)** |
 | Close | 67 | 1–67 | 479–545 | closes only | 58 |
-| **Deep (total)** | **545** | | | | **520** |
+| **Deep (total)** | **545** | | | | **521** |
 
-Most exports (DIA, UNG and 20 others) use per-mode numbering. GDX and TSM use the global numbering,
+The counts in this section were first measured on 24 exports (520 templates); the catalog has since
+grown to 42 exports and 521 templates (Open Close 130, from GOOGL and TQQQ). Figures not re-measured
+on all 42 are marked "(24 exports)".
+
+Most exports (DIA, UNG and 20 others of the first 24) use per-mode numbering. GDX and TSM use the global numbering,
 one sequence over all 545 templates in the order Mixed, High Low, Open Close, Close. Verified: each of
 the 277 global Indexes above its mode's per-mode range has exactly the shape of (global Index − mode
 offset), with no exception. The catalog therefore stores the **per-mode Index**, and readers must accept
@@ -123,15 +129,16 @@ both numberings (`build_catalog.canonical_index`). The engine's PAL-compatible w
 numbering.
 
 Verified properties:
-- Within a mode, **each per-mode Index maps to exactly one shape**, across 24 exports and about
-  190,000 patterns: **0 conflicts**.
+- Within a mode, **each per-mode Index maps to exactly one shape**, across 42 exports and about
+  335,000 patterns: **0 conflicts**.
 - The mode of a pattern can be recognised from its fields: closes only → Close; H and L of every bar
   → High Low; O and C of every bar → Open Close; anything else → Mixed.
-- **Five shapes are shared by two Indexes** (Close 5/24, 6/29, 8/31, 16/17; Mixed 31/169). PAL reports
-  the lower Index in 224 of 239 such patterns. The generator must not emit the same ranking twice;
+- **Six shapes are shared by two Indexes** (Close 5/24, 6/29, 7/40, 8/31, 16/17; Mixed 31/169; Close
+  7/40 appeared with the later exports). PAL reports the lower Index in 224 of 239 such patterns (24
+  exports, five shared shapes). The generator must not emit the same ranking twice;
   report the lowest Index.
-- The still-missing Indexes are the same across all 24 exports (Mixed 110–119 and 156–160; Close 1,
-  9, 10, 14, 15, 20–23; Open Close 130). They are most likely templates with few points (e.g. Close 1 is
+- The still-missing Indexes are the same across all 42 exports (Mixed 110–119 and 156–160; Close 1,
+  9, 10, 14, 15, 20–23). They are most likely templates with few points (e.g. Close 1 is
   presumably the 3-point C0,C1,C2) that fire too often to ever reach the profitability threshold, so
   they may never appear in any export. Their exact shapes are unknown.
 
@@ -317,15 +324,19 @@ AND STOP LOSS AT ENTRY PRICE - 1.394308 %
 | Trade simulation (Trades, win %, CL) | **12,060 / 12,060** | **6,240 / 6,240** |
 | Ranking holds on Index Date | 11,817 / 12,060 (rest are ties) | 5,750 / 6,240 (rest are ties) |
 | Export writer round-trip | 12,060 / 12,060 | – |
-| Catalog conflicts (mode, Index → shape) | 0 | 0 (also 0 across markets) |
+| Catalog conflicts (mode, Index → shape) | 0 | 0 (also 0 across all 42 exports) |
 | Generator recovers PAL rankings — long | 6,208 / 6,243 (99.4%) | 1,828 / 1,853 (98.7%) |
 | — short | 4,506 / 4,529 (99.5%) | 4,266 / 4,387 (97.2%) |
 | Same ranking and same delay, of all exported patterns (excluding mirrored) — long / short | 93.0% / 96.2% | 88.8% / 86.0% |
 | Generated but **not** in PAL export — long / short (share of generated) | 22.9% / 5.9% | 48.1% / 19.8% |
-| Hypotheses evaluated per side | 834,540 | 631,218 |
-| Generator runtime per side (Python) | ~7 s | ~5 s |
+| Hypotheses evaluated per side (500-bar window) | 944,358 | 683,250 |
+| Generator runtime per side (Python, 520-template catalog) | ~7 s | ~5 s |
+| C++ search, both sides (500-bar window; 1 thread / 32 threads) | 0.30 s / 0.034 s | – |
 
-UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
+UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9. The recall rows were
+measured with the 520-template catalog and are unchanged with 521 (acceptance test 7). The hypothesis
+counts are with the 521-template catalog and a shape shared by two templates counted once (Section 8.8);
+the first measurements (834,540 and 631,218) predate both.
 
 ---
 
@@ -347,9 +358,11 @@ UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
     `libs/priceactionlab` AST classes — the same structure the parser yields for the same text.
   - (c) A run summary: hypotheses tested per side, per search mode and per delay; candidates; survivors;
     runtime; seed/settings.
-- **F7 Multiple-testing count:** expose to `libs/statistics` the number of (ranking, delay) hypotheses
+- **F7 Hypothesis counts:** report in the run summary the number of (ranking, delay) hypotheses
   evaluated, the number of distinct rankings, and the number of **eligible** hypotheses (those with at
-  least `minTrades` occurrences, i.e. ones that could possibly pass). Section 5.10.
+  least `minTrades` occurrences, i.e. ones that could possibly pass), per side, mode and delay
+  (Section 5.10). *(Superseded: F7 first asked to expose these to `libs/statistics` for the
+  multiple-testing corrections; Section 8.8 decided they are in-sample diagnostics only.)*
 - **F8 Catalog tooling:** load the catalog from JSON; provide the catalog builder that merges any
   number of PAL exports and reports conflicts (port of `reference/build_catalog.py`, or keep the
   Python script as a tool).
@@ -367,7 +380,8 @@ UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
 - **N1 Determinism:** identical inputs and settings give byte-identical outputs regardless of thread
   count. Order output by (Index Date desc, side, mode, Index, ranking) or another total order.
 - **N2 Performance:** a full two-sided DIA search (the whole catalog, currently 521 templates; 4,303 bars) should complete in well
-  under one second of CPU per side in C++; scale linearly with templates and bars; parallel over
+  under one second of CPU per side in C++ (measured, test 9: 0.30 s single-threaded and 0.034 s on 32
+  threads with the 500-bar window, 0.35 s and 0.042 s with the whole history); scale linearly with templates and bars; parallel over
   templates via `libs/concurrency`.
 - **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons. Use the
   project's `Decimal` type or `double` consistently; DIA showed no difference between float32 and
@@ -381,23 +395,23 @@ UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9.
 
 ### 5.1 Placement in the repository
 
-Suggested (adjust to existing conventions after reading the code):
+As built (the file-by-file table is in `libs/palsearch/README.md`):
 
 ```
-libs/patterndiscovery/            new library
-  TemplateCatalog.h/.cpp          JSON load, (mode, Index) → points
-  RankingSignature.h              per-bar ranking signatures for one template
-  OutcomeTable.h                  precomputed trade outcomes per (side, T, S)
-  PalTradeSimulator.h             delay-aware one-position simulation (3.6)
-  DelayPolicy.h                   PalCompatible, BestWinRate, ...
-  AcceptanceFilter.h              profitability rule, min trades, max CL
-  PatternDiscoveryEngine.h/.cpp   orchestration, parallel over templates
-  PalExportWriter.h/.cpp          text output (3.9)
-  AstBuilder.h/.cpp               ranking → priceactionlab AST
-  test/                           unit + golden tests
-src/paldiscovery/                 CLI (or a mode of src/palvalidator)
-tools/build_catalog.py            catalog builder (from reference/)
+libs/palsearch/      the search library, namespace mkc_palsearch: catalog, ranking signatures,
+                     OutcomeTable, exit rules, simulator, delay policy, filters, engine,
+                     export writer, AstBuilder, run summary, command line; test/ holds the
+                     unit and golden tests (acceptance tests 2-10)
+src/palsearch/       the palsearch command (a thin main around SearchCommandLine)
+libs/palsetup/       palsetup's computing code as a library (step 9), used by palsetup and
+                     palsearch --setup
+docs/pal-replacement/reference/
+                     the Python reference, including build_catalog.py (kept as the catalog tool)
 ```
+
+*(Superseded: the first draft suggested `libs/patterndiscovery` and `src/paldiscovery`. That name
+belonged to legacy discovery code, since removed (SURVEY.md §7 decision 4); `libs/palsearch` avoids
+confusion with it in the git history.)*
 
 Before implementing, read `libs/priceactionlab` (parser, AST node types, how a pattern's
 description fields — file, index, index date, PL, PS, trades, CL — are stored) and
@@ -480,16 +494,21 @@ config file or command line in testing.
 
 ### 5.8 Multiple-testing integration
 
-The engine returns, per side, the number of (ranking, delay) hypotheses evaluated and the number of
-distinct rankings. DIA reference (500-bar window): 834,540 hypotheses per side (139,090 rankings × 6 delays), of which
-149,236 are eligible (≥ 9 occurrences). Pass these to the multiple-testing procedures in
-`libs/statistics` instead of the survivor count; the eligible count is the recommended basis. Permutation
-tests (Masters, Romano-Wolf) should, where feasible, rerun the **whole search** on each permuted
-series, which this engine's speed makes practical.
+**Decided (Section 8.8): nothing is passed to `libs/statistics`.** The search selects on in-sample
+data; validation tests the survivors on out-of-sample data the search never saw, and its corrections
+count the strategies tested out-of-sample (`m` = container size, as `libs/statistics` already does).
+The search is never rerun under permutation. The engine reports, per side, mode and delay, the
+(ranking, delay) hypotheses tested, the distinct rankings and the eligible hypotheses, in the run
+summary only, as diagnostics. DIA, 500-bar window, 521 templates: 944,358 tested per side (157,393
+rankings × 6 delays), 148,219 eligible (≥ 9 occurrences).
+
+*History (superseded):* the first draft proposed passing the eligible count to the multiple-testing
+procedures instead of the survivor count, and rerunning the whole search on each permuted series in
+the Masters and Romano-Wolf tests.
 
 ### 5.9 Concurrency
 
-**Unit of work: one template.** The 545 templates are independent: each needs one ranking-signature pass
+**Unit of work: one template.** The templates (521 of PAL's 545 in the catalog) are independent: each needs one ranking-signature pass
 over the data followed by evaluation of its candidates. Search modes are **not** the unit of
 parallelism: they are badly unbalanced (Close 67 templates, Mixed 172), so one thread per mode would
 leave cores idle and cap parallelism at four.
@@ -522,22 +541,26 @@ the window. It has **no effect on evaluation**, which always uses the entire in-
 
 PAL's 500-bar default has no stated rationale and is daily-bar specific (about two years). The owner is
 sceptical of it: a two-year bull market, for example, may hide short-side setups. Measured on DIA
-(reference generator, `--window`):
+(`palsearch --pal-compatible --window N`, 521 templates; tested and eligible are the same for both
+sides):
 
-| Window | Hypotheses (long) | Eligible (≥ 9 occurrences) | Passing long | Passing short |
+| Window | Hypotheses per side | Eligible (≥ 9 occurrences) | Passing long | Passing short |
 |---|---|---|---|---|
-| 500 bars (PAL) | 834,540 | 149,236 | 8,050 | 4,788 |
-| 1,000 bars | 1,368,300 | – | 9,737 | 5,747 |
-| 2,000 bars | 2,301,240 | – | 10,143 | 6,028 |
-| Entire in-sample (4,303) | 4,004,382 | 175,690 | **10,162** | **6,044** |
+| 500 bars (PAL) | 944,358 | 148,219 | 8,050 | 4,788 |
+| 1,000 bars | 1,583,478 | 169,309 | 9,745 | 5,747 |
+| 2,000 bars | 2,726,682 | 174,277 | 10,151 | 6,028 |
+| Entire in-sample (4,303) | 4,886,112 | 174,511 | **10,170** | **6,044** |
+
+(The first measurements, with the Python reference, the 520-template catalog and shared shapes counted
+twice, differed by a few patterns and up to 17% in the counts; the findings are unchanged.)
 
 Findings:
 - The 500-bar window drops about **21% of patterns that pass**, on both sides (DIA's last 500 bars were a
   mostly rising market, yet the short side lost the same share).
-- Raw hypotheses grow 4.8× from 500 bars to the whole history, but **eligible** hypotheses grow only 18%:
-  most extra candidates are rare rankings that cannot reach the minimum trade count. Using the eligible
-  count for multiple-testing corrections makes a full-history search cheap in statistical terms as well
-  as in runtime.
+- Raw hypotheses grow 5.2× from 500 bars to the whole history, but **eligible** hypotheses grow only 18%:
+  most extra candidates are rare rankings that cannot reach the minimum trade count, so a full-history
+  search costs little in runtime and adds few testable candidates. (The first draft also argued from
+  multiple-testing corrections on the eligible count; Section 8.8 superseded that.)
 
 Configuration options (F10):
 
@@ -602,7 +625,7 @@ Tests in order of dependency. Fixtures in Section 7.
 | `reference/verify_export.py` | `python3 verify_export.py DATA EXPORT` → checks 2 and 3 of Section 6 |
 | `reference/regen.py` | `python3 regen.py DATA EXPORT CATALOG SIDE T S [--min-trades N --max-cl N --pf X --window N --max-delay N --out FILE]` → runs the reference generator and compares with PAL |
 | `reference/build_catalog.py` | `python3 build_catalog.py CATALOG.json NEW_EXPORT_OR_DIR...` → **additive** (a directory means every `*.txt` in it; non-export files are skipped): merges new exports into an existing catalog, skips exports already included, converts global Index numbers to per-mode, reports per-mode coverage; on any conflict it writes nothing and exits 1. `--rebuild` starts from scratch |
-| `reference/template_catalog.json` | Catalog recovered from 24 exports (520 of 545 templates, 0 conflicts), per-mode Index numbering |
+| `reference/template_catalog.json` | Catalog recovered from 42 exports (521 of 545 templates, 0 conflicts), per-mode Index numbering |
 
 The reference code is the executable specification. Where this document and the reference code
 disagree, the reference code reflects what was measured; raise the discrepancy rather than guessing.
@@ -612,7 +635,7 @@ disagree, the reference code reflects what was measured; raise the discrepancy r
 ## 8. Open questions and known gaps
 
 ### 8.1 Catalog completeness
-520 of PAL's 545 Deep templates are recovered from 24 exports (Section 3.3). Run `build_catalog.py` over all available
+521 of PAL's 545 Deep templates are recovered from 42 exports (Section 3.3; 520 from the first 24). Run `build_catalog.py` over all available
 exports (dozens of ETFs, stocks and commodity ETFs) to fill gaps. Some missing Indexes may never appear
 in any export (Section 3.3); if a complete catalog matters, it would have to come from PAL itself (for
 example, a PAL run with very loose filters on one market so that every template produces output).
@@ -633,8 +656,8 @@ visible in the exports (for example, a search order with early termination or a 
 
 **Recommended stance:** treat the new engine as a **superset** of PAL. Acceptance requires that it
 recovers PAL's rankings with identical statistics (Section 6, test 7); the extra patterns are legitimate
-candidates that palvalidator's statistical validation will filter, and the engine reports the full number
-of hypotheses tested. A controlled PAL run (one search mode, delay off, all settings recorded, loose
+candidates that palvalidator's statistical validation will filter, and the engine reports the number
+of hypotheses tested (as diagnostics, Section 8.8). A controlled PAL run (one search mode, delay off, all settings recorded, loose
 filters) would be the best way to investigate further if exact reproduction ever becomes necessary.
 
 ### 8.3 Anomalous short run
@@ -652,18 +675,6 @@ Harris's earlier book describes matched, proportional, split, overlay and inter-
 appear in the exports. Out of scope unless current PAL is found to produce them.
 
 ### 8.6 Delay-blocking rule and exit rules (decided)
-PAL decides whether a delayed signal may be taken from the **formation bar** (`t − d ≥ previous exit
-bar`, Section 3.6 step 6). A conventional "skip signals while in a position" rule, which the existing
-backtester probably uses, matched only 89% of DIA patterns, and the mismatch grows with the delay.
-Claude Code must first check what `libs/backtesting` does. Options:
-1. **Add PAL's rule to the backtester**, selected by a setting (`delayBlockingRule = PalFormationBar |
-   SignalBar`). In-sample backtests then agree exactly with the search, so a pattern selected for passing
-   the profitability threshold cannot fall below it in validation.
-2. **Keep the backtester's current rule** and accept small differences for delayed patterns; arguably
-   closer to how the pattern would be traded live.
-
-Recommendation: option 1, as a setting defaulting to `PalFormationBar`. **Owner to decide.**
-
 **Decision (owner, step 10).** The backtester is unchanged. `delayBlockingRule` is a search setting
 only: **`SignalBar`** in production (flat on the signal bar, `t >= exit bar`), which is what the
 backtester and the generated strategy code do (WealthLab 8; TradeStation with pyramiding off;
@@ -692,6 +703,21 @@ DIA and UNG, long and short: all 24 agree exactly (from 3,022 to 8,954 patterns 
 22,529 time exits). The default unit-test run checks PAL's exit rules and the production defaults;
 the other four combinations are tagged `[test10grid]` and run with `"[test10]"` (about 4.5 minutes in
 all), which is required before committing any change to the search's exit or simulation code. `PalMetaStrategy` (several patterns in one strategy) is not covered.
+
+*History: the question as first posed (superseded by the decisions above).*
+
+PAL decides whether a delayed signal may be taken from the **formation bar** (`t − d ≥ previous exit
+bar`, Section 3.6 step 6). A conventional "skip signals while in a position" rule, which the existing
+backtester was expected to use (step 10 confirmed it: `SignalBar`), matched only 89% of DIA patterns, and the mismatch grows with the delay.
+Options considered:
+1. **Add PAL's rule to the backtester**, selected by a setting (`delayBlockingRule = PalFormationBar |
+   SignalBar`). In-sample backtests then agree exactly with the search, so a pattern selected for passing
+   the profitability threshold cannot fall below it in validation.
+2. **Keep the backtester's current rule** and accept small differences for delayed patterns; arguably
+   closer to how the pattern would be traded live.
+
+The recommendation was option 1, as a setting defaulting to `PalFormationBar`. The owner chose
+option 2 (above).
 
 ### 8.7 Candidate-window study
 Run the search with the window as `bars: 500` and as `full` (and optionally an occurrence-probability
@@ -745,8 +771,9 @@ uses both answers throughout. **Masters, Romano-Wolf and Benjamini-Hochberg** bu
 test strategies with `defaultStrategyOptions` and no same-day exits whatever was answered
 (`StrategyDataPreparer::prepare` calls `makePalStrategy` with its defaults; the Benjamini-Hochberg
 factory takes no options), and their bootstrap/meta-strategy stage takes the same-day answer but
-always 8 bars. The **detailed surviving-patterns report** (`OutputUtils.cpp`, both sides) always uses
-`defaultStrategyOptions`, 8 bars. Also: in "Permutation Testing Only" mode the questions are not asked
+always 8 bars. In **Bootstrap-only mode** the survivors loaded from file (`OutputUtils.cpp`,
+both sides) always use `defaultStrategyOptions`, 8 bars; the detailed surviving-patterns report
+clones the survivors and inherits whatever they were built with (Section 9.2). Also: in "Permutation Testing Only" mode the questions are not asked
 (no same-day exits, 8/8). Fix as part of step 9f, with palvalidator reading the settings file's
 `"exits"` section.
 
@@ -765,7 +792,8 @@ EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`)
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
    (consumption of the AST list), `libs/timeseries` (OHLC loading), `libs/concurrency`,
-   `libs/statistics` (where the hypothesis count should go). Write down the AST types to target.
+   `libs/statistics` (first thought to be where the hypothesis count should go; Section 8.8 decided
+   it does not). Write down the AST types to target.
 2. **Simulator first.** Implement `OutcomeTable` + delay-aware simulator; pass acceptance test 2
    (12,060/12,060) using patterns from the existing parser. This validates data loading and every
    trade rule before any search code exists.
@@ -791,10 +819,11 @@ EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`)
 clean start, the split, the bootstrapped target/stop, the thresholds, the output files) moves into a
 library (`libs/palsetup`, namespace `mkc_palsetup`). The `palsetup` command becomes a thin wrapper
 around it and keeps its options and outputs; a golden test checks its files are byte-identical before
-and after the move. `palsearch` and palvalidator's self-contained mode (SURVEY.md §7 decisions 3 and 7)
-call the same library: data → setup → search (in memory) → `AstBuilder` → validation. The
-self-contained mode still writes the export, `<SYM>_config.csv` and `<SYM>_ALL.txt`; validation itself
-is unchanged.
+and after the move. `palsearch --setup` calls the same library and writes the export,
+`<SYM>_config.csv`, `<SYM>_ALL.txt` and the settings file. *(Superseded: this paragraph first planned
+a palvalidator self-contained mode running data → setup → search (in memory) → `AstBuilder` →
+validation in one process. Step 9f (Section 9.2) instead has palvalidator read the settings file
+palsearch writes, and a thin driver runs the two; the in-process search remains a later option.)*
 
 **Target, stop and threshold: one value each, made once.**
 - Target and stop are `decimal<8>` values produced once by the library, at the precision palsetup
@@ -825,7 +854,9 @@ with Pf and the holding period; the bootstrap master seed actually used (`BootSt
 reports it); and, for a search, the catalog file and fingerprint and the search settings.
 
 **In-sample split.** Exactly one of:
-- `--is-percent P` (default, today's behaviour: 60/40/0 of the bars after the clean start);
+- a percent split (default, today's behaviour: 60/40/0 of the bars after the clean start). *(As
+  built, step 9c/9d: palsetup keeps its interactive percentages, with no `--is-percent` option;
+  `palsearch --setup` takes `--split IS,OOS,RES`.)*
 - `--is-end YYYYMMDD`: inclusive, snapped to the last bar on or before that date (for intraday, the
   last bar of that day);
 - `--is-end YYYYMMDDTHHMMSS` (intraday): snapped to the last bar at or before that time.
@@ -843,8 +874,8 @@ new path reads palsetup's bar-numbered `<SYM>_IS.txt`; that file is still writte
 
 **palvalidator's input stays the config CSV** (symbol, IR path, data path, format, IS start/end, OOS
 start/end, timeframe), unchanged. From step 9b `libs/palsetup` writes it from the same split dates it
-records in the settings JSON, so the dates are never typed by hand. palvalidator is not switched to the
-JSON without the owner's approval.
+records in the settings JSON, so the dates are never typed by hand. *(Since approved: step 9f adds a
+settings-file mode to palvalidator, Section 9.2; the config CSV mode stays.)*
 
 **Decisions (owner).** `libs/palsetup`; JSON settings file; short periods only warn, with configurable
 minimums (1,000 / 250 bars); the reserve as above; threshold unification in validation approved in
@@ -887,3 +918,147 @@ changes.
   it. Validation's old order, (Pf/(Pf+T/S))·100, differed by up to a few 1e-7 (corn long 70.48265300
   vs 70.48265319). The log-space expectation in `MonteCarloTestPolicy.h` (LPF/(LPF+LRWL)) is a
   different quantity and is unchanged.
+
+### 9.2 Step 9f design addendum: palvalidator's settings-file mode (decided)
+
+**Goal.** One file, `<SYM>_settings.json`, decides what palvalidator validates with: the data, the
+split dates, each side's target and stop, and the exit rules. palvalidator reads it instead of
+asking or re-typing those values, checks the patterns and data against it, and every validation
+method, stage and report uses the same exit rules (this also fixes Section 8.10). The legacy mode
+(config CSV, prompts) stays.
+
+**Scope (decided).** palvalidator reads the files `palsearch --setup` (or palsetup + PAL) already
+writes; the search does not run inside palvalidator. After 9f a **thin driver** is planned: one
+command that runs `palsearch --setup` and then `palvalidator --settings` on the settings file it
+wrote. Running data → setup → search → validation in one process (SURVEY.md §7 decision 3) remains a
+later option: it adds nothing to correctness once both programs read one settings file.
+
+#### Command line
+
+```
+palvalidator [--version] [--bcastats] <config.csv>                          legacy, unchanged
+palvalidator [--version] [--bcastats] --settings <SYM>_settings.json
+             [--target-multiple 0.5|1.0|2.0] [--ir FILE]                    settings mode
+```
+
+`--settings` and a config CSV are mutually exclusive (an error names both). In settings mode the
+config CSV is not read.
+
+#### What comes from where
+
+| Value | Legacy mode | Settings mode |
+|---|---|---|
+| Symbol, timeframe | config CSV | `data.symbol`, `data.timeFrame` |
+| Data file, format | config CSV (`./<SYM>_ALL.txt`, `PAL` or `INTRADAY::TRADESTATION`) | the same `<SYM>_ALL.txt`, located through the new `validationFiles` section (below); format from the timeframe exactly as palsetup writes it into the config CSV |
+| In-sample, out-of-sample dates | config CSV | `split.inSample`, `split.outOfSample` (`first`, `last`): the same text the config CSV is written from |
+| Pattern file | config CSV `IRPath` | `--ir FILE`, else the IR file of the chosen target multiple from `validationFiles`; error if neither exists |
+| Target, stop per side | each pattern's own values | each pattern's own values, **checked** against the settings (below) |
+| Pf for the threshold | 2 (built in) | `long/short.profitFactor`, checked to be 2 (below) |
+| Same-day exits, max hold long/short | prompts (Full and Bootstrap-only modes only) | the `exits` section; prompts as legacy if the file has none (palsetup alone) |
+| Pipeline mode, permutations, p-value, bootstrap samples and type, method, FDR, partitioning, policy, risk parameters | prompts | prompts, unchanged |
+
+The target multiple is `search.targetMultiple` when the file has a search section; otherwise
+`--target-multiple` (default 1.0). Given both and different: error.
+
+#### Checks (errors unless stated)
+
+- `settingsVersion` is one palvalidator knows.
+- The data file's FNV-1a 64 hash equals the one recorded for it in `validationFiles` (the file
+  palvalidator loads is `<SYM>_ALL.txt`, not the original data file, so its own hash is recorded; see
+  below). A changed or replaced data file is an error, not a silently different validation.
+- The split dates fall inside the loaded series, out-of-sample after in-sample (the legacy checks).
+- **Target and stop.** Every long pattern's target and stop equal the settings' long values for the
+  target multiple, and every short pattern's the short values, as `decimal<8>` values (a PAL export
+  printing `1.08202` equals `1.08202000`). A mismatch lists the count and the first few patterns. This
+  catches validating a PAL export made with another multiple or another setup run.
+- **Pf.** palvalidator's threshold and the Monte Carlo policies use Pf = 2 throughout
+  (`calculateTheoreticalPALProfitability`, `MonteCarloTestPolicy.h`); a settings file with another Pf
+  is an error rather than a partial use of it. palsetup always writes 2 today.
+- Warning only: the settings' threshold differs from `palProfitabilityThreshold(target, stop, 2)`
+  (cannot happen since step 9e; reported if it ever does).
+
+#### Settings-file additions
+
+- **`validationFiles`** (new top-level section, written by `writeValidationOutputs()`, so by palsetup
+  and `palsearch --setup` alike): per target multiple, its directory relative to the settings file
+  (`Risk_Reward_1_1` …), and in it the config CSV, `<SYM>_ALL.txt` with its FNV-1a 64 hash, and the IR
+  file name (written only when palsearch wrote it). palvalidator then does not rebuild palsetup's
+  directory and file naming conventions, and paths do not depend on the directory either program was
+  run from (today the search section's `irFile` is relative to palsearch's working directory).
+- This changes palsetup's settings file (one added section; every other output byte-identical). The
+  golden test's settings text is regenerated after review.
+
+#### Exit rules everywhere (Section 8.10)
+
+One `StrategyRunOptions` value (same-day exits, max hold long, max hold short) is built once, from the
+settings file or the prompts, and passed to every place a strategy is made:
+
+| Where | Today | Change |
+|---|---|---|
+| Unadjusted (`PALMonteCarloValidation`) | options passed | none |
+| Benjamini-Hochberg (`PALMonteCarloValidation`, default-constructed) | `defaultStrategyOptions`, no same-day exits | the factory passes the options, as for Unadjusted |
+| Masters, Romano-Wolf (`StrategyDataPreparer::prepare` → `makePalStrategy` with its defaults) | 8/8, no same-day exits | `prepare()` and both validation classes take the options and same-day flag (defaulted to today's values, so other callers are unchanged) |
+| Bootstrap-only mode: survivors loaded from file (`loadPermutationTestSurvivors`, `OutputUtils.cpp`) | same-day answer, but always 8/8 | takes the options |
+| Meta-strategy and pyramid configurations (`runValidationWorker` → `MetaStrategyAnalyzer`) | options only for Unadjusted; 8/8 for the other methods | all methods forward the options |
+| Performance filter, robustness, L-sensitivity, detailed surviving-patterns report | clone the survivors (`clone2`, `cloneForBackTesting`), which keep the survivors' options | none needed: correct once the survivors are |
+
+Other strategy constructions in `libs/statistics` are not reached from palvalidator and are left
+alone: `PALMonteCarloValidation::makeStrategy` (unused), `PALMCPTValidation` (legacy class, not
+created by `PolicyFactory`) and `RobustnessTest.h` (not included by palvalidator).
+
+(Correction to Section 8.10: the detailed report itself clones the survivors and so inherits their
+options; the fixed 8 bars there came from the survivors built by Masters/Romano-Wolf/BH and from the
+bootstrap-only loader.)
+
+The four `runValidationFor…` orchestrators take the `StrategyRunOptions` bundle; the separate
+`sameDayExits` bool disappears from main.cpp. A unit test builds each method through
+`PolicyFactory` with non-default options and checks every strategy it backtests carries them
+(same-day flag and both holding periods); another does the same for the bootstrap-only loader.
+
+**Permutation-only mode.** Today it does not ask the exit questions and uses no same-day exits, 8/8,
+although the permutation tests depend on them. Settings mode uses the file's exits in every pipeline
+mode. The legacy mode asks the three exit questions in all three pipeline modes (decided; one place in
+main.cpp). This changes the order of answers for anyone piping answers into a permutation-only run.
+
+#### Reports
+
+- The configuration summary prints where each value came from: `Settings file: <path>` and
+  `(settings file)` / `(prompt)` beside same-day exits and the holding periods, plus the target
+  multiple, IR file and data hash. It already prints the exit values.
+- The bootstrap log and the detailed surviving-patterns report gain one header line each with the
+  exit rules (`Exit rules: same-day exits no, max hold long 8, short 8`), so a report records what it
+  was validated with (decided; this changes those files' text).
+- Output file names are unchanged (they already carry the same-day flag, not the holding periods).
+
+#### Verification
+
+1. **Legacy mode unchanged with default answers:** with the fixed-seed, single-thread patch used for
+   step 9e (Section 8.9; not committed), a before/after palvalidator run for each of the four
+   methods, Full pipeline, default exit answers: every output file byte-identical (apart from the
+   report header lines, listed).
+2. **Settings mode equals legacy mode:** on a `palsearch --setup` output, the settings-mode run and a
+   legacy run on that multiple's config CSV, with the same exit answers typed, give byte-identical
+   outputs for all four methods (apart from the summary's source annotations).
+3. **The exits reach every method:** Masters, Romano-Wolf and BH with same-day exits yes and 5/12
+   now differ from their 8/8 results (they did not before), and the unit tests above pass.
+4. Unit tests for the settings reader: missing or malformed sections, unknown version, hash mismatch,
+   target/stop mismatch (both sides, with a PAL-precision export), Pf ≠ 2, `--ir` and
+   `--target-multiple` handling, `--settings` together with a config CSV.
+
+#### Commits, each stopping for review
+
+- 9f-1: exit rules everywhere (the table above), legacy mode; verification 1 and 3.
+- 9f-2: `validationFiles` in the settings file (palsetup and palsearch); golden settings text
+  regenerated.
+- 9f-3: `--settings` mode, checks and report lines; verification 2 and 4.
+
+#### Decisions (owner)
+
+1. Scope: settings-file mode only; then the thin driver; the in-process search remains a later option.
+2. Settings mode takes the file's exits with no prompt and no override (validating with other exits
+   than the search used would make the search's statistics disagree with validation). A file without
+   an `exits` section (palsetup alone) falls back to the prompts.
+3. Legacy mode asks the exit questions in all three pipeline modes.
+4. The `validationFiles` section in the settings file (palsetup and palsearch).
+5. Both report header lines.
+6. A target/stop mismatch is an error.

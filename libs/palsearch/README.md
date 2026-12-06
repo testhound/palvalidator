@@ -33,7 +33,8 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 9e | Threshold unification in validation | **done** |
 | 10 | Backtester agreement: delay-blocking setting, tick-rounded exits, acceptance test 10 | done |
 | 10b | Exit rules: same-day exits, maximum holding period, nominal threshold for time exits, `"exits"` settings section, test 10 as a grid | done |
-| 8, 9f+, 11 | Catalog expansion, palvalidator's self-contained mode, window options | not started |
+| 9f | palvalidator's settings-file mode and exit rules in every method (DESIGN.md §9.2), then a thin driver (palsearch --setup, then palvalidator --settings) | in progress |
+| 8, 11 | Catalog expansion, window options | not started |
 
 Step 2 built the **simulation core the search uses to score candidates**. Step 3 built the
 **outputs**: the PAL-format text export and the AST handed to validation, both produced from the
