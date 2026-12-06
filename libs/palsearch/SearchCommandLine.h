@@ -70,6 +70,9 @@ namespace mkc_palsearch
     /// export of both searched sides as <SYM>_IR.txt in the Risk_Reward_* directory of the target
     /// multiple (the IR file the config CSV names). No PAL_Files: the search replaces PAL.
     std::string outputDir = ".";
+    /// --output-dir was given: a relative --summary is under it, and without --summary the summary
+    /// is also written to <outputDir>/<SYM>_search_summary.txt.
+    bool outputDirGiven = false;
   };
 
   struct SearchCommand
@@ -85,7 +88,9 @@ namespace mkc_palsearch
     std::string outFile;             ///< both sides, long first ("" = none)
     std::string outLongFile;         ///< long side only
     std::string outShortFile;        ///< short side only
-    std::string summaryFile;         ///< "" = standard output
+    /// --summary, resolved: a relative path is under --output-dir when that is given. "" = standard
+    /// output (and, with --setup --output-dir, also <outputDir>/<SYM>_search_summary.txt).
+    std::string summaryFile;
 
     bool singleThreaded = false;     ///< run on the calling thread (inside an outer parallel loop)
     bool help = false;

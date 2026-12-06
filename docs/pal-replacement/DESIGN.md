@@ -1511,3 +1511,15 @@ would need a separate `CreateProcess` path, which is not planned.
    the starting directory's file as above (proposed).
 4. `--answers FILE` for batch runs (proposed), or interactive only.
 5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.
+
+### 9.5 Where palsearch writes the run summary (done)
+With `--output-dir`, the run summary belongs with the run's other outputs:
+- A relative `--summary FILE` is resolved against `--output-dir`: `--output-dir sameday_no --summary
+  summary.txt` writes `sameday_no/summary.txt`. An absolute `--summary` is used as given. Without
+  `--output-dir` (which needs `--setup`), a relative `--summary` is relative to the working directory,
+  as before.
+- Without `--summary`, the summary is printed to standard output, as before. With `--setup
+  --output-dir`, it is also written to `<output-dir>/<SYM>_search_summary.txt`, so every output
+  directory carries its own summary.
+- The resolved path is recorded in the settings file (`search.outputs.summary`; empty when the summary
+  is only printed) and in the summary's header (`summary file: <path>`, only when a file is written).

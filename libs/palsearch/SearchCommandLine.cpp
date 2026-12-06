@@ -210,7 +210,7 @@ namespace mkc_palsearch
       outputs.AddMember("out", str(command.outFile), alloc);
       outputs.AddMember("outLong", str(command.outLongFile), alloc);
       outputs.AddMember("outShort", str(command.outShortFile), alloc);
-      outputs.AddMember("summary", str(command.summaryFile), alloc);
+      outputs.AddMember("summary", str(summary.summaryFile), alloc);
       outputs.AddMember("irFile", str(irFile), alloc);
       d.AddMember("outputs", outputs, alloc);
       return d;
@@ -256,7 +256,9 @@ namespace mkc_palsearch
       "                            the validation files palsetup writes (config CSV, <SYM>_ALL.txt,\n"
       "                            out-of-sample, reserved, details, settings) and the export of the\n"
       "                            searched sides as <SYM>_IR.txt in the target multiple's Risk_Reward_*\n"
-      "                            directory, ready for palvalidator\n"
+      "                            directory, ready for palvalidator. The run summary goes in DIR too:\n"
+      "                            a relative --summary is under DIR; without --summary it is printed\n"
+      "                            and also written to DIR/<SYM>_search_summary.txt\n"
       "  --settings FILE           settings file (default <SYM>_settings.json in Validation_Files)\n"
       "\n"
       "Sides (at least one, without --setup), from palsetup:\n"
@@ -300,7 +302,9 @@ namespace mkc_palsearch
       "Output:\n"
       "  --out FILE                export with both sides, long first\n"
       "  --out-long FILE, --out-short FILE  one side per file\n"
-      "  --summary FILE            run summary (default: standard output)\n"
+      "  --summary FILE            run summary (default: standard output). A relative FILE is under\n"
+      "                            --output-dir when that is given; the settings file and the\n"
+      "                            summary's header record the path\n"
       "  --help\n";
   }
 
@@ -557,6 +561,7 @@ namespace mkc_palsearch
         else if (a == "--output-dir")
           {
             setup.outputDir = v;
+            setup.outputDirGiven = true;
             setupOptions.push_back(a);
           }
         else
@@ -594,6 +599,9 @@ namespace mkc_palsearch
           throw CommandLineError("--out-long needs the long side (--side long or both)");
         if (!c.outShortFile.empty() && !setup.searchShort)
           throw CommandLineError("--out-short needs the short side (--side short or both)");
+        // A relative --summary goes under --output-dir; an absolute one is used as given.
+        if (setup.outputDirGiven && !c.summaryFile.empty() && std::filesystem::path(c.summaryFile).is_relative())
+          c.summaryFile = (std::filesystem::path(setup.outputDir) / c.summaryFile).string();
         c.setup = setup;
       }
     else if (!c.config.longSide && !c.config.shortSide)
@@ -769,9 +777,17 @@ namespace mkc_palsearch
         setupLines.push_back("settings file: " + settingsFile);
       }
 
+    // The summary file: --summary (already resolved against --output-dir), else with --setup
+    // --output-dir <outputDir>/<SYM>_search_summary.txt in addition to standard output.
+    std::string summaryFile = command.summaryFile;
+    if (summaryFile.empty() && prepared && command.setup->outputDirGiven)
+      summaryFile = (std::filesystem::path(command.setup->outputDir) /
+                     (prepared->config.getTickerSymbol() + "_search_summary.txt")).string();
+
     SearchSummary summary;
     summary.config = config;
     summary.setupLines = setupLines;
+    summary.summaryFile = summaryFile;
     summary.dataFile = command.data.path;
     summary.catalogFile = catalogFile.file.string();
     summary.catalogSource = catalogFile.source;
@@ -816,11 +832,11 @@ namespace mkc_palsearch
 
     if (command.summaryFile.empty())
       writeSearchSummary(log, summary);
-    else
+    if (!summaryFile.empty())
       {
-        std::ofstream out(command.summaryFile);
+        std::ofstream out(summaryFile);
         if (!out)
-          throw std::runtime_error("cannot write " + command.summaryFile);
+          throw std::runtime_error("cannot write " + summaryFile);
         writeSearchSummary(out, summary);
       }
     return summary;

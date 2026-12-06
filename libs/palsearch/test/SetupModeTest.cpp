@@ -337,3 +337,81 @@ TEST_CASE("palsearch --setup searches exactly what the classic command searches 
                         "--timeframe", "Intraday", "--symbol", "SSO", "--min-trades", "3",
                         "--max-consecutive-losers", "100"});
 }
+
+// Where the run summary goes with --output-dir (DESIGN.md 9.5).
+namespace
+{
+  /// A small --setup run on QQQ in `dir`, plus `more` options; returns the settings file's
+  /// search.outputs.summary.
+  std::string runSmallSetup(const std::filesystem::path& dir, std::vector<std::string> more, std::ostream& log)
+  {
+    std::vector<std::string> args = {"--split", "60,30,10", "--side", "long", "--modes", "Close",
+                                      "--settings", (dir / "settings.json").string()};
+    args.insert(args.end(), more.begin(), more.end());
+    runSearchCommand(parseSearchCommandLine(qqq(args)), log);
+    return text(readJson(dir / "settings.json")["search"]["outputs"]["summary"]);
+  }
+}
+
+TEST_CASE("palsearch --setup: a relative --summary is under --output-dir", "[cli][setup][summary]")
+{
+  const auto dir = freshDir("summary_relative");
+  std::ostringstream log;
+  const std::string recorded = runSmallSetup(dir, {"--output-dir", dir.string(), "--summary", "summary.txt"}, log);
+  const auto expected = dir / "summary.txt";
+  CHECK(recorded == expected.string());
+  REQUIRE(std::filesystem::exists(expected));
+  CHECK_FALSE(std::filesystem::exists("summary.txt"));
+  CHECK_THAT(readText(expected), ContainsSubstring("summary file: " + expected.string() + "\n"));
+  CHECK_THAT(readText(expected), ContainsSubstring("total patterns: "));
+  CHECK_THAT(log.str(), !ContainsSubstring("PAL pattern search summary"));   // not printed
+  CHECK_FALSE(std::filesystem::exists(dir / "QQQ_search_summary.txt"));     // --summary replaces the default
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("palsearch --setup: an absolute --summary is used as given", "[cli][setup][summary]")
+{
+  const auto dir = freshDir("summary_absolute");
+  const auto elsewhere = freshDir("summary_absolute_elsewhere");
+  const auto file = elsewhere / "summary.txt";
+  REQUIRE(file.is_absolute());
+  std::ostringstream log;
+  const std::string recorded = runSmallSetup(dir, {"--output-dir", dir.string(), "--summary", file.string()}, log);
+  CHECK(recorded == file.string());
+  REQUIRE(std::filesystem::exists(file));
+  CHECK_THAT(readText(file), ContainsSubstring("summary file: " + file.string() + "\n"));
+  CHECK_FALSE(std::filesystem::exists(dir / "summary.txt"));
+  std::filesystem::remove_all(dir);
+  std::filesystem::remove_all(elsewhere);
+}
+
+TEST_CASE("palsearch: without --output-dir a relative --summary stays relative to the working directory",
+          "[cli][setup][summary]")
+{
+  CHECK(parseSearchCommandLine(qqq({"--summary", "summary.txt"})).summaryFile == "summary.txt");
+  CHECK(parseSearchCommandLine({"--data", kDatasetDir + "/QQQ.txt", "--long", "1,1", "--summary", "s/summary.txt"})
+          .summaryFile == "s/summary.txt");
+  // the option order does not matter
+  CHECK(parseSearchCommandLine(qqq({"--summary", "summary.txt", "--output-dir", "out"})).summaryFile ==
+        (std::filesystem::path("out") / "summary.txt").string());
+  CHECK_FALSE(parseSearchCommandLine(qqq({})).setup->outputDirGiven);
+}
+
+TEST_CASE("palsearch --setup --output-dir without --summary: printed and written to <SYM>_search_summary.txt",
+          "[cli][setup][summary]")
+{
+  const auto dir = freshDir("summary_default");
+  std::ostringstream log;
+  const std::string recorded = runSmallSetup(dir, {"--output-dir", dir.string()}, log);
+  const auto expected = dir / "QQQ_search_summary.txt";
+  CHECK(recorded == expected.string());
+  REQUIRE(std::filesystem::exists(expected));
+  const std::string file = readText(expected);
+  CHECK(file.rfind("PAL pattern search summary\n", 0) == 0);
+  CHECK_THAT(file, ContainsSubstring("summary file: " + expected.string() + "\n"));
+  CHECK_THAT(file, ContainsSubstring("total patterns: "));
+  // still printed, as without --output-dir, with the same header line
+  CHECK_THAT(log.str(), ContainsSubstring("PAL pattern search summary"));
+  CHECK_THAT(log.str(), ContainsSubstring("summary file: " + expected.string() + "\n"));
+  std::filesystem::remove_all(dir);
+}

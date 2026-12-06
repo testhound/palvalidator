@@ -33,6 +33,7 @@ namespace mkc_palsearch
     std::string firstBar, lastBar;  ///< in-sample period searched
     std::string threads;            ///< e.g. "1 (calling thread)" or "32"
     std::vector<std::string> setupLines;   ///< --setup: symbol, clean start, split, settings file
+    std::string summaryFile;        ///< the file the summary is written to; "" = standard output only
     double seconds = 0.0;
     SearchResult result;
   };

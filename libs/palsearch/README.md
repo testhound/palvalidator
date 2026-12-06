@@ -62,7 +62,10 @@ directory (the file the config CSV names), and `<SYM>_settings.json` with a `sea
 `validationFiles` section (step 9f-2, written by palsetup too: each `Risk_Reward_*` directory
 relative to the settings file, its config CSV, `<SYM>_ALL.txt` and that file's FNV-1a 64 hash, and
 `irFile` in the directory of the export). There are no
-`PAL_Files` (PAL's inputs). Everything comes from the command line; it never prompts. Without
+`PAL_Files` (PAL's inputs). The run summary goes with them (DESIGN.md §9.5): a relative `--summary`
+is resolved against `--output-dir` (an absolute one is used as given); without `--summary` it is
+printed and, with `--output-dir`, also written to `<output-dir>/<SYM>_search_summary.txt`. The
+settings file (`search.outputs.summary`) and the summary's header (`summary file:`) record the path. Everything comes from the command line; it never prompts. Without
 `--setup` the command is unchanged.
 
 ```

@@ -89,6 +89,8 @@ namespace mkc_palsearch
     out << "PAL pattern search summary\n"
         << "data: " << s.dataFile << "\n"
         << "file name in export: " << c.sourceFile << "\n";
+    if (!s.summaryFile.empty())
+      out << "summary file: " << s.summaryFile << "\n";
     for (const auto& line : s.setupLines)
       out << line << "\n";
     out << ""
