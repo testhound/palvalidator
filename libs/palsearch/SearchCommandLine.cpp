@@ -782,7 +782,8 @@ namespace mkc_palsearch
         const mkc_palsetup::TradeExitSettings exits{config.sameDayExits, config.maxHoldingPeriodLong,
                                                     config.maxHoldingPeriodShort};
         mkc_palsetup::writeValidationOutputs(*prepared, *stats, *paths, log, "palsearch", &search,
-                                             std::filesystem::path(settingsFile), &exits);
+                                             std::filesystem::path(settingsFile), &exits,
+                                             std::filesystem::path(irFile));
       }
 
     if (command.summaryFile.empty())

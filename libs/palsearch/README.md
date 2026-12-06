@@ -56,7 +56,10 @@ files palsetup writes there (in each `Risk_Reward_*`: `<SYM>_config.csv` and `<S
 `<SYM>_OOS.txt`, `<SYM>_reserved.txt`, `<SYM>_Palsetup_Details.txt`) through the library's writers,
 the export of the searched sides as `<SYM>_IR.txt` in the target multiple's `Risk_Reward_*`
 directory (the file the config CSV names), and `<SYM>_settings.json` with a `search` section
-(catalog and fingerprint, sides, target multiple, search parameters, outputs). There are no
+(catalog and fingerprint, sides, target multiple, search parameters, outputs) and a
+`validationFiles` section (step 9f-2, written by palsetup too: each `Risk_Reward_*` directory
+relative to the settings file, its config CSV, `<SYM>_ALL.txt` and that file's FNV-1a 64 hash, and
+`irFile` in the directory of the export). There are no
 `PAL_Files` (PAL's inputs). Everything comes from the command line; it never prompts. Without
 `--setup` the command is unchanged.
 
@@ -74,7 +77,8 @@ multiples match palsetup's `.TRS` values, that nothing reads standard input, and
 are byte-identical to the classic command given the same target/stop, threshold and period by hand
 (daily and intraday). `palsetup_golden_test` runs each palsetup golden case through
 `palsearch --setup` too: every validation file must have palsetup's SHA-256, and the settings file
-must equal palsetup's apart from `program` and `search`.
+must equal palsetup's apart from `program`, `search`, `exits` and the `irFile` entry of
+`validationFiles`.
 
 ## How the search works (DESIGN.md §5.2)
 

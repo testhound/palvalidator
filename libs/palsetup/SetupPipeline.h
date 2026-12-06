@@ -58,14 +58,18 @@ struct ValidationOutputs
  * @brief Writes palsetup's validation files with its writers: in each Risk_Reward_* directory
  *        <SYM>_ALL.txt and <SYM>_config.csv, then <SYM>_OOS.txt, <SYM>_reserved.txt (if any),
  *        <SYM>_Palsetup_Details.txt and the settings file (default <SYM>_settings.json in
- *        Validation_Files). The bid/ask diagnostics go to `log`.
+ *        Validation_Files). The bid/ask diagnostics go to `log`. The settings file records each
+ *        Risk_Reward_* directory and its files ("validationFiles", relative to the settings file);
+ *        `irFile`, if given, is a pattern file already written in one of those directories.
+ * @throws std::invalid_argument if `irFile` is not in a Risk_Reward_* directory of `paths`
  */
 ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const CombinedStatisticsResults& stats,
                                          const DirectoryPaths& paths, std::ostream& log,
                                          const std::string& program,
                                          const rapidjson::Value* search = nullptr,
                                          const std::optional<std::filesystem::path>& settingsFile = std::nullopt,
-                                         const TradeExitSettings* exits = nullptr);
+                                         const TradeExitSettings* exits = nullptr,
+                                         const std::optional<std::filesystem::path>& irFile = std::nullopt);
 
 /// palsetup's default ticker for a data file: the leading letters of its name (QQQ_daily.txt -> QQQ).
 std::string defaultTickerForFile(const std::string& fileName);

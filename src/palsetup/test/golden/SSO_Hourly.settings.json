@@ -118,5 +118,30 @@
       "blockLength": 3,
       "masterSeed": "10283386770434047889"
     }
+  },
+  "validationFiles": {
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "directory": "Risk_Reward_0_5",
+        "configFile": "SSO_config.csv",
+        "dataFile": "SSO_ALL.txt",
+        "dataContentHashFnv1a64": "dec8eafc2028b09a"
+      },
+      {
+        "multiple": "1.0",
+        "directory": "Risk_Reward_1_1",
+        "configFile": "SSO_config.csv",
+        "dataFile": "SSO_ALL.txt",
+        "dataContentHashFnv1a64": "dec8eafc2028b09a"
+      },
+      {
+        "multiple": "2.0",
+        "directory": "Risk_Reward_2_1",
+        "configFile": "SSO_config.csv",
+        "dataFile": "SSO_ALL.txt",
+        "dataContentHashFnv1a64": "dec8eafc2028b09a"
+      }
+    ]
   }
 }

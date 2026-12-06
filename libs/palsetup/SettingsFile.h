@@ -12,12 +12,25 @@
 #include <filesystem>
 #include <rapidjson/document.h>
 #include <string>
+#include <vector>
 
 namespace mkc_palsetup
 {
 
 /// Bumped when a field changes meaning or is removed (adding a field does not bump it).
 constexpr int kSettingsFileVersion = 1;
+
+/// One target multiple's validation directory, as recorded in "validationFiles" (DESIGN.md 9.2):
+/// what palvalidator's settings mode loads, without rebuilding palsetup's naming conventions.
+struct ValidationFileRecord
+{
+    std::string multiple;          ///< "0.5", "1.0" or "2.0"
+    std::string directory;         ///< relative to the settings file's directory, '/'-separated
+    std::string configFile;        ///< file names within `directory`
+    std::string dataFile;
+    std::string dataContentHash;   ///< FNV-1a 64 of dataFile (fileContentHash)
+    std::string irFile;            ///< empty: none written (palsetup alone, or another multiple)
+};
 
 struct SetupRunRecord
 {
@@ -33,6 +46,8 @@ struct SetupRunRecord
     /// The trade exits the search used and palvalidator is to use, written as "exits";
     /// nullptr = none (palsetup alone).
     const TradeExitSettings* exits = nullptr;
+    /// The validation files written, written as "validationFiles"; empty = no section.
+    std::vector<ValidationFileRecord> validationFiles = {};
 };
 
 /// The settings as JSON text (2-space indented, ends with a newline).

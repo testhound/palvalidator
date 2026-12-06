@@ -757,6 +757,22 @@ and the work is split across a thread pool sized from the machine, so the draws 
 thread count and scheduling. With a fixed seed and one thread the runs are byte-identical (used for
 the before/after evidence of the decimal-format fix and step 9e; that patch is not committed).
 
+One exception, seen in the step 9f-1 evidence runs: even with a fixed seed and one thread, Masters'
+step-down log prints its inherited-strategy list ("(Inherited)" lines) in an order that changes
+between runs. `StrategyDataPreparer` builds the strategies on the shared Boost runner pool, which the
+one-thread patch does not cover, and appends them in completion order; the step-down then ranks them
+with `std::sort` by baseline statistic, which leaves strategies with equal statistics in arbitrary
+order. The output files were identical in those runs. In principle the order of tied strategies can
+also matter beyond the log: if tied strategies have different exceedance counts, the step-down stops
+at whichever comes first.
+
+Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
+and Romano-Wolf, strategies with tied baseline statistics receive the **same step-down decision**:
+they are one step of the step-down, all passing or all failing together, not ordered among
+themselves. A deterministic order (for example by pattern hash) would make runs repeatable but would
+still decide tied strategies differently by an arbitrary key, so it is not the fix. It changes
+validation behavior and is not made without approval.
+
 Proposed future work (**not implemented**):
 - A recorded master seed (option, default random, written to the settings file and the report) and
   per-strategy random streams derived from it and the strategy's identity, common-random-numbers
@@ -988,6 +1004,21 @@ The target multiple is `search.targetMultiple` when the file has a search sectio
   run from (today the search section's `irFile` is relative to palsearch's working directory).
 - This changes palsetup's settings file (one added section; every other output byte-identical). The
   golden test's settings text is regenerated after review.
+- As built (9f-2), after the `short` section:
+
+  ```
+  "validationFiles": {
+    "targetMultiples": [
+      { "multiple": "0.5", "directory": "Risk_Reward_0_5", "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt", "dataContentHashFnv1a64": "0f43364a13307a79" },
+      { "multiple": "1.0", "directory": "Risk_Reward_1_1", ..., "irFile": "QQQ_IR.txt" },
+      { "multiple": "2.0", "directory": "Risk_Reward_2_1", ... } ] }
+  ```
+
+  `directory` is relative to the settings file's directory, '/'-separated (absolute only if no
+  relative path exists); `irFile` appears only in the entry whose directory palsearch wrote the
+  export to, and an IR file outside the Risk_Reward directories is an error. The three `<SYM>_ALL.txt`
+  files are identical, so the three hashes are equal; each is computed from its own file.
 
 #### Exit rules everywhere (Section 8.10)
 
@@ -1051,7 +1082,9 @@ main.cpp). This changes the order of answers for anyone piping answers into a pe
 - 9f-1: exit rules everywhere (the table above), legacy mode; verification 1 and 3. Done; unit tests
   `src/palvalidator/test/ExitRulesPropagationTest.cpp`.
 - 9f-2: `validationFiles` in the settings file (palsetup and palsearch); golden settings text
-  regenerated.
+  regenerated. Done: the four palsetup golden settings files gain only this section (25 lines each;
+  every other output file and stdout unchanged); unit tests in `libs/palsetup/test/SettingsFileTest.cpp`
+  and `libs/palsearch/test/SetupModeTest.cpp`.
 - 9f-3: `--settings` mode, checks and report lines; verification 2 and 4.
 
 #### Decisions (owner)

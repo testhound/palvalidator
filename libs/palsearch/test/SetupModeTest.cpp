@@ -21,6 +21,7 @@
 #include <rapidjson/document.h>
 
 #include "SearchCommandLine.h"
+#include "SettingsFile.h"
 #include "TradeExitSettings.h"
 
 using namespace mkc_palsearch;
@@ -203,6 +204,22 @@ TEST_CASE("palsearch --setup matches palsetup and never prompts", "[cli][setup]"
   CHECK(text(search["outputs"]["irFile"]) == (valDir / "Risk_Reward_1_1" / "QQQ_IR.txt").string());
   CHECK(search["candidateWindowBars"].GetUint() == 0);
 
+  // validationFiles (step 9f-2): palsetup's section, plus the IR file in the 1.0 directory.
+  REQUIRE(mine.HasMember("validationFiles"));
+  const auto& files = mine["validationFiles"]["targetMultiples"];
+  const auto& goldenFiles = golden["validationFiles"]["targetMultiples"];
+  REQUIRE(files.Size() == 3);
+  REQUIRE(goldenFiles.Size() == 3);
+  for (rapidjson::SizeType i = 0; i < files.Size(); ++i)
+    {
+      INFO(text(files[i]["multiple"]));
+      for (const char* field : {"multiple", "directory", "configFile", "dataFile", "dataContentHashFnv1a64"})
+        CHECK(files[i][field] == goldenFiles[i][field]);
+      CHECK_FALSE(goldenFiles[i].HasMember("irFile"));
+      CHECK(files[i].HasMember("irFile") == (text(files[i]["multiple"]) == "1.0"));
+    }
+  CHECK(text(files[1]["irFile"]) == "QQQ_IR.txt");
+
   const std::string summary = log.str();
   CHECK_THAT(summary, ContainsSubstring("split: 60% / 30% / 10%"));
   CHECK_THAT(summary, ContainsSubstring("  in-sample: 20210827 to 20231019 (540 bars)"));
@@ -238,6 +255,22 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   // the IR file goes where palsetup's 2:1 config CSV expects it
   const auto valDir = dir / "QQQ_Validation" / "Daily" / "Roc1" / "Validation_Files";
   CHECK(std::filesystem::exists(valDir / "Risk_Reward_2_1" / "QQQ_IR.txt"));
+  // validationFiles: relative to the settings file, which is not in Validation_Files here; every
+  // file it names exists, with the recorded hash; the IR file is recorded for 2.0 only.
+  const auto& files = mine["validationFiles"]["targetMultiples"];
+  REQUIRE(files.Size() == 3);
+  for (const auto& f : files.GetArray())
+    {
+      INFO(text(f["multiple"]));
+      CHECK(text(f["directory"]).rfind("QQQ_Validation/Daily/Roc1/Validation_Files/Risk_Reward_", 0) == 0);
+      const auto rr = dir / text(f["directory"]);
+      CHECK(std::filesystem::exists(rr / text(f["configFile"])));
+      CHECK(mkc_palsetup::fileContentHash(rr / text(f["dataFile"])) == text(f["dataContentHashFnv1a64"]));
+      CHECK(f.HasMember("irFile") == (text(f["multiple"]) == "2.0"));
+      if (f.HasMember("irFile"))
+        CHECK(std::filesystem::exists(rr / text(f["irFile"])));
+    }
+  CHECK(text(files[2]["directory"]) == "QQQ_Validation/Daily/Roc1/Validation_Files/Risk_Reward_2_1");
   CHECK_FALSE(std::filesystem::exists(valDir / "Risk_Reward_1_1" / "QQQ_IR.txt"));
   std::filesystem::remove_all(dir);
 }

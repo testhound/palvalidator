@@ -11,7 +11,8 @@
 # every validation file palsetup writes must be there, and its settings file must equal palsetup's
 # except for "program" and its "search" and "exits" sections; "exits" must hold the production
 # exit rules (no same-day exits, 8 bars per side), and palsetup's settings file has none. It also writes <SYM>_IR.txt (the export) in the
-# Risk_Reward_1_1 directory and no PAL_Files.
+# Risk_Reward_1_1 directory and no PAL_Files; its "validationFiles" section names that file for the
+# 1.0 multiple and otherwise equals palsetup's.
 #
 # stdout is compared too (golden/NAME.stdout), with the dataset directory replaced by <DATASET>:
 # it prints numbers no output file holds (bar counts, clean-start date, zero-spread diagnostic, ...).
@@ -122,6 +123,11 @@ a, b = (json.load(open(f)) for f in sys.argv[1:3])
 exits = b.pop("exits", None)
 if "exits" in a or exits != {"sameDayExits": False, "maxHoldingBarsLong": 8, "maxHoldingBarsShort": 8}:
     print("  exits section: palsetup", a.get("exits"), "palsearch", exits)
+    sys.exit(1)
+ir = [(v["multiple"], v.pop("irFile")) for v in b.get("validationFiles", {}).get("targetMultiples", [])
+      if "irFile" in v]
+if ir != [("1.0", b["data"]["symbol"] + "_IR.txt")]:
+    print("  validationFiles: expected the IR file for the 1.0 multiple only; got", ir)
     sys.exit(1)
 for d in (a, b):
     d.pop("program"); d.pop("search", None)

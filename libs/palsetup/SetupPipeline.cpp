@@ -7,8 +7,10 @@
 #include "StatisticsCalculator.h"
 #include "TimeSeriesProcessor.h"
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
+#include <stdexcept>
 
 namespace mkc_palsetup
 {
@@ -50,11 +52,60 @@ DirectoryPaths createOutputDirectories(const PreparedSetup& setup, const std::fi
     return directories.createDirectoryStructure(setup.config, root, palFiles);
 }
 
+namespace
+{
+// `path` relative to `base`, '/'-separated; absolute if there is no relative path (another drive).
+std::string relativeTo(const std::filesystem::path& path, const std::filesystem::path& base)
+{
+    const std::filesystem::path p = std::filesystem::absolute(path).lexically_normal();
+    const std::filesystem::path relative = p.lexically_relative(std::filesystem::absolute(base).lexically_normal());
+    return (relative.empty() ? p : relative).generic_string();
+}
+
+bool sameDirectory(const std::filesystem::path& a, const std::filesystem::path& b)
+{
+    return std::filesystem::absolute(a).lexically_normal() == std::filesystem::absolute(b).lexically_normal();
+}
+
+// The "validationFiles" records: one per Risk_Reward_* directory, in target-multiple order, with the
+// names FileOperations::writeValidationFiles uses and the hash of the data file it wrote.
+std::vector<ValidationFileRecord> validationFileRecords(const DirectoryPaths& paths, const std::string& symbol,
+                                                        const std::filesystem::path& settingsFile,
+                                                        const std::optional<std::filesystem::path>& irFile)
+{
+    std::vector<ValidationFileRecord> records;
+    bool irFileRecorded = false;
+    for (const char* multiple : {"0.5", "1.0", "2.0"}) {
+        const std::filesystem::path dir = paths.getValDir() / DirectoryManager::riskRewardDirectoryName(multiple);
+        const auto& created = paths.getRiskRewardDirs();
+        if (std::none_of(created.begin(), created.end(),
+                         [&](const std::filesystem::path& d) { return sameDirectory(d, dir); }))
+            continue;
+        ValidationFileRecord r;
+        r.multiple = multiple;
+        r.directory = relativeTo(dir, settingsFile.parent_path());
+        r.configFile = symbol + "_config.csv";
+        r.dataFile = symbol + "_ALL.txt";
+        r.dataContentHash = fileContentHash(dir / r.dataFile);
+        if (irFile && sameDirectory(irFile->parent_path(), dir)) {
+            r.irFile = irFile->filename().string();
+            irFileRecorded = true;
+        }
+        records.push_back(std::move(r));
+    }
+    if (irFile && !irFileRecorded)
+        throw std::invalid_argument("writeValidationOutputs: the IR file " + irFile->string() +
+                                    " is not in a Risk_Reward_* directory");
+    return records;
+}
+} // namespace
+
 ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const CombinedStatisticsResults& stats,
                                          const DirectoryPaths& paths, std::ostream& log,
                                          const std::string& program, const rapidjson::Value* search,
                                          const std::optional<std::filesystem::path>& settingsFile,
-                                         const TradeExitSettings* exits)
+                                         const TradeExitSettings* exits,
+                                         const std::optional<std::filesystem::path>& irFile)
 {
     const SetupConfiguration& config = setup.config;
     BidAskAnalyzer bidAsk(log);
@@ -65,13 +116,11 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
     files.writeValidationFiles(paths, setup.split, config, *setup.series, setup.dates);
     files.writeSeparateDetailsFile(paths.getValDir(), config, stats, setup.selection.cleanStart,
                                    setup.split, out.spreads);
-    SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search, exits};
-    if (settingsFile) {
-        writeSetupSettingsFileAs(*settingsFile, record);
-        out.settingsFile = *settingsFile;
-    } else {
-        out.settingsFile = writeSetupSettingsFile(paths.getValDir(), record);
-    }
+    out.settingsFile = settingsFile ? *settingsFile
+                                    : paths.getValDir() / (config.getTickerSymbol() + "_settings.json");
+    SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search, exits,
+                          validationFileRecords(paths, config.getTickerSymbol(), out.settingsFile, irFile)};
+    writeSetupSettingsFileAs(out.settingsFile, record);
     return out;
 }
 

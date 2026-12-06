@@ -217,6 +217,26 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     side(w, "short", config.getTickerSymbol(), "SHORT",
          shortStats.getProfitTargetValue(), shortStats.getStopValue(), shortStats.getBootstrap());
 
+    if (!run.validationFiles.empty()) {
+        key(w, "validationFiles");
+        w.StartObject();
+        key(w, "targetMultiples");
+        w.StartArray();
+        for (const ValidationFileRecord& v : run.validationFiles) {
+            w.StartObject();
+            text(w, "multiple", v.multiple);
+            text(w, "directory", v.directory);
+            text(w, "configFile", v.configFile);
+            text(w, "dataFile", v.dataFile);
+            text(w, "dataContentHashFnv1a64", v.dataContentHash);
+            if (!v.irFile.empty())
+                text(w, "irFile", v.irFile);
+            w.EndObject();
+        }
+        w.EndArray();
+        w.EndObject();
+    }
+
     if (run.exits) {
         rapidjson::Document d;
         key(w, "exits");

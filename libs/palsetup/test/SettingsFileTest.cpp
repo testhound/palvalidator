@@ -16,6 +16,7 @@
 #include "FileOperations.h"
 #include "ProfitabilityThreshold.h"
 #include "SettingsFile.h"
+#include "SetupPipeline.h"
 #include "SplitDates.h"
 #include "StatisticsCalculator.h"
 #include "TimeSeriesProcessor.h"
@@ -168,6 +169,7 @@ TEST_CASE("Settings file and config CSV hold the same split (daily, with a reser
   CHECK(std::string(doc["split"]["reserved"]["first"].GetString()) > doc["split"]["outOfSample"]["last"].GetString());
   CHECK(doc["holdingPeriod"].GetInt() == 1);
   CHECK_FALSE(doc.HasMember("exits"));   // written only by a search, with the exits it used
+  CHECK_FALSE(doc.HasMember("validationFiles"));   // only when writeValidationOutputs gives the files
   REQUIRE(doc["long"]["targetMultiples"].Size() == 3);
   CHECK(std::string(doc["long"]["targetMultiples"][1]["target"].GetString()) == doc["long"]["target"].GetString());
   CHECK(std::string(doc["short"]["targetMultiples"][2]["file"].GetString()) == "QQQ_2_0_SHORT.TRS");
@@ -218,4 +220,64 @@ TEST_CASE("The exits section: written and read back; malformed sections rejected
       INFO(bad);
       CHECK_THROWS_AS(TradeExitSettings::fromSettings(d), std::runtime_error);
     }
+}
+
+TEST_CASE("validationFiles: each Risk_Reward directory, relative to the settings file", "[palsetup]")
+{
+  const SetupConfiguration config("QQQ", "Daily", mkc_timeseries::TimeFrame::DAILY, 5,
+                                  PALSETUP_DATASET_DIR "/QQQ.txt", decimalOf("0.01"), 0, false, "",
+                                  60.0, 30.0, 10.0, 1);
+  std::ostringstream log;
+  const PreparedSetup setup = prepareSetup(config, log);
+  const CombinedStatisticsResults stats = computeTargetsAndStops(setup);
+  const fs::path root = freshDirectory("validation_files");
+  const DirectoryPaths paths = createOutputDirectories(setup, root, false);
+  const fs::path valDir = paths.getValDir();
+
+  SECTION("default settings file (in Validation_Files), no IR file")
+  {
+    const ValidationOutputs out = writeValidationOutputs(setup, stats, paths, log, "palsetup");
+    CHECK(out.settingsFile == valDir / "QQQ_settings.json");
+    rapidjson::Document doc;
+    doc.Parse(readFile(out.settingsFile).c_str());
+    REQUIRE_FALSE(doc.HasParseError());
+    const auto& files = doc["validationFiles"]["targetMultiples"];
+    REQUIRE(files.Size() == 3);
+    const char* multiples[] = {"0.5", "1.0", "2.0"};
+    const char* dirs[] = {"Risk_Reward_0_5", "Risk_Reward_1_1", "Risk_Reward_2_1"};
+    for (rapidjson::SizeType i = 0; i < 3; ++i)
+      {
+        const auto& f = files[i];
+        CHECK(std::string(f["multiple"].GetString()) == multiples[i]);
+        CHECK(std::string(f["directory"].GetString()) == dirs[i]);
+        CHECK(std::string(f["configFile"].GetString()) == "QQQ_config.csv");
+        CHECK(std::string(f["dataFile"].GetString()) == "QQQ_ALL.txt");
+        CHECK(std::string(f["dataContentHashFnv1a64"].GetString()) == fileContentHash(valDir / dirs[i] / "QQQ_ALL.txt"));
+        CHECK_FALSE(f.HasMember("irFile"));
+      }
+  }
+  SECTION("settings file elsewhere; an IR file in the 2:1 directory")
+  {
+    fs::create_directories(root / "elsewhere");
+    const fs::path ir = valDir / "Risk_Reward_2_1" / "QQQ_IR.txt";
+    { std::ofstream(ir) << "patterns"; }
+    writeValidationOutputs(setup, stats, paths, log, "palsearch", nullptr, root / "elsewhere" / "s.json", nullptr, ir);
+    rapidjson::Document doc;
+    doc.Parse(readFile(root / "elsewhere" / "s.json").c_str());
+    const auto& files = doc["validationFiles"]["targetMultiples"];
+    REQUIRE(files.Size() == 3);
+    const fs::path relVal = valDir.lexically_relative(root);
+    CHECK(std::string(files[2]["directory"].GetString()) == ("../" / relVal / "Risk_Reward_2_1").generic_string());
+    CHECK(fs::exists(root / "elsewhere" / files[2]["directory"].GetString() / files[2]["dataFile"].GetString()));
+    CHECK(std::string(files[2]["irFile"].GetString()) == "QQQ_IR.txt");
+    CHECK_FALSE(files[0].HasMember("irFile"));
+    CHECK_FALSE(files[1].HasMember("irFile"));
+  }
+  SECTION("an IR file outside the Risk_Reward directories is an error")
+  {
+    CHECK_THROWS_AS(writeValidationOutputs(setup, stats, paths, log, "palsearch", nullptr, std::nullopt, nullptr,
+                                           valDir / "QQQ_IR.txt"),
+                    std::invalid_argument);
+  }
+  fs::remove_all(root);
 }

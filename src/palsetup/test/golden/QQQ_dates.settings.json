@@ -113,5 +113,30 @@
       "blockLength": 4,
       "masterSeed": "8111362334140584068"
     }
+  },
+  "validationFiles": {
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "directory": "Risk_Reward_0_5",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      },
+      {
+        "multiple": "1.0",
+        "directory": "Risk_Reward_1_1",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      },
+      {
+        "multiple": "2.0",
+        "directory": "Risk_Reward_2_1",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      }
+    ]
   }
 }
