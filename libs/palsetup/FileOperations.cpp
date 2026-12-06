@@ -15,6 +15,10 @@ namespace mkc_palsetup
 
 FileOperations::FileOperations() = default;
 
+std::string FileOperations::validatorFileFormat(const std::string& timeFrame) {
+    return (timeFrame == "Intraday") ? "INTRADAY::TRADESTATION" : "PAL";
+}
+
 void FileOperations::writeConfigFile(const std::string& outputDir,
                                     const std::string& tickerSymbol,
                                     const SplitDates& splitDates,
@@ -29,7 +33,7 @@ void FileOperations::writeConfigFile(const std::string& outputDir,
 
     std::string irPath = "./" + tickerSymbol + "_IR.txt";
     std::string dataPath = "./" + tickerSymbol + "_ALL.txt";
-    std::string fileFormat = (timeFrame == "Intraday") ? "INTRADAY::TRADESTATION" : "PAL";
+    std::string fileFormat = validatorFileFormat(timeFrame);
 
     // The dates come from the split record that the settings file also holds.
     bool isIntraday = splitDates.intraday;

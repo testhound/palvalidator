@@ -762,8 +762,11 @@ step-down log prints its inherited-strategy list ("(Inherited)" lines) in an ord
 between runs. `StrategyDataPreparer` builds the strategies on the shared Boost runner pool, which the
 one-thread patch does not cover, and appends them in completion order; the step-down then ranks them
 with `std::sort` by baseline statistic, which leaves strategies with equal statistics in arbitrary
-order. The output files were identical in those runs. In principle the order of tied strategies can
-also matter beyond the log: if tied strategies have different exceedance counts, the step-down stops
+order. The output files were identical in those runs. In the step 9f-3 runs (QQQ, 120 patterns,
+1,000 permutations) the same order also reached Masters' output files: two of four identical legacy
+runs wrote the same three survivors, and the same bootstrap results, in a different order in the
+survivors file and the bootstrap results file (identical once sorted). In principle the order of tied
+strategies can also matter beyond the order: if tied strategies have different exceedance counts, the step-down stops
 at whichever comes first.
 
 Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
@@ -1085,7 +1088,34 @@ main.cpp). This changes the order of answers for anyone piping answers into a pe
   regenerated. Done: the four palsetup golden settings files gain only this section (25 lines each;
   every other output file and stdout unchanged); unit tests in `libs/palsetup/test/SettingsFileTest.cpp`
   and `libs/palsearch/test/SetupModeTest.cpp`.
-- 9f-3: `--settings` mode, checks and report lines; verification 2 and 4.
+- 9f-3: `--settings` mode, checks and report lines; verification 2 and 4. Done; unit tests
+  `src/palvalidator/test/SettingsModeTest.cpp`. As built:
+  - The nine config-CSV fields are built from the settings file (`SettingsMode.cpp`) and go through
+    the same `buildValidatorConfiguration` the config CSV reader now calls (split out of
+    `readConfigurationFile`, unchanged); the FileFormat field comes from palsetup's
+    `FileOperations::validatorFileFormat`, which also writes the config CSV. Paths are resolved from
+    the settings file's directory, so palvalidator can run from any directory; `--ir` is taken as
+    given (relative to the working directory).
+  - Errors (exit 1, `Settings file error: ...`): unreadable or invalid JSON, unknown
+    `settingsVersion`, no `validationFiles` section, no entry for the target multiple, a changed data
+    file (hash), no IR file recorded and no `--ir`, an empty in-sample or out-of-sample period,
+    Pf ≠ 2 on either side, any pattern whose target or stop differs from its side's value for the
+    target multiple (count, and the first five patterns), `--target-multiple` different from the
+    search's, `--settings` with a config file, `--ir` or `--target-multiple` without `--settings`.
+  - Warning only: a recorded threshold that differs from `profitabilityThreshold(target, stop, 2)`.
+  - stdout gains the settings lines at the start (settings file, target multiple and its source, IR
+    file and its source, data file and hash, the target/stop check) and in the configuration
+    summary, and `(settings file)` / `(prompt)` beside the exit values. The output files are those
+    of the legacy mode.
+  - Verification 2 (fixed-seed, single-thread build; QQQ `palsearch --setup --split 60,30,10`, IR cut
+    to 60 long and 60 short patterns; 1,000 permutations, 5,000 bootstrap samples; all four
+    methods; default exits and same-day exits with 5/12): every output file byte-identical between
+    settings mode and the legacy run with the same exit answers typed, except Masters' file order
+    (Section 8.9; it varies between legacy runs too, identical once sorted); stdout differs only by
+    the settings lines, the exit prompts it no longer asks, and the order noise of Section 8.9
+    (Masters' inherited list, BH's completion counter; identical once sorted, BH p-values identical
+    in order). The legacy mode is unchanged: the same 8 legacy runs with the 9f-1 build give
+    identical files and the same stdout up to that order noise.
 
 #### Decisions (owner)
 

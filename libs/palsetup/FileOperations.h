@@ -26,6 +26,12 @@ public:
                         const std::string& tickerSymbol,
                         const SplitDates& splitDates,
                         const std::string& timeFrame);
+
+    /**
+     * @brief The config CSV's FileFormat field for a timeframe ("PAL", or "INTRADAY::TRADESTATION"
+     *        for Intraday); palvalidator's settings mode uses the same value (DESIGN.md 9.2).
+     */
+    static std::string validatorFileFormat(const std::string& timeFrame);
     
     /**
      * @brief Write target/stop files for all PAL subdirectories

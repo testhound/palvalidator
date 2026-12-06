@@ -17,6 +17,7 @@
 #include <streambuf>
 #include <optional>
 #include "ValidatorConfiguration.h"
+#include "SettingsMode.h"
 #include "SecurityAttributesFactory.h"
 #include "PALMastersMonteCarloValidation.h"
 #include "PALRomanoWolfMonteCarloValidation.h"
@@ -738,9 +739,15 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
 void usage()
 {
     printf("Usage: PalValidator [OPTIONS] <config file>\n");
+    printf("       PalValidator [OPTIONS] --settings <SYM>_settings.json [--target-multiple 0.5|1.0|2.0] [--ir FILE]\n");
     printf("Options:\n");
     printf("  --version   : Display version information and exit\n");
     printf("  --bcastats  : Enable writing BCa bootstrap statistics to CSV (default: disabled)\n");
+    printf("  --settings  : Settings-file mode: data, split dates, target/stop and exit rules from the\n");
+    printf("                settings file palsetup or palsearch --setup wrote (instead of a config file)\n");
+    printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
+    printf("                file records no search (default 1.0)\n");
+    printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -751,6 +758,8 @@ int main(int argc, char **argv)
 
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
+    std::optional<palvalidator::SettingsModeRequest> settingsRequest;
+    std::optional<std::string> targetMultipleArg, irFileArg;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -761,11 +770,45 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir") {
+            if (i + 1 >= argc) {
+                std::cout << "Error: " << a << " needs a value." << std::endl;
+                usage();
+                return 1;
+            }
+            const std::string value(argv[++i]);
+            if (a == "--settings")
+                settingsRequest = palvalidator::SettingsModeRequest{value, std::nullopt, std::nullopt};
+            else if (a == "--target-multiple")
+                targetMultipleArg = value;
+            else
+                irFileArg = value;
+            continue;
+        }
         // first non-flag argument is treated as the configuration file
         if (configurationFileName.empty()) configurationFileName = a;
     }
 
-    if (configurationFileName.empty()) {
+    if (settingsRequest && !configurationFileName.empty()) {
+        std::cout << "Error: give either a configuration file (" << configurationFileName
+                  << ") or --settings (" << settingsRequest->settingsFile << "), not both." << std::endl;
+        return 1;
+    }
+    if (!settingsRequest && (targetMultipleArg || irFileArg)) {
+        std::cout << "Error: --target-multiple and --ir are used only with --settings." << std::endl;
+        return 1;
+    }
+    if (targetMultipleArg && *targetMultipleArg != "0.5" && *targetMultipleArg != "1.0" &&
+        *targetMultipleArg != "2.0") {
+        std::cout << "Error: --target-multiple must be 0.5, 1.0 or 2.0 (got " << *targetMultipleArg << ")." << std::endl;
+        return 1;
+    }
+    if (settingsRequest) {
+        settingsRequest->targetMultiple = targetMultipleArg;
+        settingsRequest->irFile = irFileArg;
+    }
+
+    if (configurationFileName.empty() && !settingsRequest) {
         usage();
         return 1;
     }
@@ -786,25 +829,61 @@ int main(int argc, char **argv)
     // configurationFileName was populated from argv parsing above
     std::shared_ptr<ValidatorConfiguration<Num>> config;
 
-    // Check if configuration file exists before asking for other inputs
-    if (!std::filesystem::exists(configurationFileName)) {
-        std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
-        std::cout << "Please enter the correct configuration file path: ";
-        std::getline(std::cin, configurationFileName);
+    // Settings-file mode (DESIGN.md 9.2): the nine config fields come from the settings file.
+    std::optional<palvalidator::SettingsModeSetup> settingsSetup;
+    if (settingsRequest) {
+        try {
+            settingsSetup = palvalidator::readSettingsModeSetup(*settingsRequest);
+            std::cout << "Settings file: " << settingsSetup->settingsFile << std::endl;
+            std::cout << "Target multiple: " << settingsSetup->targetMultiple << " ("
+                      << settingsSetup->targetMultipleSource << ")" << std::endl;
+            std::cout << "IR file: " << settingsSetup->fields.irFilePath << " (" << settingsSetup->irFileSource
+                      << ")" << std::endl;
+            std::cout << "Data file: " << settingsSetup->fields.historicDataFilePath << " (FNV-1a 64 "
+                      << settingsSetup->dataContentHash << ", as recorded)" << std::endl;
+            for (const auto& warning : settingsSetup->warnings)
+                std::cout << "Warning: " << warning << std::endl;
+            config = palvalidator::loadSettingsModeConfiguration(*settingsSetup);
+            std::cout << "Targets and stops: every pattern has the settings file's values (long "
+                      << settingsSetup->longSide.target << " / " << settingsSetup->longSide.stop << ", short "
+                      << settingsSetup->shortSide.target << " / " << settingsSetup->shortSide.stop << ")"
+                      << std::endl;
+        }
+        catch (const palvalidator::SettingsModeError& e) {
+            std::cout << "Settings file error: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const SecurityAttributesFactoryException& e) {
+            std::cout << "SecurityAttributesFactoryException: Error reading configuration: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const ValidatorConfigurationException& e) {
+            std::cout << "ValidatorConfigurationException thrown when reading the settings file's configuration: "
+                      << e.what() << std::endl;
+            return 1;
+        }
     }
+    else {
+        // Check if configuration file exists before asking for other inputs
+        if (!std::filesystem::exists(configurationFileName)) {
+            std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
+            std::cout << "Please enter the correct configuration file path: ";
+            std::getline(std::cin, configurationFileName);
+        }
 
-    // Try to read the configuration file
-    ValidatorConfigurationFileReader reader(configurationFileName);
-    try {
-        config = reader.readConfigurationFile();
-    }
-    catch (const SecurityAttributesFactoryException& e) {
-        std::cout << "SecurityAttributesFactoryException: Error reading configuration file: " << e.what() << std::endl;
-        return 1;
-    }
-    catch (const ValidatorConfigurationException& e) {
-        std::cout << "ValidatorConfigurationException thrown when reading configuration file: " << e.what() << std::endl;
-        return 1;
+        // Try to read the configuration file
+        ValidatorConfigurationFileReader reader(configurationFileName);
+        try {
+            config = reader.readConfigurationFile();
+        }
+        catch (const SecurityAttributesFactoryException& e) {
+            std::cout << "SecurityAttributesFactoryException: Error reading configuration file: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const ValidatorConfigurationException& e) {
+            std::cout << "ValidatorConfigurationException thrown when reading configuration file: " << e.what() << std::endl;
+            return 1;
+        }
     }
 
     // -- Get parameters interactively --
@@ -896,8 +975,19 @@ int main(int argc, char **argv)
     }
 
     // Exit rules, asked in every pipeline mode: the permutation tests, the bootstrap stages and
-    // the reports all build their strategies with them (DESIGN.md 9.2).
-    {
+    // the reports all build their strategies with them (DESIGN.md 9.2). In settings mode they come
+    // from the settings file's exits section, with no prompt and no override; a file without one
+    // (palsetup alone) falls back to the prompts.
+    const bool exitsFromSettings = settingsSetup && settingsSetup->exits.has_value();
+    if (exitsFromSettings) {
+        const auto& exits = *settingsSetup->exits;
+        strategyRunOptions = palvalidator::utils::StrategyRunOptions(exits.sameDayExits,
+                                                                      exits.maxHoldingBarsLong,
+                                                                      exits.maxHoldingBarsShort);
+        std::cout << "\nExit rules from the settings file: " << strategyRunOptions.describeExitRules()
+                  << std::endl;
+    }
+    else {
         std::cout << "\nEnable same day exits?" << std::endl;
         std::cout << "  1. No (default)" << std::endl;
         std::cout << "  2. Yes" << std::endl;
@@ -1044,6 +1134,14 @@ int main(int argc, char **argv)
 
     // -- Summary --
     std::cout << "\n=== Configuration Summary ===" << std::endl;
+    if (settingsSetup) {
+        std::cout << "Settings File: " << settingsSetup->settingsFile << std::endl;
+        std::cout << "Target Multiple: " << settingsSetup->targetMultiple << " ("
+                  << settingsSetup->targetMultipleSource << ")" << std::endl;
+        std::cout << "IR File: " << settingsSetup->fields.irFilePath << " (" << settingsSetup->irFileSource
+                  << ")" << std::endl;
+        std::cout << "Data File Hash (FNV-1a 64): " << settingsSetup->dataContentHash << std::endl;
+    }
     std::cout << "Security Ticker: " << config->getSecurity()->getSymbol() << std::endl;
     std::cout << "In-Sample Range: " << config->getInsampleDateRange().getFirstDateTime()
               << " to " << config->getInsampleDateRange().getLastDateTime() << std::endl;
@@ -1081,12 +1179,14 @@ int main(int argc, char **argv)
         std::cout << "Bootstrap Samples: " << numBootstrapSamples << std::endl;
     }
 
+    // In settings mode, where each exit value came from.
+    const std::string exitSource = !settingsSetup ? "" : exitsFromSettings ? " (settings file)" : " (prompt)";
     std::cout << "Same Day Exits: "
-              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << std::endl;
+              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << exitSource << std::endl;
     std::cout << "Max Holding Period (Long):  "
-              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << std::endl;
+              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << exitSource << std::endl;
     std::cout << "Max Holding Period (Short): "
-              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << std::endl;
+              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << exitSource << std::endl;
     std::cout << "Risk-Free Rate: " << (g_riskParameters.riskFreeRate * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "Risk Premium: " << (g_riskParameters.riskPremium * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "=============================" << std::endl;

@@ -30,6 +30,8 @@ target_include_directories(${LIB_NAME} PRIVATE
 target_link_libraries(${LIB_NAME} PRIVATE priceactionlab)
 target_link_libraries(${LIB_NAME} PRIVATE backtesting)
 target_link_libraries(${LIB_NAME} PRIVATE statistics)
+# Settings-file mode (DESIGN.md 9.2): the settings file's types, hash and threshold.
+target_link_libraries(${LIB_NAME} PUBLIC palsetup_lib)
 
 add_executable(PalValidator main.cpp)
 target_link_libraries(PalValidator PRIVATE
