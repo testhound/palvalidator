@@ -931,20 +931,21 @@ To re-enable it after the redesign:
 - update `PolicyConfigurationSyncTest` (it now requires the policy to be absent) and the
   `PolicySelectorTest` menu.
 
-### 8.15 The meta-strategy's required return ignores participation (open)
+### 8.15 The meta-strategy's required return and participation (decided: no change)
 The meta-strategy stage passes a level only if its annualized lower bound clears the required return,
-`max(cost-based hurdle, risk-free rate + risk premium)`; with the defaults, 3% + 5% = 8%. The hurdle is
-an annual return on capital committed all year. A meta-strategy invested part of the time earns its
-return only while invested; the rest of the time the capital is free (in cash or other strategies).
+`max(cost-based hurdle, risk-free rate + risk premium)`; with the defaults, 3% + 5% = 8%. The question
+was whether the hurdle should allow for a strategy that is invested only part of the time.
 
 On IEF (Unadjusted, `BootStrappedLogProfitFactorPolicy`), the meta-strategy was invested about 10% of
 the time, at about 10 trades a year. Its annualized lower bound was 2.77% (level 0) and 3.33% (levels
-1 to 3), so every level failed the 8% hurdle. Per unit of time invested, that is far above 8%.
+1 to 3), so every level failed the 8% hurdle.
 
-Open: whether, and how, the hurdle accounts for participation. For example, scale the
-risk-free-plus-premium part by the fraction of time invested; or compare the return per invested day
-with the hurdle. The cost-based part already scales with trades a year. Any change changes
-validation results.
+Decided (owner): keep the current behavior. The 8% minimum applies to the strategy's total annualized
+return on its capital, whatever its participation: a system that returns less than 8% a year is not
+worth the risk. The IEF result stands as a correct failure.
+
+Revisit only if several systems ever share one pool of capital. Then a system's capital is committed
+only while it is invested, and the hurdle could apply to the pool's return or allow for participation.
 
 ### 8.16 Idea: pooling out-of-sample evidence across related markets (open)
 For a market with few regimes in its history (for example, Treasury ETFs with one long rate cycle),
