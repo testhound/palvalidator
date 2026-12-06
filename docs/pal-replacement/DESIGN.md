@@ -1180,9 +1180,10 @@ exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures
 - palvalidator prints `Policy configuration: <path> (<source>)`, or the places looked before using
   the defaults (`loadPolicyConfiguration`). A file that does not load stops it with exit status 1.
 - Build-tree copies: `build/src/palsearch/template_catalog.json` and
-  `build/src/palvalidator/policies.json` (`configure_file`, refreshed when the source changes).
+  `build/src/palvalidator/permutation_test_policies.json` (`configure_file`, refreshed when the
+  source changes).
 - Install: `bin/palsearch`, `share/palvalidator/template_catalog.json` and
-  `share/palvalidator/policies.json` (moved from `bin/`).
+  `share/palvalidator/permutation_test_policies.json` (moved from `bin/policies.json`).
 - Tests: `libs/palsetup/test/ResourceLocatorTest.cpp`, `libs/palsearch/test/CatalogLookupTest.cpp`,
   `src/palvalidator/test/PolicyFileLookupTest.cpp` (including a found file that does not load: an
   error, even with a valid file later in the order), and the ctest `palsearch_catalog_lookup_test`
@@ -1199,8 +1200,8 @@ the build-tree copy is found by the built binary (a ctest run without `--catalog
 `bin/`, but palvalidator read it only from its working directory, so the installed copy was normally
 not found. It gets the same kind of lookup, with the same shared code (`libs/palsetup/ResourceLocator`):
 
-1. `--policies FILE` (a new palvalidator option).
-2. The environment variable `PALVALIDATOR_POLICIES`.
+1. `--policies FILE` (a new palvalidator option; renamed `--permutation-policies`, below).
+2. The environment variable `PALVALIDATOR_POLICIES` (renamed `PALVALIDATOR_PERMUTATION_POLICIES`, below).
 3. `./policies.json` in the working directory: the only place looked before, kept (owner) so that
    a per-directory policy file still applies.
 4. `<executable dir>/../share/palvalidator/policies.json`: the installed file (the install rule
@@ -1215,6 +1216,34 @@ fell back to the defaults; now the defaults apply only when no file is found any
 
 The driver (Section 9.4) therefore needs no `--policies` handling of its own beyond passing the
 option through.
+
+**Renamed: `permutation_test_policies.json` (owner, after step 9g).** An investigation found only one
+kind of `policies.json`: the permutation-test policies palvalidator's interactive selection offers
+(`computation_policies`: the enabled list, the default and groups; `policy_settings`), read by
+`PolicyConfiguration` and used by `PolicySelector::selectPolicy`. The repository's file, the test
+fixture, the old `/usr/local/bin/policies.json` and the built-in `createDefault()` all have this
+schema. They give the same selection menu, confirmed with the pre-9g binary with and without the
+file. The generic name is replaced:
+
+- The file is `permutation_test_policies.json` (repository root, build-tree copies, installed to
+  `share/palvalidator`). The option is `--permutation-policies FILE` and the variable is
+  `PALVALIDATOR_PERMUTATION_POLICIES`. They replace `--policies` and `PALVALIDATOR_POLICIES`, which
+  were renamed with no transition because they had just been added.
+- The lookup order above is unchanged. **Transition until the end of step 11:** at each of the three
+  places (working directory, installed, next to the executable), the old name `policies.json` is
+  read if `permutation_test_policies.json` is not there. palvalidator then prints a warning naming
+  the file and the new name. A local old-name file still wins over the installed new-name file,
+  because both names are tried place by place. After step 11 the old name is no longer looked for.
+- The report line is `Permutation-test policy configuration: <path> (<source>)`.
+- `--policies` is rejected with a message naming `--permutation-policies`. Any other unknown `--`
+  option is now an error naming it; before, palvalidator took it for the config file name and failed
+  later.
+- Left alone (owner): `createDefault()` repeats the file's enabled list. Of the file's contents,
+  palvalidator uses only the enabled list, the default and the settings. The groups are used only by
+  `PolicySelector` functions that `main` never calls, and `sort_by` is not parsed (the menu is sorted
+  by name). This is noted in `PolicyConfiguration.h`.
+- The test fixture `src/palvalidator/test/config/policies.json` keeps its name: it is read by explicit
+  path, not looked up.
 
 ### 9.4 Step 9h design: the thin driver (proposed, for review)
 
@@ -1238,7 +1267,7 @@ Driver options (none collides with a palsearch option):
 |---|---|
 | `--answers FILE` | palvalidator's standard input is FILE instead of the terminal (batch runs) |
 | `--bcastats` | passed to palvalidator |
-| `--policies FILE` | the policy configuration palvalidator uses (see "Working directory") |
+| `--permutation-policies FILE` | the permutation-test policies palvalidator offers (see "Working directory") |
 | `--palvalidator PATH` | the palvalidator executable (default: the one built with the driver, then `PalValidator` on PATH) |
 | `--search-only` | stop after the search and print the palvalidator command it would run |
 
@@ -1250,7 +1279,7 @@ Driver options (none collides with a palsearch option):
   search finds the installed catalog by the lookup of Section 9.3 (step 9g, done first), from the
   driver's own executable location. palsearch's own checks, errors and `--help` apply.
 - **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--bcastats` and
-  `--policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
+  `--permutation-policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
   both (the `search` section and `validationFiles`). The exit rules are never passed on the command
   line; palvalidator reads them from the file (Section 9.2, decision 2).
 - If the search exports no pattern, the driver stops before validation with a message and exit
@@ -1266,9 +1295,10 @@ Running it in the settings file's own directory instead would put runs of differ
 multiples in the same result directories, because the output names record neither the multiple nor
 the holding periods.
 
-palvalidator finds `policies.json` by the lookup of Section 9.3 (step 9g, done), whose third place
-is its working directory. Because the driver changes that directory, it passes `--policies` itself:
-the user's `--policies` if given, otherwise `./policies.json` from the directory the driver was
+palvalidator finds `permutation_test_policies.json` by the lookup of Section 9.3 (step 9g, done),
+whose third place is its working directory. Because the driver changes that directory, it passes
+`--permutation-policies` itself: the user's if given, otherwise `./permutation_test_policies.json`
+(or, until the end of step 11, `./policies.json`) from the directory the driver was
 started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
 `Risk_Reward_*` directory, the installed file), and its `Policy configuration:` line shows which file
 was used.
@@ -1323,7 +1353,7 @@ would need a separate `CreateProcess` path, which is not planned.
 1. Name: `palpipeline`.
 2. palvalidator's working directory: the target multiple's `Risk_Reward_*` directory (proposed), or
    the settings file's directory.
-3. `policies.json`: settled by step 9g (`--policies` and the lookup); the driver passes the
-   starting directory's `./policies.json` as above (proposed).
+3. The policy file: settled by step 9g (`--permutation-policies` and the lookup); the driver passes
+   the starting directory's file as above (proposed).
 4. `--answers FILE` for batch runs (proposed), or interactive only.
 5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.

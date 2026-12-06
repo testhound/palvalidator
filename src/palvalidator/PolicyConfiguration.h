@@ -37,6 +37,11 @@ struct PolicySettings {
  * 
  * Handles loading and parsing of policy configuration from JSON files,
  * providing access to enabled policies, groups, and settings.
+ *
+ * Read from permutation_test_policies.json (DESIGN.md 9.3). Note: palvalidator uses only the
+ * enabled list, the default policy and the policy settings. The groups (selectPolicyFromGroup,
+ * displayPolicyGroups) are not called from palvalidator's main, and "sort_by" is not parsed: the
+ * selection is always sorted by name.
  */
 class PolicyConfiguration {
 public:

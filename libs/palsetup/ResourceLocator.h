@@ -1,7 +1,7 @@
 #pragma once
 
 // ResourceLocator.h - finds an installed data file (DESIGN.md 9.3, step 9g): palsearch's template
-// catalog and palvalidator's policies.json.
+// catalog and palvalidator's permutation_test_policies.json.
 //
 // Order: the command-line option, then the environment variable, then the conventional places in
 // the order given (typically the working directory, the installed location
@@ -26,11 +26,14 @@ public:
     explicit ResourceLocatorError(const std::string& msg) : std::runtime_error(msg) {}
 };
 
-/// One conventional place: where it is (for the report) and the file there.
+/// One conventional place: where it is (for the report) and the file there. A file renamed in a
+/// transition can name its old path: it is looked at only if `file` is not there, and the result
+/// says so (LocatedResource::oldName).
 struct ResourcePlace
 {
     std::string source;              ///< e.g. "installed", "next to the executable"
     std::filesystem::path file;
+    std::optional<std::filesystem::path> oldNameFile = std::nullopt;
 };
 
 struct ResourceRequest
@@ -46,6 +49,7 @@ struct LocatedResource
 {
     std::filesystem::path file;   ///< absolute, normalized
     std::string source;           ///< the option name, the variable name, or the place's source
+    bool oldName = false;         ///< found under a place's old file name
 };
 
 struct ResourceSearch

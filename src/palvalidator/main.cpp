@@ -749,9 +749,12 @@ void usage()
     printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
     printf("                file records no search (default 1.0)\n");
     printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
-    printf("  --policies  : Policy configuration file (default: PALVALIDATOR_POLICIES, else ./policies.json,\n");
-    printf("                else the installed <prefix>/share/palvalidator/policies.json, else the copy next\n");
-    printf("                to the executable; built-in defaults if none is found)\n");
+    printf("  --permutation-policies FILE : The permutation-test policies offered for selection, and the\n");
+    printf("                default (default: PALVALIDATOR_PERMUTATION_POLICIES, else\n");
+    printf("                ./permutation_test_policies.json, else the installed\n");
+    printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
+    printf("                the executable; built-in defaults if none is found. The old name policies.json\n");
+    printf("                is still read, with a warning, until the end of step 11)\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -774,7 +777,7 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
-        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--policies") {
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies") {
             if (i + 1 >= argc) {
                 std::cout << "Error: " << a << " needs a value." << std::endl;
                 usage();
@@ -785,11 +788,20 @@ int main(int argc, char **argv)
                 settingsRequest = palvalidator::SettingsModeRequest{value, std::nullopt, std::nullopt};
             else if (a == "--target-multiple")
                 targetMultipleArg = value;
-            else if (a == "--policies")
+            else if (a == "--permutation-policies")
                 policiesArg = value;
             else
                 irFileArg = value;
             continue;
+        }
+        if (a == "--policies") {
+            std::cout << "Error: --policies was renamed --permutation-policies (DESIGN.md 9.3)." << std::endl;
+            return 1;
+        }
+        if (a.rfind("--", 0) == 0) {
+            std::cout << "Error: unknown option " << a << "." << std::endl;
+            usage();
+            return 1;
         }
         // first non-flag argument is treated as the configuration file
         if (configurationFileName.empty()) configurationFileName = a;
@@ -823,8 +835,10 @@ int main(int argc, char **argv)
     std::cout << "Initializing policy registry..." << std::endl;
     statistics::initializePolicyRegistry();
 
-    // Load policy configuration (optional): --policies, PALVALIDATOR_POLICIES, ./policies.json,
-    // the installed file, the copy next to the executable (DESIGN.md 9.3); built-in defaults if none.
+    // The permutation-test policy configuration: --permutation-policies,
+    // PALVALIDATOR_PERMUTATION_POLICIES, the working directory, the installed file, the copy next to
+    // the executable (DESIGN.md 9.3); built-in defaults if none. The old name policies.json is read
+    // with a warning until the end of step 11.
     // A named but missing file, or a file found that does not load, is an error.
     palvalidator::PolicyConfiguration policyConfig;
     try {

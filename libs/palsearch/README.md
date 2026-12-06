@@ -34,7 +34,7 @@ The library is built in the steps of the DESIGN.md §9 implementation plan.
 | 10 | Backtester agreement: delay-blocking setting, tick-rounded exits, acceptance test 10 | done |
 | 10b | Exit rules: same-day exits, maximum holding period, nominal threshold for time exits, `"exits"` settings section, test 10 as a grid | done |
 | 9f | palvalidator's settings-file mode (`palvalidator --settings`) and exit rules in every method (DESIGN.md §9.2) | done |
-| 9g | Installed template catalog and policies.json: `--catalog` optional (`PALSEARCH_CATALOG`, `<prefix>/share/palvalidator`, build-tree copy); palvalidator `--policies` with the same lookup (DESIGN.md §9.3) | done |
+| 9g | Installed template catalog and policies.json: `--catalog` optional (`PALSEARCH_CATALOG`, `<prefix>/share/palvalidator`, build-tree copy); palvalidator `--permutation-policies` (`permutation_test_policies.json`) with the same lookup (DESIGN.md §9.3) | done |
 | 9h | Thin driver `palpipeline` (DESIGN.md §9.4) | design for review |
 | 8, 11 | Catalog expansion, window options | not started |
 
@@ -76,9 +76,11 @@ palsearch --setup --data SSO_Hourly.txt --format tradestation --timeframe Intrad
 `--catalog` is optional (step 9g, DESIGN.md §9.3): without it palsearch uses `PALSEARCH_CATALOG`,
 else the installed `<prefix>/share/palvalidator/template_catalog.json`, else the copy next to the
 binary in the build tree. A named but missing catalog is an error, and the summary prints the file
-used, its source and its FNV-1a 64 fingerprint. palvalidator finds `policies.json` the same way
-(`--policies`, `PALVALIDATOR_POLICIES`, `./policies.json`, installed, build-tree copy; built-in
-defaults if none).
+used, its source and its FNV-1a 64 fingerprint. palvalidator finds
+`permutation_test_policies.json` (formerly `policies.json`) the same way: `--permutation-policies`,
+`PALVALIDATOR_PERMUTATION_POLICIES`, the working directory, installed, then the build-tree copy. It
+uses the built-in defaults if none is found. Until the end of step 11 the old name is read, with a
+warning.
 
 `SetupModeTest` checks that the settings file (data, clean start, split, target, stop, threshold,
 bootstrap seed) equals palsetup's golden settings file for the same request, that the target
