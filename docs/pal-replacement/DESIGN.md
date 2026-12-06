@@ -829,6 +829,54 @@ Decided (owner):
 - Before committing: the backtester unit tests, `BacktesterAgreementTest` and the full test-10 grid
   must all pass unchanged.
 
+### 8.13 Permutation-test policy selection (done; class renames pending)
+palvalidator's prompt for the permutation-test policy (the Monte Carlo statistic) was hard to use
+correctly. The owner's policy is `BootStrappedLogProfitFactorPolicy`, the file's `"default"`. Before
+this change:
+- Enter selected menu item 1, `AllHighResLogPFPolicy`. The prompt's default was hard-coded to 1, and
+  the file's `"default"` was used only with `interactive_mode` false.
+- The menu showed display names only. The numbers come from the enabled list sorted by class name
+  (`sort_by` is not parsed), so enabling a policy renumbers the others.
+- The default was written in several places: the file, `createDefault()`, two strings in
+  `main.cpp` (the bootstrap-only default and a fallback for an unusable configured default) and the
+  hard-coded "Recommended" hint.
+
+Decided and done (owner):
+- **A. Enter selects the configured default.** The prompt reads `Select a policy by number or class
+  name (default: 2 = Regularized Log Profit Factor [BootStrappedLogProfitFactorPolicy])`, and the
+  menu marks it `(default)`. The default must be given, registered and offered (enabled). Otherwise
+  palvalidator stops with an error before any prompt; there is no silent fallback. The
+  recommendation line shows the configured default.
+- **B. Class names shown and accepted.** Each menu line reads `Display Name [ClassName]`. The prompt
+  accepts a menu number, a class name, or a unique case-insensitive prefix of one. An invalid or
+  ambiguous entry is explained and asked again. The menu order is unchanged. The menu numbers set
+  their own alignment and fill: earlier output left `std::cout` with a '0' fill, so the menu read
+  `001.`, `002.`.
+- **C. `--permutation-policy NAME`.** It skips the prompt. It takes an exact class name, which must be
+  enabled in the policy file; a registered but disabled or unknown name is an error. The run summary
+  reads `Computation Policy: <display> [<class>] (<source>)`, where the source is
+  `--permutation-policy`, `prompt`, `prompt, the configured default` or `configured default`.
+- **D. One source for the default.** The policy file's `"default"`, or `createDefault()` when no
+  file is found, is used for Enter, for `interactive_mode` false and for the bootstrap-only mode.
+  `main.cpp` no longer names a policy.
+- **E. Display text only.** Two classes named `BootStrapped…` do not bootstrap; they compute their
+  statistic once per permutation. Their display names, descriptions, tags and requirements now say
+  what they do:
+  - `BootStrappedLogProfitFactorPolicy`: "Regularized Log Profit Factor". It computes the log
+    profit factor of the bar-by-bar returns with ruin clipping, a denominator floor and a weak prior
+    (strength 0.01), and needs 9 trades and 10 bars.
+  - `BootStrappedSharpeRatioPolicy`: "Sharpe Ratio of Log Returns". Its previous description, a
+    bootstrapped composite with bars in market, was wrong.
+
+  `BootStrappedProfitFactorPolicy`, `BootStrappedProfitabilityPFPolicy` and
+  `BootStrappedLogProfitabilityPFPolicy` do bootstrap, and keep their text.
+
+**Pending: renaming the two classes.** The class names are the policy names in
+`permutation_test_policies.json`, the registry, the `PolicyFactory` wrapper specializations, the
+`--permutation-policy` option and the tests. A rename (for example `RegularizedLogProfitFactorPolicy`,
+`LogReturnSharpeRatioPolicy`) would accept the old names, with a warning, for a transition period,
+like the policy-file rename (Section 9.3). It is not scheduled.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`

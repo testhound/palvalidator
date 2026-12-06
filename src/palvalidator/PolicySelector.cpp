@@ -3,19 +3,13 @@
 #include <iomanip>
 #include <sstream>
 #include <limits>
+#include <cctype>
 
 namespace statistics {
 
-std::string PolicySelector::selectPolicy(const std::vector<std::string>& availablePolicies,
-                                         const palvalidator::PolicyConfiguration* config)
+std::vector<std::string> PolicySelector::menuPolicies(const std::vector<std::string>& availablePolicies,
+                                                      const palvalidator::PolicyConfiguration* config)
 {
-    if (availablePolicies.empty()) {
-        throw std::runtime_error("No policies available for selection");
-    }
-    
-    std::cout << "\n=== Policy Selection ===" << std::endl;
-    
-    // Filter policies based on configuration if provided
     std::vector<std::string> filteredPolicies = availablePolicies;
     if (config) {
         // Only show enabled policies from configuration
@@ -28,7 +22,7 @@ std::string PolicySelector::selectPolicy(const std::vector<std::string>& availab
         if (!enabledPolicies.empty()) {
             filteredPolicies = enabledPolicies;
         }
-        
+
         // Apply configuration settings
         const auto& settings = config->getPolicySettings();
         if (settings.filterExperimental) {
@@ -36,30 +30,144 @@ std::string PolicySelector::selectPolicy(const std::vector<std::string>& availab
         }
         filteredPolicies = sortPolicies(filteredPolicies, settings.sortBy);
     }
-    
+
     if (filteredPolicies.empty()) {
-        std::cout << "No enabled policies found in configuration. Using all available policies." << std::endl;
         filteredPolicies = availablePolicies;
     }
-    
-    // Show policy recommendations
-    displayPolicyRecommendations(filteredPolicies);
-    
-    // Display policy menu
-    bool showDescriptions = config ? config->getPolicySettings().showDescriptions : true;
-    displayPolicyMenu(filteredPolicies, showDescriptions);
-    
-    // Get user choice
-    int choice = getUserChoice("Select a policy", filteredPolicies, 1);
-    
-    if (choice >= 0 && choice < static_cast<int>(filteredPolicies.size())) {
-        std::string selectedPolicy = filteredPolicies[choice];
-        std::cout << "\nSelected policy: " << getPolicyDisplayName(selectedPolicy) << std::endl;
-        displayPolicyInfo(selectedPolicy);
-        return selectedPolicy;
+    return filteredPolicies;
+}
+
+namespace {
+    std::string joined(const std::vector<std::string>& names)
+    {
+        std::string out;
+        for (const auto& n : names) {
+            out += (out.empty() ? "" : ", ") + n;
+        }
+        return out;
     }
-    
-    throw std::runtime_error("Invalid policy selection");
+}
+
+std::string PolicySelector::defaultPolicy(const palvalidator::PolicyConfiguration& config,
+                                          const std::vector<std::string>& menu)
+{
+    const std::string& name = config.getDefaultPolicy();
+    if (name.empty()) {
+        throw PolicySelectionError("the permutation-test policy configuration has no \"default\" policy");
+    }
+    if (!palvalidator::PolicyRegistry::isPolicyAvailable(name)) {
+        throw PolicySelectionError("the permutation-test policy configuration's default " + name +
+                                   " is not a registered policy");
+    }
+    if (std::find(menu.begin(), menu.end(), name) == menu.end()) {
+        throw PolicySelectionError("the permutation-test policy configuration's default " + name +
+                                   " is not among the policies offered (" + joined(menu) +
+                                   "): add it to \"enabled\"");
+    }
+    return name;
+}
+
+std::string PolicySelector::resolveChoice(const std::string& input, const std::vector<std::string>& menu)
+{
+    const auto first = input.find_first_not_of(" \t\r");
+    const auto last = input.find_last_not_of(" \t\r");
+    const std::string text = first == std::string::npos ? "" : input.substr(first, last - first + 1);
+    if (text.empty()) {
+        throw PolicySelectionError("no choice given");
+    }
+
+    // A number from the menu.
+    if (std::all_of(text.begin(), text.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
+        const int choice = validateChoice(text, static_cast<int>(menu.size()));
+        if (choice < 1) {
+            throw PolicySelectionError("enter a number between 1 and " + std::to_string(menu.size()) +
+                                       ", or a policy's class name");
+        }
+        return menu[choice - 1];
+    }
+
+    // A class name, exactly, or a unique case-insensitive prefix of one.
+    if (std::find(menu.begin(), menu.end(), text) != menu.end()) {
+        return text;
+    }
+    auto lower = [](std::string v) {
+        std::transform(v.begin(), v.end(), v.begin(), [](unsigned char ch) { return std::tolower(ch); });
+        return v;
+    };
+    const std::string prefix = lower(text);
+    std::vector<std::string> matches;
+    for (const auto& policy : menu) {
+        if (lower(policy).rfind(prefix, 0) == 0) {
+            matches.push_back(policy);
+        }
+    }
+    if (matches.size() == 1) {
+        return matches.front();
+    }
+    if (matches.empty()) {
+        throw PolicySelectionError("no policy offered is named " + text + " (offered: " + joined(menu) + ")");
+    }
+    throw PolicySelectionError(text + " matches more than one policy: " + joined(matches));
+}
+
+std::string PolicySelector::resolvePolicyName(const std::string& name, const std::vector<std::string>& menu)
+{
+    if (std::find(menu.begin(), menu.end(), name) != menu.end()) {
+        return name;
+    }
+    if (palvalidator::PolicyRegistry::isPolicyAvailable(name)) {
+        throw PolicySelectionError("policy " + name + " is registered but not enabled in the permutation-test "
+                                   "policy configuration (offered: " + joined(menu) + ")");
+    }
+    throw PolicySelectionError("unknown policy " + name + " (offered: " + joined(menu) + ")");
+}
+
+std::string PolicySelector::describe(const std::string& policyName)
+{
+    const std::string display = getPolicyDisplayName(policyName);
+    return display == policyName ? policyName : display + " [" + policyName + "]";
+}
+
+std::string PolicySelector::selectPolicy(const std::vector<std::string>& availablePolicies,
+                                         const palvalidator::PolicyConfiguration* config,
+                                         std::istream& in)
+{
+    if (availablePolicies.empty()) {
+        throw std::runtime_error("No policies available for selection");
+    }
+
+    std::cout << "\n=== Policy Selection ===" << std::endl;
+
+    const std::vector<std::string> menu = menuPolicies(availablePolicies, config);
+    const std::string defaultName = config ? defaultPolicy(*config, menu) : menu.front();
+    const auto defaultNumber = std::find(menu.begin(), menu.end(), defaultName) - menu.begin() + 1;
+    const std::string defaultText = std::to_string(defaultNumber) + " = " + describe(defaultName);
+
+    displayPolicyRecommendations(menu, defaultName);
+
+    bool showDescriptions = config ? config->getPolicySettings().showDescriptions : true;
+    std::cout << "\nAvailable Policies:" << std::endl;
+    displayNumberedPolicyList(menu, showDescriptions, 1, defaultName);
+
+    std::string selectedPolicy;
+    while (selectedPolicy.empty()) {
+        std::cout << "\nSelect a policy by number or class name (default: " << defaultText << "): ";
+        std::string input;
+        if (!std::getline(in, input) ||
+            input.find_first_not_of(" \t\r") == std::string::npos) {
+            selectedPolicy = defaultName;   // Enter (or end of input): the configured default
+            break;
+        }
+        try {
+            selectedPolicy = resolveChoice(input, menu);
+        } catch (const PolicySelectionError& e) {
+            std::cout << "Invalid choice: " << e.what() << "." << std::endl;
+        }
+    }
+
+    std::cout << "\nSelected policy: " << describe(selectedPolicy) << std::endl;
+    displayPolicyInfo(selectedPolicy);
+    return selectedPolicy;
 }
 
 std::string PolicySelector::selectPolicyFromCategory(const std::string& category)
@@ -319,60 +427,33 @@ int PolicySelector::getUserChoice(const std::string& prompt,
     return choice;
 }
 
-void PolicySelector::displayPolicyRecommendations(const std::vector<std::string>& availablePolicies)
+void PolicySelector::displayPolicyRecommendations(const std::vector<std::string>& menu,
+                                                  const std::string& defaultPolicyName)
 {
+    // The configured default (permutation_test_policies.json "default"), not a hard-coded list.
+    if (std::find(menu.begin(), menu.end(), defaultPolicyName) == menu.end()) {
+        return;
+    }
     std::cout << "\n--- Policy Recommendations ---" << std::endl;
-    
-    // Find recommended policies
-    std::vector<std::string> recommended;
-    std::vector<std::string> basic;
-    std::vector<std::string> advanced;
-    
-    for (const std::string& policy : availablePolicies) {
-        if (policy == "BootStrappedLogProfitFactorPolicy") {
-            recommended.push_back(policy + " (Recommended for most users)");
-        } else if (policy == "RobustProfitFactorPolicy") {
-            basic.push_back(policy + " (Good for beginners)");
-        } else if (policy == "AllHighResLogPFPolicy") {
-            basic.push_back(policy + " (High-resolution analysis)");
-        } else if (policy.find("Enhanced") != std::string::npos || 
-                   policy.find("Hybrid") != std::string::npos) {
-            advanced.push_back(policy + " (Advanced users)");
-        }
-    }
-    
-    if (!recommended.empty()) {
-        std::cout << "Recommended: " << recommended[0] << std::endl;
-    }
-    
-    if (!basic.empty()) {
-        std::cout << "For beginners: ";
-        for (size_t i = 0; i < basic.size(); ++i) {
-            std::cout << basic[i];
-            if (i < basic.size() - 1) std::cout << ", ";
-        }
-        std::cout << std::endl;
-    }
-    
-    if (!advanced.empty() && advanced.size() <= 3) {
-        std::cout << "Advanced options: ";
-        for (size_t i = 0; i < advanced.size(); ++i) {
-            std::cout << advanced[i];
-            if (i < advanced.size() - 1) std::cout << ", ";
-        }
-        std::cout << std::endl;
-    }
-    
+    std::cout << "Default (permutation_test_policies.json): " << describe(defaultPolicyName) << std::endl;
     std::cout << "------------------------------" << std::endl;
 }
 
 void PolicySelector::displayNumberedPolicyList(const std::vector<std::string>& policies,
                                                bool showDescriptions,
-                                               int startIndex)
+                                               int startIndex,
+                                               const std::string& defaultPolicyName)
 {
     for (size_t i = 0; i < policies.size(); ++i) {
         const std::string& policy = policies[i];
-        std::cout << std::setw(3) << (startIndex + i) << ". " << getPolicyDisplayName(policy);
+        // Explicit fill and alignment: earlier output can leave std::cout with '0' fill or left
+        // alignment (menus then read "001." or "2  .").
+        std::ostringstream number;
+        number << std::right << std::setfill(' ') << std::setw(3) << (startIndex + i);
+        std::cout << number.str() << ". " << describe(policy);
+        if (policy == defaultPolicyName) {
+            std::cout << " (default)";
+        }
         
         if (showDescriptions && palvalidator::PolicyRegistry::isPolicyAvailable(policy)) {
             try {

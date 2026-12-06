@@ -755,6 +755,9 @@ void usage()
     printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
     printf("                the executable; built-in defaults if none is found. The old name policies.json\n");
     printf("                is still read, with a warning, until the end of step 11)\n");
+    printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
+    printf("                BootStrappedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
+    printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -766,7 +769,7 @@ int main(int argc, char **argv)
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
     std::optional<palvalidator::SettingsModeRequest> settingsRequest;
-    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg;
+    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg, permutationPolicyArg;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -777,7 +780,8 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
-        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies") {
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies" ||
+            a == "--permutation-policy") {
             if (i + 1 >= argc) {
                 std::cout << "Error: " << a << " needs a value." << std::endl;
                 usage();
@@ -790,6 +794,8 @@ int main(int argc, char **argv)
                 targetMultipleArg = value;
             else if (a == "--permutation-policies")
                 policiesArg = value;
+            else if (a == "--permutation-policy")
+                permutationPolicyArg = value;
             else
                 irFileArg = value;
             continue;
@@ -841,9 +847,19 @@ int main(int argc, char **argv)
     // with a warning until the end of step 11.
     // A named but missing file, or a file found that does not load, is an error.
     palvalidator::PolicyConfiguration policyConfig;
+    // The policies offered, the configured default (it must be offered) and --permutation-policy,
+    // all checked before any prompt (DESIGN.md 8.13).
+    std::vector<std::string> policyMenu;
+    std::string defaultPolicy;
+    std::optional<std::string> commandLinePolicy;
     try {
         policyConfig = palvalidator::loadPolicyConfiguration(
             policiesArg, mkc_palsetup::executableDirectory(argv[0]), std::cout);
+        policyMenu = statistics::PolicySelector::menuPolicies(palvalidator::PolicyRegistry::getAvailablePolicies(),
+                                                              &policyConfig);
+        defaultPolicy = statistics::PolicySelector::defaultPolicy(policyConfig, policyMenu);
+        if (permutationPolicyArg)
+            commandLinePolicy = statistics::PolicySelector::resolvePolicyName(*permutationPolicyArg, policyMenu);
     }
     catch (const std::exception& e) {
         std::cout << "Error: " << e.what() << std::endl;
@@ -1053,7 +1069,10 @@ int main(int argc, char **argv)
     // Set validation method based on pipeline mode
     ValidationMethod validationMethod;
     bool partitionByFamily = false;
-    std::string selectedPolicy = "BootStrappedLogProfitFactorPolicy"; // Default for bootstrap-only
+    // The permutation-test policy: --permutation-policy, else the prompt (permutation modes, when
+    // interactive_mode), else the configured default (DESIGN.md 8.13).
+    std::string selectedPolicy = commandLinePolicy ? *commandLinePolicy : defaultPolicy;
+    std::string selectedPolicySource = commandLinePolicy ? "--permutation-policy" : "configured default";
 
     if (pipelineMode == PipelineMode::BootstrapOnly) {
         // Bootstrap-only mode: no multiple testing correction applied
@@ -1120,20 +1139,16 @@ int main(int argc, char **argv)
             }
         }
 
-        // Interactive policy selection using the new system
-        std::cout << "\n=== Policy Selection ===" << std::endl;
-        auto availablePolicies = palvalidator::PolicyRegistry::getAvailablePolicies();
-        std::cout << "Available policies: " << availablePolicies.size() << std::endl;
-
-        if (policyConfig.getPolicySettings().interactiveMode) {
-            selectedPolicy = statistics::PolicySelector::selectPolicy(availablePolicies, &policyConfig);
+        if (commandLinePolicy) {
+            std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
+                      << " (--permutation-policy)" << std::endl;
+        } else if (policyConfig.getPolicySettings().interactiveMode) {
+            selectedPolicy = statistics::PolicySelector::selectPolicy(
+                palvalidator::PolicyRegistry::getAvailablePolicies(), &policyConfig);
+            selectedPolicySource = selectedPolicy == defaultPolicy ? "prompt, the configured default" : "prompt";
         } else {
-            // Use default policy from configuration
-            selectedPolicy = policyConfig.getDefaultPolicy();
-            if (selectedPolicy.empty() || !palvalidator::PolicyRegistry::isPolicyAvailable(selectedPolicy)) {
-                selectedPolicy = "BootStrappedLogProfitFactorPolicy"; // Fallback default
-            }
-            std::cout << "Using configured default policy: " << selectedPolicy << std::endl;
+            std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
+                      << " (configured default; interactive_mode is off)" << std::endl;
         }
 
         // Display selected policy information
@@ -1175,7 +1190,8 @@ int main(int argc, char **argv)
         std::cout << "Monte Carlo Survivor Input File: " << params.survivorInputFile << std::endl;
     }
     std::cout << "Validation Method: " << getValidationMethodString(validationMethod) << std::endl;
-    std::cout << "Computation Policy: " << selectedPolicy << std::endl;
+    std::cout << "Computation Policy: " << statistics::PolicySelector::describe(selectedPolicy) << " ("
+              << selectedPolicySource << ")" << std::endl;
     if (validationMethod == ValidationMethod::Masters ||
         validationMethod == ValidationMethod::RomanoWolf ||
         validationMethod == ValidationMethod::BenjaminiHochberg) {
