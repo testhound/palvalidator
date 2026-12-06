@@ -877,6 +877,43 @@ Decided and done (owner):
 `LogReturnSharpeRatioPolicy`) would accept the old names, with a warning, for a transition period,
 like the policy-file rename (Section 9.3). It is not scheduled.
 
+### 8.14 `BootStrappedLogProfitabilityPFPolicy` is disabled until it is redesigned (pending)
+The policy is registered, but it is no longer in the enabled list of `permutation_test_policies.json`
+or of `createDefault()`. It is not on the menu, and `--permutation-policy` rejects it as registered but
+not enabled. The menu now has 9 policies. The default is still number 2; the policies after
+`BootStrappedLogProfitFactorPolicy` move up one. Its code, registry entry and `PolicyFactory`
+wrappers are unchanged. The unused `groups` still name it.
+
+Already fixed: its target and stop were used as fractions but are in percent, so a stop of 1% or more
+took the log of 0 or of a negative number. Now both are divided by 100 first. On IEF (fixed seed, one
+thread, 200 permutations) its permutation survivors went from 21 to 13.
+
+Two problems remain:
+- **The target log profit factor is in the wrong units.** `getTargetLogProfitFactor()` is
+  `ln 2 = 0.693`; its comment says 0 is breakeven and 0.693 is a PF of 2. The `lpf` it is compared with,
+  from `StatUtils::getBootStrappedLogProfitability`, is a ratio: summed log wins over the absolute
+  summed log losses. Like an ordinary profit factor, its breakeven is 1. So the target behaves as a PF
+  of about 0.69, below breakeven. Both uses are affected:
+  - `lpfPerformanceRatio = lpf / 0.693`, clamped at 1.5, reaches the clamp at a ratio of about 1.04.
+    A PF-2 strategy gives about 2.9, always clamped.
+  - The expected log profitability `100 * targetLogPF / (targetLogPF + expectedLRWL)` mixes the ratio
+    scale with a log payoff ratio.
+- **It admits patterns that the bootstrap stage cannot test.** Its minimum is 3 closed trades
+  (`getMinStrategyTrades()`); trade-level bootstrapping needs 9 (`FilteringPipeline`). On IEF, every
+  one of its 13 survivors had 3 to 6 trades. The bootstrap stage filtered them all for
+  "Insufficient trades for trade-level bootstrapping", so the meta-strategy stage never ran.
+
+Fixing the target changes the policy's results again. A redesign decides:
+- the target's scale (for example a ratio target of 2.0, or a true log PF);
+- the clamp;
+- the expected-profitability formula;
+- a trade minimum consistent with the bootstrap stage.
+
+To re-enable it after the redesign:
+- add it back to both enabled lists;
+- update `PolicyConfigurationSyncTest` (it now requires the policy to be absent) and the
+  `PolicySelectorTest` menu.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`

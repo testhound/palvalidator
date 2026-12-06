@@ -62,7 +62,7 @@ TEST_CASE("Policy configuration JSON and code defaults should be synchronized", 
         }
     }
     
-    SECTION("All Bootstrap policies should be enabled") {
+    SECTION("The bootstrap policies are enabled, except BootStrappedLogProfitabilityPFPolicy (DESIGN.md 8.14)") {
         PolicyConfiguration config;
         REQUIRE(config.loadFromFile("config/policies.json"));
         
@@ -71,7 +71,7 @@ TEST_CASE("Policy configuration JSON and code defaults should be synchronized", 
         REQUIRE(std::find(enabled.begin(), enabled.end(), "BootStrappedProfitFactorPolicy") != enabled.end());
         REQUIRE(std::find(enabled.begin(), enabled.end(), "BootStrappedLogProfitFactorPolicy") != enabled.end());
         REQUIRE(std::find(enabled.begin(), enabled.end(), "BootStrappedProfitabilityPFPolicy") != enabled.end());
-        REQUIRE(std::find(enabled.begin(), enabled.end(), "BootStrappedLogProfitabilityPFPolicy") != enabled.end());
+        REQUIRE(std::find(enabled.begin(), enabled.end(), "BootStrappedLogProfitabilityPFPolicy") == enabled.end());
     }
     
     SECTION("Experimental filtering should be disabled") {

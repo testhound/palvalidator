@@ -63,8 +63,8 @@ namespace
 
   const std::vector<std::string> kMenu = {
     "AllHighResLogPFPolicy",           "BootStrappedLogProfitFactorPolicy",
-    "BootStrappedLogProfitabilityPFPolicy", "BootStrappedProfitFactorPolicy",
-    "BootStrappedProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy",
+    "BootStrappedProfitFactorPolicy",  "BootStrappedProfitabilityPFPolicy",
+    "BootStrappedSharpeRatioPolicy",
     "GatedPerformanceScaledPalPolicy", "GeoMeanPolicy",
     "MeanLogReturnPolicy",             "RobustProfitFactorPolicy"};
 }
@@ -105,15 +105,15 @@ TEST_CASE("A typed choice: a number, a class name, or a unique prefix", "[Policy
 {
   Registry r;
   CHECK(PolicySelector::resolveChoice("2", kMenu) == "BootStrappedLogProfitFactorPolicy");
-  CHECK(PolicySelector::resolveChoice(" 10 \r", kMenu) == "RobustProfitFactorPolicy");
+  CHECK(PolicySelector::resolveChoice(" 9 \r", kMenu) == "RobustProfitFactorPolicy");
   CHECK(PolicySelector::resolveChoice("BootStrappedLogProfitFactorPolicy", kMenu) ==
         "BootStrappedLogProfitFactorPolicy");
   CHECK(PolicySelector::resolveChoice("bootstrappedlogprofitf", kMenu) == "BootStrappedLogProfitFactorPolicy");
   CHECK(PolicySelector::resolveChoice("geo", kMenu) == "GeoMeanPolicy");
-  CHECK_THROWS_WITH(PolicySelector::resolveChoice("0", kMenu), ContainsSubstring("between 1 and 10"));
-  CHECK_THROWS_WITH(PolicySelector::resolveChoice("11", kMenu), ContainsSubstring("between 1 and 10"));
+  CHECK_THROWS_WITH(PolicySelector::resolveChoice("0", kMenu), ContainsSubstring("between 1 and 9"));
+  CHECK_THROWS_WITH(PolicySelector::resolveChoice("10", kMenu), ContainsSubstring("between 1 and 9"));
   CHECK_THROWS_WITH(PolicySelector::resolveChoice("2x", kMenu), ContainsSubstring("no policy offered"));
-  CHECK_THROWS_WITH(PolicySelector::resolveChoice("BootStrappedLog", kMenu),
+  CHECK_THROWS_WITH(PolicySelector::resolveChoice("BootStrappedP", kMenu),
                     ContainsSubstring("matches more than one policy"));
 }
 
@@ -122,6 +122,9 @@ TEST_CASE("--permutation-policy: an exact class name the file enables", "[Policy
   Registry r;
   CHECK(PolicySelector::resolvePolicyName("GeoMeanPolicy", kMenu) == "GeoMeanPolicy");
   CHECK_THROWS_WITH(PolicySelector::resolvePolicyName("NonGranularProfitFactorPolicy", kMenu),
+                    ContainsSubstring("registered but not enabled"));
+  // Disabled until it is redesigned (DESIGN.md 8.14).
+  CHECK_THROWS_WITH(PolicySelector::resolvePolicyName("BootStrappedLogProfitabilityPFPolicy", kMenu),
                     ContainsSubstring("registered but not enabled"));
   CHECK_THROWS_WITH(PolicySelector::resolvePolicyName("geo", kMenu), ContainsSubstring("unknown policy geo"));
 }

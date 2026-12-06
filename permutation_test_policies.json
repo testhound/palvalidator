@@ -8,7 +8,6 @@
 	"BootStrappedProfitFactorPolicy",
 	"BootStrappedLogProfitFactorPolicy",
 	"BootStrappedProfitabilityPFPolicy",
-	"BootStrappedLogProfitabilityPFPolicy",
 	"BootStrappedSharpeRatioPolicy",
 	"GeoMeanPolicy",
 	"MeanLogReturnPolicy"

@@ -105,7 +105,7 @@ PolicyConfiguration PolicyConfiguration::createDefault() {
         "BootStrappedProfitFactorPolicy",
         "BootStrappedLogProfitFactorPolicy",
         "BootStrappedProfitabilityPFPolicy",
-        "BootStrappedLogProfitabilityPFPolicy",
+        // BootStrappedLogProfitabilityPFPolicy is disabled until it is redesigned (DESIGN.md 8.14).
         "BootStrappedSharpeRatioPolicy",
 	"GeoMeanPolicy",
 	"MeanLogReturnPolicy"
