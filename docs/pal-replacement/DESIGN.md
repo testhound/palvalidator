@@ -808,6 +808,27 @@ EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`)
 - pyramiding by default (`MaxPyramids` 5) and reversal on an opposite signal (`Reverse_Option` 2);
 - (an optional entry-bar-only stop, `TurnOnEntryBarStop`, off by default, at a different level).
 
+### 8.12 One source for the execution-tick rules (decided, pending: after the owner's standalone run)
+`ExitPriceRounding` (libs/palsearch) repeats about 15 lines of
+`StrategyBroker::computeExecutionTick` / `roundToExecutionTick` (libs/backtesting): start from the base
+tick; for equities, apply the fractional-tick policy, then the sub-penny policy; use the attributes'
+half-tick if the tick is unchanged, otherwise tick / 2; round with `num::Round2Tick`. It also names
+the broker's policy choices itself (`NysePre2001Fractions`, `Rule612SubPenny`, split-adjusted =
+true). A change to `BacktesterStrategy<Decimal>::Broker` would therefore make the search stop
+matching the backtester. Only `BacktesterAgreementTest` and the test-10 grid would catch it, and only
+for the symbols and dates they cover.
+
+Decided (owner):
+- One header-only function in `PriceTickPolicies.h` combines the tick policies (policies as template
+  parameters; attributes, order date and reference price in; tick and half-tick out).
+- `StrategyBroker::computeExecutionTick` calls it, with no change in behavior.
+- `BacktesterStrategy` exposes its policy choices. `ExitPriceRounding` uses those exposed choices and
+  no longer names the policies itself.
+- `SecurityAttributesAwareRounding` (`RoundingPolicies.h`, data-file rounding) is left alone. Its
+  differences are deliberate: the 1% split-adjusted fallback, and always tick / 2.
+- Before committing: the backtester unit tests, `BacktesterAgreementTest` and the full test-10 grid
+  must all pass unchanged.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
