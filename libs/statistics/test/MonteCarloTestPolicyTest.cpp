@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "MonteCarloTestPolicy.h"
 #include "BackTester.h"
@@ -82,8 +83,9 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
   auto portfolio = std::make_shared<Portfolio<DT>>("TestPortfolio");
   auto backtester = std::make_shared<MockPolicyBackTester<DT>>();
     
-  // Create a strategy with a 2% profit target and 1% stop loss (2:1 payoff ratio).
-  auto palPattern = createTestLongPattern("0.02", "0.01");
+  // Create a strategy with a 2% profit target and 1% stop loss (2:1 payoff ratio). Targets and
+  // stops are in percent, as in a PAL pattern file.
+  auto palPattern = createTestLongPattern("2.0", "1.0");
   auto palStrategy = std::make_shared<PalLongStrategy<DT>>("TestPalStrategy", palPattern, portfolio);
   backtester->addStrategy(palStrategy);
 
@@ -328,8 +330,9 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       // Manually calculate the expected score based on the true (non-bootstrapped) metrics.
       auto [trueLPF, trueLP] = StatUtils<DT>::computeLogProfitability(returns);
             
-      DecimalType expected_log_win = DT(std::log(num::to_double(DT(1.0) + palPattern->getProfitTargetAsDecimal())));
-      DecimalType expected_log_loss = num::abs(DT(std::log(num::to_double(DT(1.0) - palPattern->getStopLossAsDecimal()))));
+      // Target and stop are in percent: converted to fractions before the logs.
+      DecimalType expected_log_win = DT(std::log(1.0 + num::to_double(palPattern->getProfitTargetAsDecimal()) / 100.0));
+      DecimalType expected_log_loss = DT(std::abs(std::log(1.0 - num::to_double(palPattern->getStopLossAsDecimal()) / 100.0)));
       DecimalType expectedLRWL = expected_log_win / expected_log_loss;
       DecimalType targetLogPF = BootStrappedLogProfitabilityPFPolicy<DT>::getTargetLogProfitFactor();
       DecimalType expectedLogProfitability = (DT(100.0) * targetLogPF) / (targetLogPF + expectedLRWL);
@@ -350,6 +353,81 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       REQUIRE_THAT(num::to_double(expectedScore), Catch::Matchers::WithinAbs(num::to_double(mean_score), num::to_double(stddev_score * DT(3.0))));
     }
   }
+}
+
+// ============================================================================
+// BootStrappedLogProfitabilityPFPolicy: pattern targets and stops are in PERCENT
+// ============================================================================
+//
+// A pattern's PROFIT TARGET 0.448709 means 0.448709%; bar returns are fractions. The policy's
+// expected log payoff ratio must use log(1 + target/100) and log(1 - stop/100). Without the
+// conversion, IEF's values give log(1.449)/|log(0.467)|, and any stop of 1% or more gives
+// log(0) or the log of a negative number.
+
+namespace
+{
+  /// The policy's score recomputed from the true (not bootstrapped) metrics, target and stop in
+  /// percent.
+  DecimalType expectedLogProfitabilityScore(const std::vector<DecimalType>& returns, double targetPercent,
+                                            double stopPercent)
+  {
+    using DT = DecimalType;
+    auto [trueLPF, trueLP] = StatUtils<DT>::computeLogProfitability(returns);
+    const double logWin = std::log(1.0 + targetPercent / 100.0);
+    const double logLoss = std::abs(std::log(1.0 - stopPercent / 100.0));
+    const DT expectedLRWL = DT(logWin / logLoss);
+    const DT targetLogPF = BootStrappedLogProfitabilityPFPolicy<DT>::getTargetLogProfitFactor();
+    const DT expectedLogProfitability = (DT(100.0) * targetLogPF) / (targetLogPF + expectedLRWL);
+    const DT profitabilityRatio = std::min(DT(1.0), trueLP / expectedLogProfitability);
+    const DT lpfRatio = std::min(DT(1.5), trueLPF / targetLogPF);
+    return profitabilityRatio * lpfRatio;
+  }
+}
+
+TEST_CASE("BootStrappedLogProfitabilityPFPolicy: target and stop are converted from percent",
+          "[MonteCarloTestPolicy][LogProfitabilityUnits]")
+{
+  using DT = DecimalType;
+
+  // Bar returns near IEF's scale: 15 wins of 0.44%, 10 losses of 0.53%.
+  std::vector<DT> returns;
+  returns.insert(returns.end(), 15, DT("0.0044"));
+  returns.insert(returns.end(), 10, DT("-0.0053"));
+
+  struct Case
+  {
+    const char* target;
+    const char* stop;
+  };
+  // IEF at the 1.0 target multiple (long), then stops of 1% and more.
+  const Case cases[] = {{"0.448709", "0.533105"}, {"0.493483", "1.0"}, {"2.0", "1.5"}, {"3.0", "5.0"}};
+
+  for (const auto& c : cases)
+    {
+      DYNAMIC_SECTION("target " << c.target << "%, stop " << c.stop << "%")
+      {
+        auto portfolio = std::make_shared<Portfolio<DT>>("P");
+        auto backtester = std::make_shared<MockPolicyBackTester<DT>>();
+        backtester->addStrategy(
+          std::make_shared<PalLongStrategy<DT>>("S", createTestLongPattern(c.target, c.stop), portfolio));
+        backtester->setNumTrades(BootStrappedLogProfitabilityPFPolicy<DT>::getMinStrategyTrades());
+        backtester->setHighResReturns(returns);
+
+        std::vector<DT> results;
+        for (int i = 0; i < 100; ++i)
+          {
+            const DT statistic = BootStrappedLogProfitabilityPFPolicy<DT>::getPermutationTestStatistic(backtester);
+            REQUIRE(std::isfinite(num::to_double(statistic)));   // no NaN or infinity
+            results.push_back(statistic);
+          }
+        const DT mean = StatUtils<DT>::computeMean(results);
+        const DT stddev = StatUtils<DT>::computeStdDev(results, mean);
+        const DT expected = expectedLogProfitabilityScore(returns, std::stod(c.target), std::stod(c.stop));
+        CHECK(num::to_double(expected) > 0.0);
+        REQUIRE_THAT(num::to_double(expected),
+                     Catch::Matchers::WithinAbs(num::to_double(mean), num::to_double(stddev * DT(3.0)) + 1e-9));
+      }
+    }
 }
 
 // ============================================================================

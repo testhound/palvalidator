@@ -2032,10 +2032,13 @@ template <class Decimal>
         if (palStrat)
         {
           auto pattern = palStrat->getPalPattern();
-          Decimal profitTarget = pattern->getProfitTargetAsDecimal();
-          Decimal stopLoss = pattern->getStopLossAsDecimal();
+          // A pattern's target and stop are in PERCENT (PROFIT TARGET 0.448709 = 0.448709%); the
+          // bar returns, and so the logs below, use fractions.
+          Decimal profitTarget = pattern->getProfitTargetAsDecimal() / DecimalConstants<Decimal>::DecimalOneHundred;
+          Decimal stopLoss = pattern->getStopLossAsDecimal() / DecimalConstants<Decimal>::DecimalOneHundred;
 
-          if (stopLoss > DecimalConstants<Decimal>::DecimalZero && profitTarget > DecimalConstants<Decimal>::DecimalZero)
+          if (stopLoss > DecimalConstants<Decimal>::DecimalZero && stopLoss < one &&
+              profitTarget > DecimalConstants<Decimal>::DecimalZero)
           {
             // Transform the strategy's linear profit target and stop loss into log space
             // to create an expected Log Payoff Ratio (LRWL).
