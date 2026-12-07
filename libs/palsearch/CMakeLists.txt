@@ -11,6 +11,7 @@ add_library(${LIB_NAME} STATIC
     PalExportFormat.cpp
     PalExportWriter.cpp
     AstBuilder.cpp
+    AstReader.cpp
     TemplateCatalog.cpp
     RankingSignature.cpp
     PatternSearchEngine.cpp

@@ -1,8 +1,9 @@
 // PalExportRoundTripTest.cpp - DESIGN.md 6, acceptance tests 4 and 5 on the golden PAL exports.
 //
-//   Test 4 (writer round-trip): every parsed pattern, written by PalExportWriter, reproduces its
-//          export block exactly, with PAL's occasional "DAYS AGO" normalised to "BARS AGO". The
-//          whole file is reproduced too.
+//   Test 4 (writer round-trip): every parsed pattern, converted by AstReader
+//          (discoveredPatternFromAst) and written by PalExportWriter, reproduces its export block
+//          exactly, with PAL's occasional "DAYS AGO" normalised to "BARS AGO". The whole file is
+//          reproduced too.
 //   Test 5 (AST equivalence): AstBuilder's AST for each pattern equals the AST the parser built
 //          from PAL's export, and equals the parse of the writer's own text (DESIGN.md 5.6).
 
