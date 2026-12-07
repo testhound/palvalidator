@@ -41,7 +41,7 @@ struct PolicySettings {
  * Read from permutation_test_policies.json (DESIGN.md 9.3). Note: palvalidator uses only the
  * enabled list, the default policy and the policy settings. The groups (selectPolicyFromGroup,
  * displayPolicyGroups) are not called from palvalidator's main, and "sort_by" is not parsed: the
- * selection is always sorted by name.
+ * menu lists the enabled policies in the order of the enabled list (DESIGN.md 8.13).
  */
 class PolicyConfiguration {
 public:
@@ -143,6 +143,12 @@ public:
      * @brief Get last error message
      */
     const std::string& getLastError() const { return lastError_; }
+
+    /**
+     * @brief Warnings from the last load: one per renamed policy the file still names by its old
+     *        name (PolicyRenames.h; the old name is accepted and replaced by the new one)
+     */
+    const std::vector<std::string>& getWarnings() const { return warnings_; }
     
     /**
      * @brief Create default configuration
@@ -160,6 +166,10 @@ private:
     std::unordered_map<std::string, PolicyGroup> policyGroups_;
     PolicySettings policySettings_;
     mutable std::string lastError_;
+    std::vector<std::string> warnings_;
+
+    /// `name`, or the current name of a renamed policy (with a warning, once per old name).
+    std::string currentPolicyName(const std::string& name);
     
     /**
      * @brief Parse JSON content into configuration

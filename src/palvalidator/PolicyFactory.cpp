@@ -366,9 +366,9 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(unsigned long permutations)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(unsigned long permutations)
   {
-    return std::make_unique<MastersValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations);
+    return std::make_unique<MastersValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>>(permutations);
   }
 
   template<>
@@ -384,9 +384,9 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(unsigned long permutations)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createMastersValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(unsigned long permutations)
   {
-    return std::make_unique<MastersValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations);
+    return std::make_unique<MastersValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>>(permutations);
   }
 
   // Romano-Wolf specializations for all policies
@@ -481,9 +481,9 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(unsigned long permutations)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(unsigned long permutations)
   {
-    return std::make_unique<RomanoWolfValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations);
+    return std::make_unique<RomanoWolfValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>>(permutations);
   }
 
   template<>
@@ -499,9 +499,9 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(unsigned long permutations)
+  std::unique_ptr<ValidationInterface> PolicyFactory::createRomanoWolfValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(unsigned long permutations)
   {
-    return std::make_unique<RomanoWolfValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations);
+    return std::make_unique<RomanoWolfValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>>(permutations);
   }
 
   // Benjamini-Hochberg specializations for all policies
@@ -611,10 +611,10 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
+  std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(
                                                                                                                                                   unsigned long permutations, double falseDiscoveryRate)
   {
-    return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
+    return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   template<>
@@ -632,10 +632,10 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
+  std::unique_ptr<ValidationInterface> PolicyFactory::createBenjaminiHochbergValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(
                                                                                                                                               unsigned long permutations, double falseDiscoveryRate)
   {
-    return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations, Num(falseDiscoveryRate));
+    return std::make_unique<BenjaminiHochbergValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>>(permutations, Num(falseDiscoveryRate));
   }
 
   // Unadjusted specializations for all policies
@@ -749,10 +749,10 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   template<>
@@ -770,10 +770,10 @@ namespace statistics
   }
 
   template<>
-  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
+  std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions)
   {
-    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::BootStrappedSharpeRatioPolicy>>(permutations, sameDayExits, strategyOptions);
+    return std::make_unique<UnadjustedValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>>(permutations, sameDayExits, strategyOptions);
   }
 
   // GeoMeanPolicy

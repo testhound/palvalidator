@@ -37,10 +37,10 @@ TEST_CASE("Policy Registry Basic Functionality", "[PolicyArchitecture][Registry]
     REQUIRE(PolicyRegistry::isPolicyAvailable("RobustProfitFactorPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("AllHighResLogPFPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("BootStrappedProfitFactorPolicy"));
-    REQUIRE(PolicyRegistry::isPolicyAvailable("BootStrappedLogProfitFactorPolicy"));
+    REQUIRE(PolicyRegistry::isPolicyAvailable("RegularizedLogProfitFactorPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("BootStrappedProfitabilityPFPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("BootStrappedLogProfitabilityPFPolicy"));
-    REQUIRE(PolicyRegistry::isPolicyAvailable("BootStrappedSharpeRatioPolicy"));
+    REQUIRE(PolicyRegistry::isPolicyAvailable("LogReturnSharpeRatioPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("GeoMeanPolicy"));
     REQUIRE(PolicyRegistry::isPolicyAvailable("MeanLogReturnPolicy"));    
     

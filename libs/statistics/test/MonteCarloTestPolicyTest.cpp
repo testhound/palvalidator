@@ -135,16 +135,16 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
     }
   }
 
-  // --- Tests for BootStrappedLogProfitFactorPolicy ---
-  SECTION("BootStrappedLogProfitFactorPolicy") {
-    const auto minTrades = BootStrappedLogProfitFactorPolicy<DT>::getMinStrategyTrades();
-    const auto minBars = BootStrappedLogProfitFactorPolicy<DT>::getMinBarSeriesSize();
-    const DT failureStat = BootStrappedLogProfitFactorPolicy<DT>::getMinTradeFailureTestStatistic();
+  // --- Tests for RegularizedLogProfitFactorPolicy ---
+  SECTION("RegularizedLogProfitFactorPolicy") {
+    const auto minTrades = RegularizedLogProfitFactorPolicy<DT>::getMinStrategyTrades();
+    const auto minBars = RegularizedLogProfitFactorPolicy<DT>::getMinBarSeriesSize();
+    const DT failureStat = RegularizedLogProfitFactorPolicy<DT>::getMinTradeFailureTestStatistic();
 
     SECTION("Fails if number of trades is below minimum") {
       backtester->setNumTrades(minTrades - 1);
       backtester->setHighResReturns(returns);
-      DT statistic = BootStrappedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester);
+      DT statistic = RegularizedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester);
       REQUIRE(statistic == failureStat);
     }
 
@@ -152,7 +152,7 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       std::vector<DT> smallReturnSeries(minBars - 1, DT("0.01"));
       backtester->setNumTrades(minTrades);
       backtester->setHighResReturns(smallReturnSeries);
-      DT statistic = BootStrappedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester);
+      DT statistic = RegularizedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester);
       REQUIRE(statistic == failureStat);
     }
 
@@ -165,7 +165,7 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       std::vector<DT> results;
       results.reserve(150);
       for (int i = 0; i < 150; ++i) {
-	results.push_back(BootStrappedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester));
+	results.push_back(RegularizedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester));
       }
 
       DT mean_lpf   = StatUtils<DT>::computeMean(results);
@@ -187,7 +187,7 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       std::vector<DT> results_stronger;
       results_stronger.reserve(100);
       for (int i = 0; i < 100; ++i) {
-	results_stronger.push_back(BootStrappedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester));
+	results_stronger.push_back(RegularizedLogProfitFactorPolicy<DT>::getPermutationTestStatistic(backtester));
       }
       DT mean_lpf_stronger = StatUtils<DT>::computeMean(results_stronger);
       
@@ -195,15 +195,15 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
     }
   }
 
-  SECTION("BootStrappedSharpeRatioPolicy") {
-    const auto minTrades = BootStrappedSharpeRatioPolicy<DT>::getMinStrategyTrades();
-    const auto minBars = BootStrappedSharpeRatioPolicy<DT>::getMinBarSeriesSize();
-    const DT failureStat = BootStrappedSharpeRatioPolicy<DT>::getMinTradeFailureTestStatistic();
+  SECTION("LogReturnSharpeRatioPolicy") {
+    const auto minTrades = LogReturnSharpeRatioPolicy<DT>::getMinStrategyTrades();
+    const auto minBars = LogReturnSharpeRatioPolicy<DT>::getMinBarSeriesSize();
+    const DT failureStat = LogReturnSharpeRatioPolicy<DT>::getMinTradeFailureTestStatistic();
 
     SECTION("Fails if number of trades is below minimum") {
       backtester->setNumTrades(minTrades - 1);
       backtester->setHighResReturns(returns); // Sufficient bars
-      DT statistic = BootStrappedSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester);
+      DT statistic = LogReturnSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester);
       REQUIRE(statistic == failureStat);
     }
 
@@ -211,7 +211,7 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       std::vector<DT> smallReturnSeries(minBars - 1, DT("0.01"));
       backtester->setNumTrades(minTrades); // Sufficient trades
       backtester->setHighResReturns(smallReturnSeries);
-      DT statistic = BootStrappedSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester);
+      DT statistic = LogReturnSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester);
       REQUIRE(statistic == failureStat);
     }
 
@@ -233,7 +233,7 @@ TEST_CASE("Bootstrapped Monte Carlo Policies", "[MonteCarloTestPolicy]") {
       std::vector<DT> results;
       results.reserve(100);
       for(int i = 0; i < 100; ++i) {
-        results.push_back(BootStrappedSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester));
+        results.push_back(LogReturnSharpeRatioPolicy<DT>::getPermutationTestStatistic(backtester));
       }
 
       DT mean_score = StatUtils<DT>::computeMean(results);
