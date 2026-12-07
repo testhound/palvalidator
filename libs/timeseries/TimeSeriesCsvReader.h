@@ -149,7 +149,9 @@ namespace mkc_timeseries
      * Adjusted data sometimes puts a bar's low a few millionths above its close, or its high just
      * below its open (dividend-adjustment residue). Such a bar is widened: high becomes the largest
      * of its four prices and low the smallest; open and close are kept. A bar broken by
-     * `tolerance` or more is left as read, and stays an error. Set before readFile().
+     * `tolerance` or more stays an error: TimeSeriesEntryException, in every format. (Without the
+     * repair, the error-checking readers - CSI, CSI extended, TradeStation daily, Pinnacle - skip
+     * such a bar with an "OHLC Error" message, as they always have.) Set before readFile().
      */
     void setOhlcRepairTolerance(const Decimal& tolerance)
     {
@@ -177,10 +179,16 @@ namespace mkc_timeseries
       return mPolicy.round(d, price, mMinimumTick, mMinimumTickDiv2);
     }
 
+    /// True once setOhlcRepairTolerance set a positive tolerance.
+    bool ohlcRepairEnabled() const
+    {
+      return mRepairTolerance > DecimalConstants<Decimal>::DecimalZero;
+    }
+
     /// Applies the OHLC repair (setOhlcRepairTolerance) to one bar; counts it if repaired.
     void repairBar(const Decimal& open, Decimal& high, Decimal& low, const Decimal& close)
     {
-      if (!(mRepairTolerance > DecimalConstants<Decimal>::DecimalZero))
+      if (!ohlcRepairEnabled())
         return;
       const Decimal top    = std::max(std::max(open, close), std::max(high, low));
       const Decimal bottom = std::min(std::min(open, close), std::min(high, low));
@@ -493,7 +501,8 @@ namespace mkc_timeseries
         this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
-        if (!errorResult)
+        // With the OHLC repair on, a bar still broken is an error, as in every format.
+        if (!errorResult || this->ohlcRepairEnabled())
         {
           this->addEntry(OHLCTimeSeriesEntry<Decimal>(
               entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
@@ -652,7 +661,8 @@ namespace mkc_timeseries
         this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
-        if (!errorResult)
+        // With the OHLC repair on, a bar still broken is an error, as in every format.
+        if (!errorResult || this->ohlcRepairEnabled())
         {
           this->addEntry(OHLCTimeSeriesEntry<Decimal>(
               entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
@@ -845,7 +855,8 @@ namespace mkc_timeseries
         this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
-        if (!errorResult)
+        // With the OHLC repair on, a bar still broken is an error, as in every format.
+        if (!errorResult || this->ohlcRepairEnabled())
         {
           this->addEntry(OHLCTimeSeriesEntry<Decimal>(
               entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
@@ -1142,7 +1153,8 @@ namespace mkc_timeseries
         this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
-        if (!errorResult)
+        // With the OHLC repair on, a bar still broken is an error, as in every format.
+        if (!errorResult || this->ohlcRepairEnabled())
         {
           this->addEntry(OHLCTimeSeriesEntry<Decimal>(
               entryDate, openPrice, highPrice, lowPrice, closePrice, volume,

@@ -596,9 +596,12 @@ Two different things were once both called rounding; they are now separate:
   `--symbol` only selects the security's attributes. Near-equal prices are **not** merged. The one
   repair: a bar whose OHLC order is broken by less than **a hundredth of the security's tick**
   (`ohlcRepairTolerance`, 1e-4 for equities) has its high and low widened to cover its open and
-  close; open and close are kept. A larger violation (a tick or more) is a data error. The count
-  is printed (`[Prices]`), written in the run summary (`prices:`) and in the settings file
-  (`data.ohlcRepairedBars`).
+  close; open and close are kept. A larger violation (a tick or more) is a data error
+  (`TimeSeriesEntryException`) in every format: PAL, WealthLab, CSI, CSI extended, TradeStation
+  and Pinnacle. (Without the repair, the error-checking CSI, TradeStation daily and Pinnacle
+  readers skip such a bar with a message, as before; palsetup, palsearch and palvalidator always
+  load with the repair.) The count is printed (`[Prices]`), written in the run summary
+  (`prices:`) and in the settings file (`data.ohlcRepairedBars`).
 - **Order rounding**, unchanged: targets and stops are rounded to the security's execution tick
   (`--exit-prices tick`, `ExitPriceRounding`, the backtester's broker; Sections 8.6 and 8.12),
   because real orders fill at real ticks.

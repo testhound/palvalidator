@@ -6,7 +6,8 @@
 // dividend-adjustment residue, by at most 4.982e-5. Loading them as given must load all 261 and
 // repair 260 of them: on 7/19/2002 the low, 8.840621, is above the close, 8.840620995, only in the
 // ninth decimal, and num::DefaultNumber (decimal<8>) reads both as 8.84062100, already in order.
-// A violation of a hundredth of a tick or more must stay an error.
+// A violation of a hundredth of a tick or more must stay an error, in every format (PAL,
+// WealthLab, CSI, CSI extended, TradeStation daily and intraday, Pinnacle).
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -163,4 +164,95 @@ TEST_CASE("Loading as given keeps every price exactly as in the file", "[OhlcRep
   REQUIRE(bars[0].getLowValue() == num::fromString<Num>("143.4498596"));
   REQUIRE(bars[1].getHighValue() == num::fromString<Num>("143.636795"));
   REQUIRE(bars[1].getCloseValue() == num::fromString<Num>("139.3370514"));
+}
+
+namespace
+{
+  /// A file in one format: a valid bar, then a bar whose low is above its close by `overshoot`.
+  struct FormatCase
+  {
+    const char* name;
+    CsvFileFormatType format;
+    TimeFrame::Duration timeFrame;
+    std::string header;
+    std::string (*row)(const std::string& date, const std::string& o, const std::string& h,
+                       const std::string& l, const std::string& c);
+    bool errorChecking;   ///< the reader skips a bad bar when the repair is off
+  };
+
+  std::string usDate(const std::string& ymd)
+  {
+    return ymd.substr(4, 2) + "/" + ymd.substr(6, 2) + "/" + ymd.substr(0, 4);
+  }
+
+  const FormatCase kFormats[] = {
+    {"CSI futures", CsvFileFormatType::CSI_FUTURES, TimeFrame::DAILY, "",
+     [](const std::string& d, const std::string& o, const std::string& h, const std::string& l, const std::string& c) {
+       return d + "," + o + "," + h + "," + l + "," + c + ",1000,500\n"; }, true},
+    {"CSI extended futures", CsvFileFormatType::CSI_EXTENDED_FUTURES, TimeFrame::DAILY, "",
+     [](const std::string& d, const std::string& o, const std::string& h, const std::string& l, const std::string& c) {
+       return d + "," + o + "," + h + "," + l + "," + c + ",1000,500,20240301," + c + "\n"; }, true},
+    {"TradeStation daily", CsvFileFormatType::TRADESTATION, TimeFrame::DAILY,
+     "\"Date\",\"Time\",\"Open\",\"High\",\"Low\",\"Close\",\"Vol\",\"OI\"\n",
+     [](const std::string& d, const std::string& o, const std::string& h, const std::string& l, const std::string& c) {
+       return usDate(d) + ",16:00," + o + "," + h + "," + l + "," + c + ",0,0\n"; }, true},
+    {"TradeStation intraday", CsvFileFormatType::TRADESTATION, TimeFrame::INTRADAY,
+     "\"Date\",\"Time\",\"Open\",\"High\",\"Low\",\"Close\",\"Up\",\"Down\"\n",
+     [](const std::string& d, const std::string& o, const std::string& h, const std::string& l, const std::string& c) {
+       return usDate(d) + ",10:00," + o + "," + h + "," + l + "," + c + ",0,0\n"; }, false},
+    {"Pinnacle", CsvFileFormatType::PINNACLE, TimeFrame::DAILY, "",
+     [](const std::string& d, const std::string& o, const std::string& h, const std::string& l, const std::string& c) {
+       return usDate(d) + "," + o + "," + h + "," + l + "," + c + ",1000,500\n"; }, true},
+  };
+
+  std::string formatFile(const FormatCase& f, const std::string& overshoot)
+  {
+    const Num low = num::fromString<Num>("100.00") + num::fromString<Num>(overshoot);
+    return f.header + f.row("20240102", "100.00", "101.00", "99.00", "100.50") +
+           f.row("20240103", "100.50", "101.00", num::toString(low), "100.00");
+  }
+
+  LoadedOhlcTimeSeries<Num> loadFormat(const FormatCase& f, const ScratchPalFile& file, const Num& tolerance)
+  {
+    return loadOhlcTimeSeriesAsGiven<Num>(f.format, file.path(), f.timeFrame, TradingVolume::SHARES,
+                                          kEquityTick, tolerance);
+  }
+}
+
+TEST_CASE("OHLC repair: every format repairs below a hundredth of a tick and rejects above it",
+          "[OhlcRepair]")
+{
+  const Num tolerance = ohlcRepairTolerance(kEquityTick);
+  for (const FormatCase& f : kFormats)
+    {
+      INFO("format: " << f.name);
+
+      ScratchPalFile repairable(formatFile(f, "0.00005"));
+      const auto loaded = loadFormat(f, repairable, tolerance);
+      REQUIRE(loaded.repairedBars == 1);
+      REQUIRE(loaded.series->getNumEntries() == 2);
+      const auto bar = loaded.series->getEntriesCopy().back();
+      REQUIRE(bar.getLowValue() == num::fromString<Num>("100.00"));
+      REQUIRE(bar.getCloseValue() == num::fromString<Num>("100.00"));
+      REQUIRE(bar.getHighValue() == num::fromString<Num>("101.00"));
+
+      ScratchPalFile atTolerance(formatFile(f, "0.0001"));
+      REQUIRE_THROWS_AS(loadFormat(f, atTolerance, tolerance), TimeSeriesEntryException);
+
+      ScratchPalFile oneTick(formatFile(f, "0.01"));
+      REQUIRE_THROWS_AS(loadFormat(f, oneTick, tolerance), TimeSeriesEntryException);
+    }
+}
+
+TEST_CASE("OHLC repair off: the error-checking readers still skip a broken bar, as before", "[OhlcRepair]")
+{
+  for (const FormatCase& f : kFormats)
+    {
+      INFO("format: " << f.name);
+      ScratchPalFile oneTick(formatFile(f, "0.01"));
+      if (f.errorChecking)
+        REQUIRE(loadFormat(f, oneTick, DecimalConstants<Num>::DecimalZero).series->getNumEntries() == 1);
+      else
+        REQUIRE_THROWS_AS(loadFormat(f, oneTick, DecimalConstants<Num>::DecimalZero), TimeSeriesEntryException);
+    }
 }
