@@ -75,7 +75,11 @@ hypothesis rather than an exact match, the match rate is stated.
 
 Plain text, no header, one bar per line: `YYYYMMDD,open,high,low,close`. PAL file names such as
 `DIA_IS.txt` are CSV despite the `.txt` extension. Prices are used exactly as given; do not round
-or clean them, because strict `>` comparisons are sensitive to equal values (Section 3.5).
+or clean them, because strict `>` comparisons are sensitive to equal values (Section 3.5). This
+holds for every price series the project loads, not only PAL's files: palsetup, palsearch and
+palvalidator read prices as given, and round only order prices (Section 5.11). The one exception
+is a bar whose OHLC order adjustment residue breaks by less than a hundredth of a tick, whose high
+and low are widened so the bar is valid.
 
 ### 3.2 Pattern grammar
 
@@ -387,9 +391,11 @@ the first measurements (834,540 and 631,218) predate both.
   under one second of CPU per side in C++ (measured, test 9: 0.30 s single-threaded and 0.034 s on 32
   threads with the 500-bar window, 0.35 s and 0.042 s with the whole history); scale linearly with templates and bars; parallel over
   templates via `libs/concurrency`.
-- **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons. Use the
-  project's `Decimal` type or `double` consistently; DIA showed no difference between float32 and
-  float64 for exits, but strict comparisons must use unmodified input values.
+- **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons, in the search
+  and in validation alike (Section 5.11: the data is never rounded at load; only order prices are
+  rounded to the tick). Use the project's `Decimal` type or `double` consistently; DIA showed no
+  difference between float32 and float64 for exits, but strict comparisons must use unmodified
+  input values.
 - **N4 Testability:** every rule in Section 3 has a unit test; the golden DIA fixtures run in CI.
 - **N5 No dependency on `libs/pasearchalgo`.**
 
@@ -580,6 +586,58 @@ Configuration options (F10):
 Defaults: **`full`** in production; **`bars: 500`** in PAL-compatible mode (acceptance tests 6 and 7).
 
 **Follow-on study (Section 8.7):** choose the production setting empirically by out-of-sample survival.
+
+### 5.11 Price loading and order rounding (owner decision, December 2026)
+
+Two different things were once both called rounding; they are now separate:
+
+- **Series loading.** palsetup (and `palsearch --setup`), palsearch and palvalidator read every
+  price **exactly as given**, whatever the symbol (`CsvReaderFactory::loadOhlcTimeSeriesAsGiven`).
+  `--symbol` only selects the security's attributes. Near-equal prices are **not** merged. The one
+  repair: a bar whose OHLC order is broken by less than **a hundredth of the security's tick**
+  (`ohlcRepairTolerance`, 1e-4 for equities) has its high and low widened to cover its open and
+  close; open and close are kept. A larger violation (a tick or more) is a data error
+  (`TimeSeriesEntryException`) in every format: PAL, WealthLab, CSI, CSI extended, TradeStation
+  and Pinnacle. (Without the repair, the error-checking CSI, TradeStation daily and Pinnacle
+  readers skip such a bar with a message, as before; palsetup, palsearch and palvalidator always
+  load with the repair.) The count is printed (`[Prices]`), written in the run summary
+  (`prices:`) and in the settings file (`data.ohlcRepairedBars`).
+- **Order rounding**, unchanged: targets and stops are rounded to the security's execution tick
+  (`--exit-prices tick`, `ExitPriceRounding`, the backtester's broker; Sections 8.6 and 8.12),
+  because real orders fill at real ticks.
+
+**History.** From 2026-05-12 to this decision, palsetup and palvalidator (and palsearch with
+`--symbol` or `--setup`) rounded the series at load by the symbol's attributes
+(`SplitAdjustedEquityRounding`: equities to 1/8 before 1997-06-01, 1/16 to 2001-04-08, then
+cents; futures to their tick). It was added because adjusted WealthData files can break the OHLC
+order by a few millionths, which the readers reject, and because the clean-start analysis was
+written for prices on a tick grid. But adjusted prices are not on the exchange grid (their grid is
+the tick times the adjustment factor), so rounding them merges prices that really differ.
+Setups made in that period hold rounded `<SYM>_IS.txt`/`<SYM>_ALL.txt` files until rerun.
+
+**Measurements behind the decision** (WealthData files, 2000–2026):
+
+| Measure | SPY | QQQ | DIA |
+|---|---|---|---|
+| OHLC order violations | 0 | 0 | 0 |
+| Price pairs within 10 bars closer than 1e-5 (noise) | 0 | 0 | 1 |
+| ... 1e-5 to 1e-3 (float32 or adjustment residue) | 13 | 37 | 4 |
+| Exact ties in the same pairs | 1,890 | 2,709 | 2,313 |
+| Clean start, rounded / as given | bar 5 / 5 | 5 / 5 | 5 / 5 |
+
+Real one-cent differences start around 0.008 (a cent times the adjustment factor). Of the 80
+WealthData/WealthLab files, only EWZ breaks the OHLC order: 261 of 6,460 bars, by at most 4.98e-5;
+260 need the repair at the project's 8 decimals (one is in order once read; `OhlcRepairTest`).
+
+On SPY's in-sample period of 2000-01-10 to 2017-02-13 (4,301 bars), rounding at load changed 902
+of 3.35 million price comparisons in 10-bar windows (717 in the 1/16 period), 900 of them into
+ties. The search of 2000-01-10 to 2020-12-31 (5,279 bars) with the same settings, rounded against
+as given: 21,363 patterns in common, of which 1,166 differ in Trades, win % or CL (win % by 3.8
+points on average, at most 12.6); 865 found only rounded, 819 only as given. Validation of the same 22,228 patterns (Unadjusted, same-day exits):
+rounded against as given differed no more than two rounded runs differ from each other (200 of
+the 203–204 permutation survivors shared either way, p-values within 0.008, none crossing 0.05;
+the same 13 final survivors with equal Trades, win % and CL; the meta-strategy's profit factor
+equal to 4 decimals). Setup targets and stops move slightly (SPY long stop 1.4400% → 1.4376%).
 
 ---
 
@@ -839,7 +897,8 @@ Decided (owner):
 - `BacktesterStrategy` exposes its policy choices. `ExitPriceRounding` uses those exposed choices and
   no longer names the policies itself.
 - `SecurityAttributesAwareRounding` (`RoundingPolicies.h`, data-file rounding) is left alone. Its
-  differences are deliberate: the 1% split-adjusted fallback, and always tick / 2.
+  differences are deliberate: the 1% split-adjusted fallback, and always tick / 2. (Since Section
+  5.11 no program rounds data files; the policy remains in the library.)
 - Before committing: the backtester unit tests, `BacktesterAgreementTest` and the full test-10 grid
   must all pass unchanged.
 
@@ -996,7 +1055,7 @@ designed or scheduled.
 
 ### 9.1 Step 9 design addendum (draft for review)
 
-**Structure.** palsetup's computing code (loading with symbol-aware rounding, the quantization-aware
+**Structure.** palsetup's computing code (loading (with symbol-aware rounding until Section 5.11), the quantization-aware
 clean start, the split, the bootstrapped target/stop, the thresholds, the output files) moves into a
 library (`libs/palsetup`, namespace `mkc_palsetup`). The `palsetup` command becomes a thin wrapper
 around it and keeps its options and outputs; a golden test checks its files are byte-identical before

@@ -7,7 +7,7 @@
 // command. See searchUsage() for the options.
 //
 // With --setup (DESIGN.md 9.1, step 9d) palsearch reads the whole data file and does what palsetup
-// does, through libs/palsetup: symbol-aware rounding, clean start, split (percentages or dates), and
+// does, through libs/palsetup: loading as given, clean start, split (percentages or dates), and
 // the bootstrapped target/stop and threshold. It then searches the in-sample bars (with their real
 // times, also intraday) and writes the files palvalidator reads, as palsetup + PAL would: palsetup's
 // validation files (config CSV, <SYM>_ALL.txt, ...), the settings file and <SYM>_IR.txt. Everything
@@ -47,9 +47,9 @@ namespace mkc_palsearch
     mkc_timeseries::CsvFileFormatType format = mkc_timeseries::CsvFileFormatType::PAL;
     mkc_timeseries::TimeFrame::Duration timeFrame = mkc_timeseries::TimeFrame::DAILY;
 
-    /// If set, prices are rounded as palsetup does for this symbol (SecurityAttributes); otherwise
-    /// they are used exactly as in the file. palsetup's in-sample file needs no symbol: it already
-    /// holds the prices PAL searched.
+    /// The security (--symbol; unset: the file name's leading letters). It selects only the
+    /// security's attributes: the tick for the OHLC repair and for --exit-prices tick. Prices are
+    /// always used as given (DESIGN.md 5.11).
     std::optional<std::string> symbol;
 
     /// In-sample period, inclusive; unset = the whole file.
@@ -121,8 +121,22 @@ namespace mkc_palsearch
    */
   mkc_palsetup::LocatedResource locateCatalog(const SearchCommand& command);
 
-  /// Loads the data source as a PriceMatrix (restricted to the in-sample period if one is given).
+  /// The in-sample prices, as given, and what the load repaired.
+  struct LoadedPrices
+  {
+    PriceMatrix prices;
+    std::size_t repairedBars = 0;          ///< bars whose OHLC order was repaired (whole file)
+    num::DefaultNumber repairTolerance;    ///< a hundredth of the security's tick
+  };
+
+  /// Loads the data source as given (no rounding), repairing only bars whose OHLC order is broken
+  /// by less than a hundredth of the security's tick (SecurityAttributes of the source's symbol,
+  /// else the default EquityTick); restricted to the in-sample period if one is given.
   /// @throws std::runtime_error if the file cannot be read or the period holds no bars
+  /// @throws mkc_timeseries::TimeSeriesEntryException for a bar broken by the tolerance or more
+  LoadedPrices loadPricesAsGiven(const DataSource& source);
+
+  /// loadPricesAsGiven(source).prices.
   PriceMatrix loadPrices(const DataSource& source);
 
   /// Runs the command: search, then write the exports and the summary. Returns the summary.

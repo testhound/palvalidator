@@ -233,14 +233,18 @@ namespace mkc_palsearch
       "                            its bars instead of giving times; for real intraday Index Dates read\n"
       "                            the source data and give the in-sample period with --from/--to\n"
       "  --from WHEN, --to WHEN    in-sample period, inclusive: YYYYMMDD or YYYYMMDDTHHMMSS\n"
-      "  --symbol SYM              round prices as palsetup does for SYM (not needed for <SYM>_IS.txt)\n"
+      "  --symbol SYM              the security, for its attributes only: the tick of --exit-prices\n"
+      "                            tick and of the OHLC repair (default: the file name's leading\n"
+      "                            letters; an unknown symbol uses the 0.01 equity tick). Prices are\n"
+      "                            always used as given; a bar whose OHLC order is broken by less than\n"
+      "                            a hundredth of the tick is repaired (high and low widened)\n"
       "  --name NAME               the File: name in the export (default: the data file's name)\n"
       "\n"
       "Setup (--setup: do what palsetup does, from the whole data file, through libs/palsetup):\n"
       "  --setup                   compute the in-sample period, target, stop and threshold from --data\n"
-      "                            (symbol-aware rounding, clean start, split, bootstrap); not with\n"
+      "                            (prices as given, clean start, split, bootstrap); not with\n"
       "                            --long/--short, their minimum profitability, --from or --to\n"
-      "  --symbol SYM              (with --setup: default the leading letters of the file name)\n"
+      "  --symbol SYM              with --setup: as above, and the setup's symbol\n"
       "  --intraday-minutes N      bar length; required for intraday data\n"
       "  --split IS,OOS,RES        percentage split of the bars after the clean start (default 60,40,0)\n"
       "  --is-end D                split by date: in-sample ends at the last bar on or before D\n"
@@ -665,26 +669,33 @@ namespace mkc_palsearch
     return c;
   }
 
-  PriceMatrix loadPrices(const DataSource& source)
+  LoadedPrices loadPricesAsGiven(const DataSource& source)
   {
     using namespace mkc_timeseries;
     if (!boost::filesystem::exists(source.path))
       throw std::runtime_error("data file " + source.path + " does not exist");
 
-    const num::DefaultNumber tick("0.01");   // used only by readers that need one; no rounding
-    std::shared_ptr<OHLCTimeSeries<num::DefaultNumber>> series =
-      source.symbol ? loadOhlcTimeSeriesForSymbol<num::DefaultNumber>(source.format, source.path, source.timeFrame,
-                                                                      TradingVolume::SHARES, tick, *source.symbol)
-                    : loadOhlcTimeSeries<num::DefaultNumber>(source.format, source.path, source.timeFrame,
-                                                             TradingVolume::SHARES, tick);
+    // The security's tick sets only the OHLC repair tolerance; prices are not rounded.
+    const std::string symbol = source.symbol.value_or(mkc_palsetup::defaultTickerForFile(source.path));
+    const num::DefaultNumber tick =
+      mkc_palsetup::securityTickFor(symbol).value_or(DecimalConstants<num::DefaultNumber>::EquityTick);
+    const num::DefaultNumber tolerance = ohlcRepairTolerance(tick);
+    const LoadedOhlcTimeSeries<num::DefaultNumber> loaded =
+      loadOhlcTimeSeriesAsGiven<num::DefaultNumber>(source.format, source.path, source.timeFrame,
+                                                    TradingVolume::SHARES, tick, tolerance);
 
-    PriceMatrix prices = PriceMatrix::fromTimeSeries(*series);
+    PriceMatrix prices = PriceMatrix::fromTimeSeries(*loaded.series);
     if (source.first || source.last)
       prices = prices.between(source.first.value_or(boost::posix_time::ptime(boost::posix_time::min_date_time)),
                               source.last.value_or(boost::posix_time::ptime(boost::posix_time::max_date_time)));
     if (prices.size() == 0)
       throw std::runtime_error("no bars in " + source.path + (source.first || source.last ? " in the period given" : ""));
-    return prices;
+    return LoadedPrices{std::move(prices), loaded.repairedBars, tolerance};
+  }
+
+  PriceMatrix loadPrices(const DataSource& source)
+  {
+    return loadPricesAsGiven(source).prices;
   }
 
   mkc_palsetup::LocatedResource locateCatalog(const SearchCommand& command)
@@ -718,9 +729,20 @@ namespace mkc_palsearch
     std::optional<mkc_palsetup::PreparedSetup> prepared;
     std::optional<mkc_palsetup::CombinedStatisticsResults> stats;
 
+    std::string pricesLine;
+    auto describePrices = [](std::size_t repaired, const num::DefaultNumber& tolerance) {
+      std::ostringstream line;
+      line << "prices: as given (not rounded); OHLC order repaired on " << repaired
+           << " bars (tolerance " << tolerance << ")";
+      return line.str();
+    };
     auto inSamplePrices = [&]() -> PriceMatrix {
       if (!command.setup)
-        return loadPrices(command.data);
+        {
+          LoadedPrices loaded = loadPricesAsGiven(command.data);
+          pricesLine = describePrices(loaded.repairedBars, loaded.repairTolerance);
+          return std::move(loaded.prices);
+        }
 
       // --setup: palsetup's computation through the library, then search the in-sample bars.
       const SetupSource& setup = *command.setup;
@@ -734,6 +756,7 @@ namespace mkc_palsearch
         config.shortSide = setupSide(shortStats.getProfitTargetValue(), shortStats.getStopValue(), setup.targetMultiple);
 
       const auto& p = *prepared;
+      pricesLine = describePrices(p.repairedBars, mkc_timeseries::ohlcRepairTolerance(p.config.getSecurityTick()));
       const bool intraday = p.dates.intraday;
       auto period = [&](const char* name, const mkc_palsetup::PeriodRange& r) {
         return std::string(name) + " " + (r.empty() ? std::string("none")
@@ -789,6 +812,7 @@ namespace mkc_palsearch
     summary.setupLines = setupLines;
     summary.summaryFile = summaryFile;
     summary.dataFile = command.data.path;
+    summary.pricesLine = pricesLine;
     summary.catalogFile = catalogFile.file.string();
     summary.catalogSource = catalogFile.source;
     summary.catalogHash = mkc_palsetup::fileContentHash(catalogFile.file);

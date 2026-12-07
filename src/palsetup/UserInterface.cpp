@@ -249,8 +249,7 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
         auto timeSeries = tsProcessor.loadTimeSeries(fileType,
         historicDataFileName,
         securityTick,
-        mkc_timeseries::TimeFrame::DAILY,   // default timeframe for preview
-        defaultTicker);
+        mkc_timeseries::TimeFrame::DAILY).series;   // default timeframe for preview
 
         if (timeSeries->getNumEntries() > 0) {
             auto firstDate = timeSeries->getFirstDate();

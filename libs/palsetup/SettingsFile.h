@@ -52,6 +52,9 @@ struct SetupRunRecord
     const TradeExitSettings* exits = nullptr;
     /// The validation files written, written as "validationFiles"; empty = no section.
     std::vector<ValidationFileRecord> validationFiles = {};
+    /// Bars whose OHLC order the load repaired (prices are otherwise as given; DESIGN.md 5.11),
+    /// written in "data" as "ohlcRepairedBars".
+    std::size_t repairedBars = 0;
 };
 
 /// The settings as JSON text (2-space indented, ends with a newline).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CleanStartSelection.h"
 #include "PalSetupTypes.h"
 #include "SplitDates.h"
 #include "TimeSeries.h"
@@ -77,7 +78,7 @@ public:
     void writeDetailsFile(const fs::path& outputPath,
                          const SetupConfiguration& config,
                          const StatisticsResults& stats,
-                         const CleanStartResult& cleanStart);
+                         const CleanStartSelection& selection);
     
     /**
      * @brief Write setup details file with separate long/short configuration and results
@@ -85,7 +86,7 @@ public:
     void writeSeparateDetailsFile(const fs::path& outputPath,
                                  const SetupConfiguration& config,
                                  const CombinedStatisticsResults& stats,
-                                 const CleanStartResult& cleanStart,
+                                 const CleanStartSelection& selection,
                                  const SplitTimeSeriesData& splitData,
                                  const BidAskSpreadAnalysis& spreadAnalysis);
 

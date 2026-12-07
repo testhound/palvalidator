@@ -12,7 +12,8 @@ mainly §9.1 (palsetup as a library), §9.2 (the settings file and palvalidator'
 
 palsetup prepares a market's data for pattern search and validation. From one data file it:
 
-1. loads the prices, rounded to the symbol's tick;
+1. loads the prices as given (not rounded), repairing only bars whose OHLC order is broken by
+   less than a hundredth of the tick;
 2. finds a *clean start*, the first bar from which the prices are on a realistic tick grid;
 3. splits the bars after the clean start into in-sample, out-of-sample and reserved periods
    (by percentages or by dates);
@@ -75,10 +76,12 @@ belongs to the executable). It links `backtesting`, `statistics` and `timeseries
 ### Loading and the clean start
 
 * **`TimeSeriesProcessor` (`TimeSeriesProcessor.h`)**: Loads the data file through
-  `CsvReaderFactory::loadOhlcTimeSeriesForSymbol`, which rounds by the symbol's security
-  attributes (a registered equity: split-adjusted equity rounding; a registered non-equity:
-  futures rounding; an unknown symbol: no rounding). It also validates the series and splits it
-  into the three periods.
+  `CsvReaderFactory::loadOhlcTimeSeriesAsGiven`: prices exactly as in the file, as palsearch and
+  palvalidator load them (DESIGN.md §5.11). A bar whose OHLC order is broken by less than a
+  hundredth of the tick (adjustment residue) has its high and low widened to cover its open and
+  close; the count is printed (`[Prices]`) and recorded in the settings file
+  (`data.ohlcRepairedBars`). A larger violation is an error. It also validates the series and
+  splits it into the three periods.
 * **`CleanStartSelection` (`CleanStartSelection.h`)**: `selectCleanStart()` takes the known tick
   from the configuration or else from `SecurityAttributes` (without one, the analyzer estimates
   it from the data), adjusts the analysis window to the timeframe, and runs the quantization
@@ -88,8 +91,8 @@ belongs to the executable). It links `backtesting`, `statistics` and `timeseries
   judged on windows of bars by five measures: tick relative to the median price, the share of
   moves below one tick, the number of distinct price levels, the share of zero-range bars
   (High = Low), and the share of low-volume bars. The measures count how often a problem occurs,
-  so an isolated quiet day does not move the start. It works best on prices already rounded to
-  the historical tick grid.
+  so an isolated quiet day does not move the start. The measures use the tick as their tolerance,
+  so the floating-point residue of adjusted prices is not counted as a price level.
 
 ### The split
 
@@ -148,7 +151,7 @@ A palsetup run (`src/palsetup/main.cpp`):
 
 1. **Request**: `UserInterface` asks for the file, format, symbol, timeframe, split and holding
    period (date-split options come from the command line) and builds a `SetupConfiguration`.
-2. **Prepare**: `prepareSetup()` loads the data with rounding, selects the clean start, plans and
+2. **Prepare**: `prepareSetup()` loads the data as given, selects the clean start, plans and
    makes the split. Errors in the split are reported here, before anything is written.
 3. **Directories**: `createOutputDirectories(prepared, ".", true)`.
 4. **Bootstrap**: `computeTargetsAndStops()`.

@@ -67,7 +67,7 @@ ones. Percentages are plain numbers: `--long 1.08,1.39` means a 1.08% target and
 | `--format NAME` | `pal` (default), `tradestation`, `csi`, `csi-extended`, `pinnacle`, `wealth-lab`. |
 | `--timeframe NAME` | `Daily` (default) or `Intraday`. |
 | `--intraday-minutes N` | Bar length in minutes; required for intraday data with `--setup`. |
-| `--symbol SYM` | The symbol, for its tick and price rounding. Default: the letters at the start of the file name (`QQQ_daily.txt` → `QQQ`). |
+| `--symbol SYM` | The security, for its attributes only: the tick of `--exit-prices tick` and of the OHLC repair. Default: the letters at the start of the file name (`QQQ_daily.txt` → `QQQ`); a symbol not in SecurityAttributes uses the 0.01 equity tick. Prices are always used as given; a bar whose OHLC order is broken by less than a hundredth of the tick is repaired (its high and low widened), and the summary reports how many. |
 
 ### Setup mode (`--setup`)
 

@@ -15,9 +15,9 @@ namespace mkc_palsetup
 namespace {
 
     // Shared error-handling for readFile() on a constructed reader.
-    // Used only by the legacy loadTimeSeries(reader) overload below; the new
-    // symbol-aware overload routes errors through its own try/catch directly
-    // around loadOhlcTimeSeriesForSymbol.
+    // Used only by the legacy loadTimeSeries(reader) overload below; the
+    // as-given overload routes errors through its own try/catch directly
+    // around loadOhlcTimeSeriesAsGiven.
     template <typename Reader>
     void readFileWithErrorHandling(Reader& reader) {
         try {
@@ -66,52 +66,25 @@ std::shared_ptr<OHLCTimeSeries<Num>> TimeSeriesProcessor::loadTimeSeries(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Symbol-aware load: delegates to CsvReaderFactory::loadOhlcTimeSeriesForSymbol,
-// which performs the SecurityAttributesFactory lookup and selects the rounding
-// policy based on the instrument's asset class:
-//
-//   - Registered equity     -> SplitAdjustedEquityRounding
-//   - Registered non-equity -> FuturesRounding
-//   - Not registered        -> NoRounding (raw prices preserved)
-//
-// This method wraps that call with diagnostic logging that names the policy
-// actually selected, plus the standard error-handling messages.
+// Load as given: prices exactly as in the file, no rounding (DESIGN.md 5.11).
+// Only bars whose OHLC order is broken by less than a hundredth of the tick
+// (adjustment residue) are repaired; the count is reported and recorded.
 // ─────────────────────────────────────────────────────────────────────────────
 
-std::shared_ptr<OHLCTimeSeries<Num>> TimeSeriesProcessor::loadTimeSeries(
+LoadedOhlcTimeSeries<Num> TimeSeriesProcessor::loadTimeSeries(
     int fileType,
     const std::string& fileName,
     const Num& tick,
-    TimeFrame::Duration timeFrame,
-    const std::string& tickerSymbol) {
+    TimeFrame::Duration timeFrame) {
 
-    // Diagnostic: announce which policy the factory will select. The factory
-    // repeats this lookup internally; the duplication is a std::map::find on
-    // a small registry and is well below the noise floor for a one-shot load.
-    auto& attrFactory = SecurityAttributesFactory<Num>::instance();
-    auto  attrsIt     = attrFactory.getSecurityAttributes(tickerSymbol);
-    if (attrsIt != attrFactory.endSecurityAttributes()) {
-        const auto& attrs = attrsIt->second;
-        if (attrs->isEquitySecurity()) {
-            *log_ << "[Rounding] Using SplitAdjustedEquityRounding for symbol '"
-                      << tickerSymbol << "' (equity, tick from SecurityAttributes: "
-                      << attrs->getTick() << ")" << std::endl;
-        } else {
-            *log_ << "[Rounding] Using FuturesRounding for symbol '"
-                      << tickerSymbol << "' (non-equity, tick from SecurityAttributes: "
-                      << attrs->getTick() << ")" << std::endl;
-        }
-    } else {
-        *log_ << "[Rounding] Symbol '" << tickerSymbol
-                  << "' not registered in SecurityAttributesFactory; "
-                  << "reading without rounding policy." << std::endl;
-    }
-
+    const Num tolerance = ohlcRepairTolerance(tick);
     try {
-        return loadOhlcTimeSeriesForSymbol<Num>(
+        LoadedOhlcTimeSeries<Num> loaded = loadOhlcTimeSeriesAsGiven<Num>(
             csvFileFormatFromInt(fileType),
-            fileName, timeFrame, TradingVolume::SHARES, tick,
-            tickerSymbol);
+            fileName, timeFrame, TradingVolume::SHARES, tick, tolerance);
+        *log_ << "[Prices] as given (not rounded); bars with OHLC order broken by less than "
+              << tolerance << " repaired: " << loaded.repairedBars << std::endl;
+        return loaded;
     }
     catch (const TimeSeriesException& e) {
         std::cerr << "ERROR: Data file contains duplicate timestamps." << std::endl;

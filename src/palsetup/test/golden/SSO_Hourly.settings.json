@@ -14,6 +14,9 @@
     "intradayMinutes": 60,
     "symbol": "SSO",
     "securityTick": "0.01000000",
+    "prices": "as given",
+    "ohlcRepairTolerance": "0.00010000",
+    "ohlcRepairedBars": 0,
     "bars": 249,
     "first": "20120402T090000",
     "last": "20120522T120000"
@@ -22,7 +25,7 @@
     "index": 70,
     "bar": "20120417T090000",
     "tick": 0.01,
-    "tickSource": "SecurityAttributes_or_CLI"
+    "tickSource": "SecurityAttributes"
   },
   "split": {
     "method": "percent",

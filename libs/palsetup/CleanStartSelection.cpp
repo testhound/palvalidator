@@ -3,6 +3,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "DecimalConstants.h"
 #include "QuantizationAnalyzer.h"
 #include "SecurityAttributesFactory.h"
 
@@ -15,20 +16,33 @@ CleanStartSelection selectCleanStart(const SetupConfiguration& config, const OHL
 {
     CleanStartSelection selection;
 
-    // Determine known tick (from CLI or SecurityAttributes)
+    // The symbol's tick, if it is in SecurityAttributes.
+    std::optional<Num> attributesTick;
+    try {
+      attributesTick = getSecurityAttributes<Num>(config.getTickerSymbol())->getTick();
+    } catch (const SecurityAttributesFactoryException&) {
+      // not registered
+    }
+
+    // Determine known tick (from the configuration or SecurityAttributes)
     if (config.getSecurityTick().getAsDouble() > 0)
       {
         selection.knownTick = config.getSecurityTick().getAsDouble();
+        if (attributesTick && *attributesTick == config.getSecurityTick())
+          selection.tickSource = "SecurityAttributes";
+        else if (!attributesTick && config.getSecurityTick() == DecimalConstants<Num>::EquityTick)
+          selection.tickSource = "DefaultEquityTick";
+        else
+          selection.tickSource = "Configured";
+      }
+    else if (attributesTick)
+      {
+        selection.knownTick = attributesTick->getAsDouble();
+        selection.tickSource = "SecurityAttributes";
       }
     else
       {
-        // Try SecurityAttributesFactory if not provided via CLI
-        try {
-          auto attrs = getSecurityAttributes<Num>(config.getTickerSymbol());
-          selection.knownTick = attrs->getTick().getAsDouble();
-        } catch (const SecurityAttributesFactoryException&) {
-          // attributes not found; will infer from data
-        }
+        selection.tickSource = "Inferred";   // the analysis infers the tick from the data
       }
 
     // Find clean start index using quantization analysis

@@ -45,8 +45,7 @@ namespace
     if (it == cache.end()) {
       TimeSeriesProcessor processor;
       auto series = processor.loadTimeSeries(config.getFileType(), config.getHistoricDataFileName(),
-                                             config.getSecurityTick(), config.getTimeFrame(),
-                                             config.getTickerSymbol());
+                                             config.getSecurityTick(), config.getTimeFrame()).series;
       const std::size_t clean = selectCleanStart(config, *series).cleanStart.getStartIndex();
       it = cache.emplace(config.getTickerSymbol(), Data{series, clean}).first;
     }

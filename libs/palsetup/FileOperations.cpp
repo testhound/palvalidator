@@ -123,7 +123,8 @@ void FileOperations::writeValidationFiles(const DirectoryPaths& paths,
 void FileOperations::writeDetailsFile(const fs::path& outputPath,
                                      const SetupConfiguration& config,
                                      const StatisticsResults& stats,
-                                     const CleanStartResult& cleanStart) {
+                                     const CleanStartSelection& selection) {
+    const CleanStartResult& cleanStart = selection.cleanStart;
     
     fs::path detailsFilePath = outputPath / (config.getTickerSymbol() + "_Palsetup_Details.txt");
     std::ofstream detailsFile(detailsFilePath);
@@ -148,7 +149,7 @@ void FileOperations::writeDetailsFile(const fs::path& outputPath,
         detailsFile << "InferredTick   = " << cleanStart.getTick() << "\n";
         detailsFile << "RelTick        = " << cleanStart.getRelTick() << "\n";
         detailsFile << "ZeroFrac       = " << cleanStart.getZeroFrac() << "\n";
-        detailsFile << "TickSource     = " << (config.getSecurityTick().getAsDouble() > 0 ? "SecurityAttributes_or_CLI" : "Inferred") << "\n";
+        detailsFile << "TickSource     = " << selection.tickSource << "\n";
     }
 
     detailsFile.close();
@@ -255,9 +256,10 @@ void FileOperations::writeSeparateTargetStopFiles(const std::vector<fs::path>& p
 void FileOperations::writeSeparateDetailsFile(const fs::path& outputPath,
                                              const SetupConfiguration& config,
                                              const CombinedStatisticsResults& stats,
-                                             const CleanStartResult& cleanStart,
+                                             const CleanStartSelection& selection,
                                              const SplitTimeSeriesData& splitData,
                                              const BidAskSpreadAnalysis& spreadAnalysis) {
+    const CleanStartResult& cleanStart = selection.cleanStart;
     
     fs::path detailsFilePath = outputPath / (config.getTickerSymbol() + "_Palsetup_Details.txt");
     std::ofstream detailsFile(detailsFilePath);
@@ -328,7 +330,7 @@ void FileOperations::writeSeparateDetailsFile(const fs::path& outputPath,
         detailsFile << "InferredTick   = " << cleanStart.getTick() << "\n";
         detailsFile << "RelTick        = " << cleanStart.getRelTick() << "\n";
         detailsFile << "ZeroFrac       = " << cleanStart.getZeroFrac() << "\n";
-        detailsFile << "TickSource     = " << (config.getSecurityTick().getAsDouble() > 0 ? "SecurityAttributes_or_CLI" : "Inferred") << "\n";
+        detailsFile << "TickSource     = " << selection.tickSource << "\n";
     }
     
     // Bid/Ask Spread Analysis - now using centralized analyzer

@@ -157,6 +157,10 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     }
     text(w, "symbol", config.getTickerSymbol());
     text(w, "securityTick", decimalText(config.getSecurityTick()));
+    text(w, "prices", "as given");
+    text(w, "ohlcRepairTolerance", decimalText(mkc_timeseries::ohlcRepairTolerance(config.getSecurityTick())));
+    key(w, "ohlcRepairedBars");
+    w.Uint64(run.repairedBars);
     periodFields(w, describePeriod(run.data), intraday);
     w.EndObject();
 
@@ -170,7 +174,7 @@ std::string setupSettingsJson(const SetupRunRecord& run)
                                        intraday));
     key(w, "tick");
     w.Double(clean.getTick());
-    text(w, "tickSource", run.cleanStart.knownTick ? "SecurityAttributes_or_CLI" : "Inferred");
+    text(w, "tickSource", run.cleanStart.tickSource);
     w.EndObject();
 
     // The split as asked for, then the periods it gave.
