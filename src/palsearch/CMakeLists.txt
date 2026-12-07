@@ -10,6 +10,9 @@ set(PALSEARCH_CATALOG_SOURCE "${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference
 configure_file("${PALSEARCH_CATALOG_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/pal_template_catalog.json" COPYONLY)
 install(TARGETS palsearch_cli DESTINATION bin)
 install(FILES "${PALSEARCH_CATALOG_SOURCE}" DESTINATION share/palvalidator)
+# palsearch_helper: runs palsearch --setup twice (same-day exits no and yes) into two output
+# directories; installed next to palsearch, as an executable.
+install(PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/palsearch_helper" DESTINATION bin)
 
 # The built binary finds the build-tree copy without --catalog or PALSEARCH_CATALOG, whatever the
 # working directory, and reports it with its fingerprint (DESIGN.md 9.3).
