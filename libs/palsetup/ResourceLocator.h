@@ -1,7 +1,8 @@
 #pragma once
 
-// ResourceLocator.h - finds an installed data file (DESIGN.md 9.3, step 9g): palsearch's template
-// catalog and palvalidator's permutation_test_policies.json.
+// ResourceLocator.h - finds an installed data file (DESIGN.md 9.3, step 9g), for example the
+// template catalog or permutation_test_policies.json. It has nothing to do with the setup itself;
+// it lives in this library because the programs that need it already link it.
 //
 // Order: the command-line option, then the environment variable, then the conventional places in
 // the order given (typically the working directory, the installed location
@@ -36,6 +37,8 @@ struct ResourcePlace
     std::optional<std::filesystem::path> oldNameFile = std::nullopt;
 };
 
+/// What to look for and where: the option and environment variable that can name the file, then
+/// the conventional places in order.
 struct ResourceRequest
 {
     std::string what;                         ///< e.g. "template catalog"
@@ -45,6 +48,7 @@ struct ResourceRequest
     std::vector<ResourcePlace> places;
 };
 
+/// The file found and where it came from (for the caller's report).
 struct LocatedResource
 {
     std::filesystem::path file;   ///< absolute, normalized
@@ -52,6 +56,7 @@ struct LocatedResource
     bool oldName = false;         ///< found under a place's old file name
 };
 
+/// The result of locateResource(): the file, if any, and every place looked.
 struct ResourceSearch
 {
     std::optional<LocatedResource> found;

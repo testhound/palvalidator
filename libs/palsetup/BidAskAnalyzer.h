@@ -9,7 +9,8 @@ namespace mkc_palsetup
 {
 
 /**
- * @brief Analyzes bid/ask spreads using multiple estimation methods
+ * @brief Estimates the bid/ask spread from OHLC prices, as a guide to trading costs, using
+ *        several estimation methods
  * 
  * This class centralizes the calculation of bid/ask spread estimates using:
  * - Corwin-Schultz high-low spread estimator (2-day pairs)

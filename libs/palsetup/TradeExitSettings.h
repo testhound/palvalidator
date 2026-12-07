@@ -17,8 +17,8 @@
 //
 // The struct's defaults (no, 8, 8) are palvalidator's, as in ExitRules.h.
 //
-// The names differ on purpose from the settings file's "holdingPeriod", which is palsetup's ROC
-// period for the target/stop bootstrap, not a time limit on trades.
+// The names differ on purpose from the settings file's "holdingPeriod", which is the ROC period of
+// the target/stop bootstrap, not a time limit on trades.
 
 #include <optional>
 #include <stdexcept>
@@ -29,6 +29,7 @@
 namespace mkc_palsetup
 {
 
+/// The "exits" section: same-day exits and the maximum holding period per side (see above).
 struct TradeExitSettings
 {
     bool sameDayExits = false;
@@ -53,7 +54,7 @@ struct TradeExitSettings
 
     /**
      * @brief The "exits" section of a settings file's root object; nothing if the file has none
-     *        (palsetup alone does not write it).
+     *        (it is written only when a search gives its exit rules).
      * @throws std::runtime_error if the section is malformed
      */
     static std::optional<TradeExitSettings> fromSettings(const rapidjson::Value& root)

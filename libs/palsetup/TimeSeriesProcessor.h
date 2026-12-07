@@ -11,7 +11,13 @@ namespace mkc_palsetup
 {
 
 /**
- * @brief Handles time series data processing including loading, splitting, and indicator calculations
+ * @brief Loads a data file as an OHLC series, splits it into the three periods, and computes the
+ *        in-sample indicator series in indicator mode.
+ *
+ * Loading goes through CsvReaderFactory with rounding chosen by the symbol's security attributes
+ * (a registered equity: split-adjusted equity rounding; a registered non-equity: futures
+ * rounding; an unknown symbol: none), so prices sit on the same tick grid the backtester trades on.
+ * Used through prepareSetup().
  */
 class TimeSeriesProcessor {
 public:

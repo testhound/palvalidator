@@ -11,7 +11,14 @@ namespace mkc_palsetup
 {
 
 /**
- * @brief Handles quantization-aware analysis and clean start detection for time series data
+ * @brief Finds the clean start of a series: the first bar from which prices are fine-grained and
+ *        the market traded normally (CleanStartResult), and estimates a series' effective tick.
+ *
+ * "Quantization" is prices sitting on a grid that is coarse relative to the price: a stock
+ * split-adjusted down to $0.50 still moves in whole cents, so most of its moves are 0 or 2%. Such
+ * data, and thinly traded early history, would distort patterns and statistics. The analysis
+ * slides a window over the series and measures five things (see findCleanStartIndex()). Used
+ * through selectCleanStart().
  */
 class QuantizationAnalyzer {
 public:

@@ -11,6 +11,7 @@
 namespace mkc_palsetup
 {
 
+/// One period of the split: its bar count and the date-times of its first and last bar.
 struct PeriodRange {
     std::size_t bars = 0;                    ///< 0 = empty period (first/last unset)
     boost::posix_time::ptime first, last;    ///< date-times of the first and last bar
@@ -18,6 +19,8 @@ struct PeriodRange {
     bool empty() const { return bars == 0; }
 };
 
+/// The three periods as they came out (describeSplit()): what the config CSV, the details file
+/// and the settings file report.
 struct SplitDates {
     PeriodRange inSample;
     PeriodRange outOfSample;

@@ -1,10 +1,18 @@
 #pragma once
 
-// SetupPipeline.h - palsetup's computation without prompts or output (DESIGN.md 9.1, step 9d):
-// load the data with symbol-aware rounding, find the clean start, plan and make the split, and
-// bootstrap the target/stop. palsetup asks its questions and then calls this; palsearch calls it
-// from its command line. Nothing here reads standard input; progress messages (the [Rounding] line)
-// go to the stream given.
+// SetupPipeline.h - the library's entry point (DESIGN.md 9.1, step 9d): a setup run as a few
+// function calls, in this order:
+//
+//   prepareSetup()            load the data with symbol-aware rounding, find the clean start, plan
+//                             and make the split;
+//   computeTargetsAndStops()  bootstrap each side's target and stop from the in-sample period;
+//   createOutputDirectories() make the output tree;
+//   writeValidationOutputs()  write the validation files, the details file and the settings file.
+//
+// A caller supplies a SetupConfiguration and adds whatever is its own: an interactive program asks
+// its questions first, a search writes its pattern file before the last step and passes its own
+// settings to it. Nothing here reads standard input; progress messages (the [Rounding] line) go
+// to the stream given.
 
 #include "CleanStartSelection.h"
 #include "PalSetupTypes.h"
@@ -21,7 +29,11 @@
 namespace mkc_palsetup
 {
 
-/// Everything up to (not including) the target/stop bootstrap.
+/**
+ * @brief The prepared data of a setup run: everything up to (not including) the target/stop
+ *        bootstrap. The in-sample period is split.getInSample(); the other steps take the whole
+ *        record.
+ */
 struct PreparedSetup
 {
     SetupConfiguration config;   ///< as given; for a date split the percentages are the shares the dates gave
@@ -43,7 +55,8 @@ PreparedSetup prepareSetup(const SetupConfiguration& config, std::ostream& log);
 /// The bootstrapped long and short target/stop of the in-sample period.
 CombinedStatisticsResults computeTargetsAndStops(const PreparedSetup& setup);
 
-/// palsetup's directory tree under `root` (DirectoryManager); PAL_Files only with `palFiles`.
+/// The output tree under `root` (DirectoryManager); PAL_Files (PAL's input files) only with
+/// `palFiles`.
 DirectoryPaths createOutputDirectories(const PreparedSetup& setup, const std::filesystem::path& root,
                                        bool palFiles);
 
@@ -55,7 +68,7 @@ struct ValidationOutputs
 };
 
 /**
- * @brief Writes palsetup's validation files with its writers: in each Risk_Reward_* directory
+ * @brief Writes the validation files: in each Risk_Reward_* directory
  *        <SYM>_ALL.txt and <SYM>_config.csv, then <SYM>_OOS.txt, <SYM>_reserved.txt (if any),
  *        <SYM>_Palsetup_Details.txt and the settings file (default <SYM>_settings.json in
  *        Validation_Files). The bid/ask diagnostics go to `log`. The settings file records each
@@ -71,7 +84,8 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
                                          const TradeExitSettings* exits = nullptr,
                                          const std::optional<std::filesystem::path>& irFile = std::nullopt);
 
-/// palsetup's default ticker for a data file: the leading letters of its name (QQQ_daily.txt -> QQQ).
+/// The conventional ticker for a data file: the leading letters of its name, upper-cased
+/// (QQQ_daily.txt -> QQQ). Callers use it as the default symbol.
 std::string defaultTickerForFile(const std::string& fileName);
 
 /// The tick SecurityAttributes gives the symbol, if it knows it.

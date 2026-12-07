@@ -1,8 +1,8 @@
 #pragma once
 
-// The settings file (DESIGN.md 9.1, step 9b): <SYM>_settings.json, a record of everything a run used,
-// written next to palsetup's details file. palvalidator still reads its config CSV; both are written
-// from the same SplitDates.
+// The settings file (DESIGN.md 9.1, step 9b): <SYM>_settings.json, a record of everything a setup run
+// used, written next to the details file. palvalidator reads it in settings mode (and the config CSV
+// in its legacy mode); both are written from the same SplitDates, so their dates agree.
 
 #include "CleanStartSelection.h"
 #include "PalSetupTypes.h"
@@ -21,7 +21,7 @@ namespace mkc_palsetup
 constexpr int kSettingsFileVersion = 1;
 
 /// One target multiple's validation directory, as recorded in "validationFiles" (DESIGN.md 9.2):
-/// what palvalidator's settings mode loads, without rebuilding palsetup's naming conventions.
+/// what palvalidator's settings mode loads, without rebuilding the directory naming conventions.
 struct ValidationFileRecord
 {
     std::string multiple;          ///< "0.5", "1.0" or "2.0"
@@ -29,12 +29,16 @@ struct ValidationFileRecord
     std::string configFile;        ///< file names within `directory`
     std::string dataFile;
     std::string dataContentHash;   ///< FNV-1a 64 of dataFile (fileContentHash)
-    std::string irFile;            ///< empty: none written (palsetup alone, or another multiple)
+    std::string irFile;            ///< empty: no pattern file in this directory
 };
 
+/**
+ * @brief Everything the settings file records about one run, gathered by the caller (usually
+ *        writeValidationOutputs()). The references must stay valid while it is used.
+ */
 struct SetupRunRecord
 {
-    std::string program;                                  ///< e.g. "palsetup"
+    std::string program;                                  ///< the program writing the file, e.g. "palsearch"
     const SetupConfiguration& config;
     const mkc_timeseries::OHLCTimeSeries<Num>& data;      ///< the whole series as loaded
     const CleanStartSelection& cleanStart;
@@ -43,8 +47,8 @@ struct SetupRunRecord
     const SplitPlan& plan;
     /// A search's own settings (catalog, search parameters), written as "search"; nullptr = none.
     const rapidjson::Value* search = nullptr;
-    /// The trade exits the search used and palvalidator is to use, written as "exits";
-    /// nullptr = none (palsetup alone).
+    /// The exit rules a search used, written as "exits" (palvalidator shows them for
+    /// reference); nullptr = none.
     const TradeExitSettings* exits = nullptr;
     /// The validation files written, written as "validationFiles"; empty = no section.
     std::vector<ValidationFileRecord> validationFiles = {};
@@ -67,7 +71,7 @@ void writeSetupSettingsFileAs(const std::filesystem::path& file, const SetupRunR
 /// @throws std::runtime_error if the file cannot be read
 std::string fileContentHash(const std::filesystem::path& file);
 
-/// A decimal value as palsetup prints it (the text of the .TRS files and the details file).
+/// A decimal value as the outputs print it (the text of the .TRS files and the details file).
 std::string decimalText(const Num& value);
 
 } // namespace mkc_palsetup

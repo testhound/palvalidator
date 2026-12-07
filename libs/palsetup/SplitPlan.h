@@ -18,7 +18,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-/// Bar indices into the whole series; each period is [first, end).
+/**
+ * @brief Where each period of the split starts and ends, as bar indices into the whole series
+ *        (each period is [first, end)), with the warnings the split gave. Made by planSplit(); the
+ *        split itself, the summary and the settings file all follow this one plan.
+ */
 struct SplitPlan
 {
     std::size_t inSampleFirst = 0;
@@ -42,7 +46,7 @@ SplitBound parseSplitBound(const std::string& text, const std::string& option);
  * @brief Plans the split of `series` from `cleanStartIndex`, per the configuration's
  *        SplitSpecification (the configuration's own percentages are only what gets printed).
  *
- * Percent split (no in-sample end): as palsetup always did, of the bars from the in-sample start
+ * Percent split (no in-sample end): of the bars from the in-sample start
  * (the clean start unless --is-start is given): in-sample and reserved sizes are floored, the
  * out-of-sample period gets the rest.
  *

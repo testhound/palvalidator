@@ -12,7 +12,15 @@ namespace mkc_palsetup
 namespace fs = std::filesystem;
 
 /**
- * @brief Handles all file I/O operations including configuration files, data files, and reports
+ * @brief Writes the output files, each in the format its reader expects:
+ *        - for PAL: the target/stop files (<SYM>_{0_5,1_0,2_0}_{LONG,SHORT}.TRS) and the in-sample
+ *          data (<SYM>_IS.txt) in each PAL_Files/pal_N directory;
+ *        - for palvalidator: the config CSV, the data files (<SYM>_ALL.txt, <SYM>_OOS.txt,
+ *          <SYM>_reserved.txt);
+ *        - for people: the details file (<SYM>_Palsetup_Details.txt; the name is a file-format
+ *          convention kept for existing users).
+ *        writeValidationOutputs() calls the validation writers; a caller that runs PAL writes the
+ *        PAL files itself.
  */
 class FileOperations {
 public:

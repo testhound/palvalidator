@@ -10,7 +10,10 @@ namespace mkc_palsetup
 namespace fs = std::filesystem;
 
 /**
- * @brief Manages creation and organization of output directory structures
+ * @brief Creates the output tree: <SYM>_Validation/<timeframe>/Roc<N>/ with Validation_Files and
+ *        its Risk_Reward_0_5, _1_1 and _2_1 directories (one per target multiple), and optionally
+ *        PAL_Files/pal_1 .. pal_8 for PAL's input files. The layout is what palvalidator expects;
+ *        README.md shows it. Used through createOutputDirectories().
  */
 class DirectoryManager {
 public:

@@ -7,7 +7,18 @@ namespace mkc_palsetup
 {
 
 /**
- * @brief Handles statistical calculations for stop/target values and performance metrics
+ * @brief Computes each side's profit target and stop from the in-sample returns.
+ *
+ * Patterns are searched with one target and one stop per side, so they must suit the market:
+ * too small and noise decides every trade, too large and few trades resolve. They come from the
+ * distribution of the N-bar rate of change (ROC, N = the holding period) of the in-sample closes.
+ * The upside width (q90 - q50) and downside width (q50 - q10) of that distribution are
+ * bootstrapped (BootStrapIndicators.h in libs/timeseries: stationary block bootstrap, BCa
+ * intervals); for a long, the target is the lower bound of the upside width and the stop the upper
+ * bound of the downside width, and a short mirrors that. The bootstrap is seeded from the data,
+ * so the same in-sample period always gives the same values.
+ *
+ * Values are percentages of the entry price. Used through computeTargetsAndStops().
  */
 class StatisticsCalculator {
 public:

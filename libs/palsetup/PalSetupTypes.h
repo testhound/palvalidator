@@ -96,7 +96,13 @@ private:
 };
 
 /**
- * @brief Result of clean start index detection
+ * @brief Where the usable data starts (the *clean start*) and the measurements that decided it.
+ *
+ * Early history is often unusable for pattern work: split-adjusted prices of a stock that once
+ * traded near $1 sit on a grid that is coarse relative to the price, or the market traded thinly.
+ * QuantizationAnalyzer finds the first bar from which the data is fine; getStartIndex() is that
+ * bar's index in the whole series, and the split starts there. isFound() is false if no such bar
+ * exists (selectCleanStart() then throws). getTick() is the tick the analysis used.
  */
 class CleanStartResult {
 public:
@@ -135,7 +141,8 @@ private:
 };
 
 /**
- * @brief Window parameters for analysis
+ * @brief The sizes of the clean-start analysis window: bars per window and the buffer of extra
+ *        bars the start is moved past (QuantizationAnalyzer::determineWindowParameters).
  */
 class WindowParameters {
 public:
@@ -152,7 +159,8 @@ private:
 };
 
 /**
- * @brief A split date from the command line: YYYYMMDD, or YYYYMMDDTHHMMSS (intraday only).
+ * @brief One boundary of a date split, as the user gave it: YYYYMMDD, or YYYYMMDDTHHMMSS (intraday
+ *        data only). Made by parseSplitBound(); planSplit() snaps it to a bar.
  */
 struct SplitBound {
     std::string text;                      ///< as given
@@ -161,12 +169,17 @@ struct SplitBound {
 };
 
 /**
- * @brief The split request: how the bars after the clean start are split (DESIGN.md 9.1, steps 9c, 9d).
- *        Complete without any prompt, for either method.
+ * @brief The split request: how the bars after the clean start are divided into the in-sample,
+ *        out-of-sample and reserved periods (DESIGN.md 9.1, steps 9c, 9d).
  *
- * Without inSampleEnd the split is by percentage (palsetup's behaviour), from inSampleStart if
- * given. With inSampleEnd it is by date; with outOfSampleEnd everything after it is the reserve,
- * otherwise reservedPercent applies.
+ * The three periods are the backbone of the method: patterns are searched for on the in-sample
+ * period only, validated on the out-of-sample period, and the reserved period is kept untouched
+ * for a final check later.
+ *
+ * Without inSampleEnd the split is by percentage (the default, 60 / 40 / 0), from inSampleStart if
+ * given. With inSampleEnd it is by date; with outOfSampleEnd everything after it is reserved,
+ * otherwise reservedPercent applies. The request is complete in itself: nothing is asked
+ * interactively. validate() checks it before any data is read; planSplit() turns it into bars.
  */
 struct SplitSpecification {
     double inSamplePercent = 60.0;               ///< percent split only
@@ -194,7 +207,23 @@ struct SplitSpecification {
 };
 
 /**
- * @brief Complete setup configuration
+ * @brief Everything a setup run needs to know: the request the whole library works from.
+ *
+ * - The data: file name, file type (an int of mkc_timeseries::CsvFileFormat), symbol, timeframe
+ *   (as a Duration and as its name: "Daily", "Weekly", "Monthly" or "Intraday"), bar length for
+ *   intraday data, and the security tick (0 = take it from SecurityAttributes or the data).
+ * - The split: getSplitSpecification(). The three percentages passed to the constructor make the
+ *   default percent split; for a date split setSplitSpecification() replaces it, and
+ *   setSplitPercents() records the shares the dates gave (they are what the details file prints).
+ * - holdingPeriod: the ROC period, in bars, of the returns the target and stop are bootstrapped
+ *   from (Roc<N> in the output tree). It is not a limit on how long trades are held.
+ * - indicatorMode / selectedIndicator ("IBS"): PAL's input files carry an indicator instead of
+ *   prices.
+ * - statsOnlyMode: a caller's option (compute and print the statistics, write nothing); the
+ *   library itself does not read it.
+ *
+ * A caller builds it from its own inputs (questions, command-line options) and passes it to
+ * prepareSetup(); nothing in the library asks for anything.
  */
 class SetupConfiguration {
 public:
@@ -272,7 +301,8 @@ private:
 };
 
 /**
- * @brief Container for split time series data
+ * @brief The three periods of the split as separate time series, plus the in-sample indicator
+ *        series in indicator mode. Made by TimeSeriesProcessor::splitTimeSeries() from a SplitPlan.
  */
 class SplitTimeSeriesData {
 public:
@@ -303,7 +333,10 @@ private:
 };
 
 /**
- * @brief Directory paths for output structure
+ * @brief The paths of the output tree DirectoryManager created (README.md shows the layout):
+ *        the <SYM>_Validation base, the timeframe and Roc<N> directories, PAL_Files and its pal_N
+ *        subdirectories (empty when not created), Validation_Files and its three Risk_Reward_*
+ *        directories (target multiples 0.5, 1.0 and 2.0, in that order).
  */
 class DirectoryPaths {
 public:
@@ -342,7 +375,9 @@ private:
 };
 
 /**
- * @brief Statistical calculation results
+ * @brief A single target and stop for both sides, with descriptive statistics of the ROC series
+ *        (StatisticsCalculator::calculateRobustStopAndTarget). The separate long and short values
+ *        (CombinedStatisticsResults) are what the outputs use.
  */
 class StatisticsResults {
 public:
@@ -389,7 +424,14 @@ struct BootstrapRecord {
 };
 
 /**
- * @brief Statistical results for long position calculations
+ * @brief The long side's profit target and stop, in percent of the entry price, and the
+ *        statistics of the ROC series they came from.
+ *
+ * The target is the lower bound of the bootstrapped upside width of the in-sample ROC
+ * distribution (q90 - q50), the stop the upper bound of the downside width (q50 - q10): a
+ * conservative target and a generous stop. The partition statistics (median, Qn, skew and count
+ * of the positive and negative returns) are reported in the details file. getBootstrap() records
+ * the block length and seed used.
  */
 class LongStatisticsResults {
 public:
@@ -439,7 +481,8 @@ private:
 };
 
 /**
- * @brief Statistical results for short position calculations
+ * @brief The short side's profit target and stop, in percent of the entry price: the long side's
+ *        method mirrored (the target from the downside width, the stop from the upside width).
  */
 class ShortStatisticsResults {
 public:
@@ -489,7 +532,8 @@ private:
 };
 
 /**
- * @brief Combined statistical results for both long and short positions
+ * @brief The long and short targets and stops: what computeTargetsAndStops() returns and every
+ *        writer (the .TRS files, the details file, the settings file) reads.
  */
 class CombinedStatisticsResults {
 public:
@@ -508,7 +552,9 @@ private:
 };
 
 /**
- * @brief Results from a single bid/ask spread estimation method
+ * @brief The spreads one estimator found on a series: mean, median and robust Qn (stored as
+ *        proportions of price; the get...Percent() functions give percent), and how many values
+ *        they came from.
  */
 struct SpreadEstimationResults
 {
@@ -547,7 +593,8 @@ struct SpreadEstimationResults
 };
 
 /**
- * @brief Complete bid/ask spread analysis results
+ * @brief BidAskAnalyzer's result: both estimators' spreads on the out-of-sample period, written to
+ *        the details file as an estimate of trading costs.
  */
 struct BidAskSpreadAnalysis
 {
