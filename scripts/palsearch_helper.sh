@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #
 # palsearch_helper.sh - run palsearch --setup on one data file, with PAL's search
-# exit rules (palsearch's defaults), into one output directory:
+# exit rules (palsearch's defaults), into a new output directory named for the
+# local time the script starts (as PalValidator names its result files):
 #
-#     <SYMBOL>_Validation/
+#     <SYMBOL>_Search_<Mon>_<DD>_<YYYY>_<HHMM>/   e.g. QQQ_Search_Dec_06_2026_2316/
+#         <SYMBOL>_Validation/<timeframe>/Roc<N>/Validation_Files/...
 #
 # Usage:
 #     palsearch_helper.sh [--force] DATA_FILE [-- extra palsearch options...]
@@ -14,7 +16,8 @@
 #
 # The validation exit rules are chosen when PalValidator runs, which asks for them.
 #
-#   --force   replace an existing output directory instead of stopping
+#   --force   replace the output directory if it already exists (only when two
+#             runs start in the same minute) instead of stopping
 #
 # Environment:
 #   PALSEARCH   the palsearch executable to run (default: palsearch on PATH)
@@ -25,9 +28,11 @@ PROG=$(basename "$0")
 FORMATS="pal tradestation csi csi-extended pinnacle wealth-lab"
 DEFAULT_FORMAT="wealth-lab"
 PALSEARCH_BIN="${PALSEARCH:-palsearch}"
+# The local time the script starts, in PalValidator's file-name format (%b_%d_%Y_%H%M, C locale).
+START_STAMP=$(LC_ALL=C date +%b_%d_%Y_%H%M)
 
 usage() {
-    sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -112,13 +117,14 @@ else
     split_opts+=(--reserve 0)
 fi
 
-outdir="${symbol}_Validation"
+outdir="${symbol}_Search_${START_STAMP}"
 
 # No --same-day-exits or --max-hold: palsearch searches with PAL's exit rules by default.
 CMD=("$PALSEARCH_BIN" --setup --data "$data_file" --format "$format" --symbol "$symbol"
      "${split_opts[@]}" --output-dir "$outdir"
      ${extra[@]+"${extra[@]}"})
 
+# Each run gets a new directory; this only catches two runs started in the same minute.
 if [[ -e "$outdir" ]]; then
     if (( force )); then
         echo "Replacing existing directory $outdir (--force)."
@@ -128,6 +134,7 @@ if [[ -e "$outdir" ]]; then
 fi
 
 echo
+echo "Output directory: $outdir"
 echo "The palsearch run:"
 printf '  '; printf '%q ' "${CMD[@]}"; echo
 echo
