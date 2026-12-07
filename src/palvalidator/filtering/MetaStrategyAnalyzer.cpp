@@ -169,7 +169,8 @@ namespace palvalidator
 						   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 						   const DateRange& inSampleDates,
 						   bool sameDayExits,
-						   const StrategyOptions& metaStrategyOptions)
+						   const StrategyOptions& metaStrategyOptions,
+						   mkc_timeseries::SyntheticNullModel nullModel)
     {
       // CRITICAL VALIDATION: Ensure oosBacktestingDates occur after inSampleDates
       // This is a fundamental requirement for proper out-of-sample validation
@@ -225,7 +226,7 @@ namespace palvalidator
  
       analyzeMetaStrategyUnified(survivingStrategies, baseSecurity, oosBacktestingDates,
 				 timeFrame, outputStream, validationMethod, oosSpreadStats,
-				 inSampleDates, sameDayExits, metaStrategyOptions);
+				 inSampleDates, sameDayExits, metaStrategyOptions, nullModel);
     }
 
 
@@ -255,7 +256,8 @@ namespace palvalidator
 							  std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 							  const DateRange& inSampleDates,
 							  bool sameDayExits,
-							  const StrategyOptions& metaStrategyOptions)
+							  const StrategyOptions& metaStrategyOptions,
+							  mkc_timeseries::SyntheticNullModel nullModel)
     {
       if (survivingStrategies.empty())
 	{
@@ -301,7 +303,7 @@ namespace palvalidator
 	  // 2) Persist reports (unchanged)
 	  const std::string performanceFileName =
             palvalidator::utils::createUnifiedMetaStrategyPerformanceFileName(
-									      baseSecurity->getSymbol(), validationMethod, sameDayExits);
+									      baseSecurity->getSymbol(), validationMethod, sameDayExits, nullModel);
  
 	  writeComprehensivePerformanceReport(allResults, performanceFileName, outputStream);
 	  outputPyramidComparison(allResults, baseSecurity, outputStream);

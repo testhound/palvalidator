@@ -4,6 +4,7 @@
 #include "PolicyRegistry.h"
 #include "ValidationInterface.h"
 #include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
+#include "SyntheticNullModel.h"   // mkc_timeseries::SyntheticNullModel
 #include <memory>
 #include <functional>
 #include <stdexcept>
@@ -97,7 +98,8 @@ public:
         const std::string& policyName,
         unsigned long permutations,
         bool sameDayExits = false,
-        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions);
+        const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions,
+        mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
     
     /**
      * @brief Register a policy for Masters validation
@@ -153,9 +155,11 @@ public:
     static void registerUnadjustedPolicy(const std::string& policyName) {
         unadjustedFactories_[policyName] = [](unsigned long permutations,
                                               bool sameDayExits,
-                                              const mkc_timeseries::StrategyOptions& strategyOptions)
+                                              const mkc_timeseries::StrategyOptions& strategyOptions,
+                                              mkc_timeseries::SyntheticNullModel nullModel)
             -> std::unique_ptr<ValidationInterface> {
-            return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits, strategyOptions);
+            return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits, strategyOptions,
+                                                                 nullModel);
         };
     }
     
@@ -224,7 +228,8 @@ private:
     using UnadjustedFactoryFunction = std::function<
         std::unique_ptr<ValidationInterface>(unsigned long,
                                              bool,
-                                             const mkc_timeseries::StrategyOptions&)>;
+                                             const mkc_timeseries::StrategyOptions&,
+                                             mkc_timeseries::SyntheticNullModel)>;
     
     // Static factory registries for each validation method
     static std::unordered_map<std::string, MastersFactoryFunction> mastersFactories_;
@@ -247,7 +252,8 @@ private:
     static std::unique_ptr<ValidationInterface> createUnadjustedValidationWrapper(
         unsigned long permutations,
         bool sameDayExits,
-        const mkc_timeseries::StrategyOptions& strategyOptions);
+        const mkc_timeseries::StrategyOptions& strategyOptions,
+        mkc_timeseries::SyntheticNullModel nullModel);
 };
 
 /**

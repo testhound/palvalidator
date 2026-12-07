@@ -50,61 +50,67 @@ TeeStream::TeeStream(std::ostream& streamA, std::ostream& streamB)
 
 std::string createBootstrapFileName(const std::string& securitySymbol,
                                    ValidationMethod method,
-                                   bool sameDayExits)
+                                   bool sameDayExits,
+                                   mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_Bootstrap_Results_" + getCurrentTimestamp() + ".txt";
 }
 
 std::string createSurvivingPatternsFileName(const std::string& securitySymbol,
                                            ValidationMethod method,
-                                           bool sameDayExits)
+                                           bool sameDayExits,
+                                           mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_SurvivingPatterns_" + getCurrentTimestamp() + ".txt";
 }
 
 std::string createDetailedSurvivingPatternsFileName(const std::string& securitySymbol,
                                                    ValidationMethod method,
-                                                   bool sameDayExits)
+                                                   bool sameDayExits,
+                                                   mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_Detailed_SurvivingPatterns_" + getCurrentTimestamp() + ".txt";
 }
 
 std::string createDetailedRejectedPatternsFileName(const std::string& securitySymbol,
                                                    ValidationMethod method,
-                                                   bool sameDayExits)
+                                                   bool sameDayExits,
+                                                   mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_Detailed_RejectedPatterns_" + getCurrentTimestamp() + ".txt";
 }
 
 std::string createPermutationTestSurvivorsFileName(const std::string& securitySymbol,
                                                  ValidationMethod method,
-                                                 bool sameDayExits)
+                                                 bool sameDayExits,
+                                                 mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_PermutationTestSurvivors_" + getCurrentTimestamp() + ".txt";
 }
 
 std::string createUnifiedMetaStrategyPerformanceFileName(const std::string& securitySymbol,
                                                         ValidationMethod method,
-                                                        bool sameDayExits)
+                                                        bool sameDayExits,
+                                                        mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits);
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
     std::filesystem::create_directories(methodDir);
-    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits)
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
         + "_UnifiedMetaStrategy_Performance_" + getCurrentTimestamp() + ".txt";
 }
 

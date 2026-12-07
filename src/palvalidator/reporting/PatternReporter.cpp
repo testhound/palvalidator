@@ -21,9 +21,11 @@ void PatternReporter::writeSurvivingPatterns(
     const std::vector<std::shared_ptr<PalStrategy<Num>>>& strategies,
     const std::string& securitySymbol,
     ValidationMethod method,
-    bool sameDayExits)
+    bool sameDayExits,
+    mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string filename = palvalidator::utils::createSurvivingPatternsFileName(securitySymbol, method, sameDayExits);
+    std::string filename =
+        palvalidator::utils::createSurvivingPatternsFileName(securitySymbol, method, sameDayExits, nullModel);
     std::ofstream survivingPatternsFile(filename);
     
     for (const auto& strategy : strategies)
@@ -44,7 +46,7 @@ void PatternReporter::writeDetailedSurvivingPatterns(
     const std::string& exitRules)
 {
     std::string filename = palvalidator::utils::createDetailedSurvivingPatternsFileName(
-        baseSecurity->getSymbol(), method, sameDayExits);
+        baseSecurity->getSymbol(), method, sameDayExits, params.nullModel);
     std::ofstream survivingPatternsFile(filename);
     
     writeValidationSummary(survivingPatternsFile, baseSecurity, method, policyName, 
@@ -82,9 +84,11 @@ void PatternReporter::writeRejectedPatterns(
     const Num& pValueThreshold,
     std::shared_ptr<Security<Num>> baseSecurity,
     const std::vector<std::shared_ptr<PalStrategy<Num>>>& performanceFilteredStrategies,
-    bool sameDayExits)
+    bool sameDayExits,
+    mkc_timeseries::SyntheticNullModel nullModel)
 {
-    std::string filename = palvalidator::utils::createDetailedRejectedPatternsFileName(securitySymbol, method, sameDayExits);
+    std::string filename =
+        palvalidator::utils::createDetailedRejectedPatternsFileName(securitySymbol, method, sameDayExits, nullModel);
     std::ofstream rejectedPatternsFile(filename);
     
     // Get all strategies and identify rejected ones with their p-values
@@ -185,6 +189,11 @@ void PatternReporter::writeValidationSummary(
     file << "Out-of-Sample Range: " << backtestingDates.getFirstDateTime()
          << " to " << backtestingDates.getLastDateTime() << std::endl;
     file << "Number of Permutations: " << params.permutations << std::endl;
+    if (params.pipelineMode != palvalidator::utils::PipelineMode::BootstrapOnly)
+    {
+        file << "Synthetic Null Model: " << palvalidator::utils::describeNullModel(method, params.nullModel)
+             << std::endl;
+    }
     file << "P-Value Threshold: " << params.pValueThreshold << std::endl;
     if (method == ValidationMethod::BenjaminiHochberg)
     {

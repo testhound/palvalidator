@@ -23,7 +23,20 @@ std::string getValidationMethodString(ValidationMethod method)
     }
 }
 
-std::string getValidationMethodDirectoryName(ValidationMethod method, bool sameDayExits)
+std::string describeNullModel(ValidationMethod method, mkc_timeseries::SyntheticNullModel unadjustedModel)
+{
+    using mkc_timeseries::SyntheticNullModel;
+    const SyntheticNullModel model =
+        method == ValidationMethod::Unadjusted ? unadjustedModel : SyntheticNullModel::N1_MaxDestruction;
+    std::string text = mkc_timeseries::syntheticNullModelName(model) + " (" +
+                       mkc_timeseries::syntheticNullModelDescription(model) + ")";
+    if (method != ValidationMethod::Unadjusted)
+        text += ", fixed for this method";
+    return text;
+}
+
+std::string getValidationMethodDirectoryName(ValidationMethod method, bool sameDayExits,
+                                             mkc_timeseries::SyntheticNullModel nullModel)
 {
     std::string baseName = getValidationMethodString(method);
     
@@ -32,6 +45,13 @@ std::string getValidationMethodDirectoryName(ValidationMethod method, bool sameD
     // silent overwrites regardless of which validation method was chosen.
     baseName += "_SameDayExit_";
     baseName += sameDayExits ? "True" : "False";
+
+    // A null model other than the default N1 is part of the name, so runs with N0 or N2 never
+    // mix with N1 runs (DESIGN.md 8.17): Unadjusted_SameDayExit_True_N0.
+    if (nullModel == mkc_timeseries::SyntheticNullModel::N0_PairedDay)
+        baseName += "_N0";
+    else if (nullModel == mkc_timeseries::SyntheticNullModel::N2_BlockDays)
+        baseName += "_N2";
     
     return baseName;
 }

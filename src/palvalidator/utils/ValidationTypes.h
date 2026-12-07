@@ -1,6 +1,8 @@
 #pragma once
 
 #include "number.h"
+#include "SyntheticNullModel.h"
+#include <string>
 
 namespace palvalidator
 {
@@ -38,6 +40,9 @@ struct ValidationParameters
     num::DefaultNumber falseDiscoveryRate;       ///< False Discovery Rate for Benjamini-Hochberg
     PipelineMode pipelineMode;                   ///< Pipeline execution mode
     std::string survivorInputFile;               ///< Input file for bootstrap-only mode
+    /// The Unadjusted method's synthetic null model (--null-model); the other methods always use
+    /// N1_MaxDestruction.
+    mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction;
 };
 
 /**
@@ -58,12 +63,24 @@ struct RiskParameters
 std::string getValidationMethodString(ValidationMethod method);
 
 /**
+ * @brief The synthetic null model a validation method uses, for the configuration summary and the
+ *        report: "N1_MaxDestruction (gaps and day shapes shuffled independently (Masters))".
+ *        The Unadjusted method uses `unadjustedModel` (--null-model); the others always use
+ *        N1_MaxDestruction, and say so.
+ */
+std::string describeNullModel(ValidationMethod method, mkc_timeseries::SyntheticNullModel unadjustedModel);
+
+/**
  * @brief Get validation method directory name with sameDayExits status
  * @param method The validation method to convert
  * @param sameDayExits Whether same day exits are enabled
+ * @param nullModel The Unadjusted method's synthetic null model: N0 and N2 add "_N0" or "_N2"
+ *                  (Unadjusted_SameDayExit_True_N0); N1, the default, adds nothing
  * @return Directory name with SameDayExit status for applicable methods
  */
-std::string getValidationMethodDirectoryName(ValidationMethod method, bool sameDayExits = false);
+std::string getValidationMethodDirectoryName(ValidationMethod method, bool sameDayExits = false,
+                                             mkc_timeseries::SyntheticNullModel nullModel =
+                                                 mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Convert PipelineMode enum to string representation

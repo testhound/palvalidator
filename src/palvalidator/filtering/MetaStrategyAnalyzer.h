@@ -181,7 +181,8 @@ namespace palvalidator
           std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
           bool sameDayExits = false,
-          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions);
+          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
+          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
       /**
        * @brief Check if the last analyzed meta-strategy passed performance criteria
@@ -267,7 +268,8 @@ namespace palvalidator
           std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
           bool sameDayExits = false,
-          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions);
+          const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
+          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
     private:
       // Pyramiding configuration class

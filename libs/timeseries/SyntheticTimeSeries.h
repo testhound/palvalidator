@@ -19,6 +19,7 @@
 #include "TimeSeries.h"
 #include "VectorDecimal.h"
 #include "RandomMersenne.h"
+#include "SyntheticNullModel.h"
 #include "ShuffleUtils.h"
 #include "DecimalConstants.h"
 #include "number.h"
@@ -33,18 +34,7 @@ namespace mkc_timeseries
   // SyntheticNullModel
   // ============================================================
 
-  /**
-   * @enum SyntheticNullModel
-   * @brief Defines the randomization strategy used to generate the synthetic series.
-   *
-   * These models determine how much of the original market structure is destroyed.
-   */
-  enum class SyntheticNullModel
-  {
-    N1_MaxDestruction = 0,  // independent shuffles of gaps and intraday shapes
-    N0_PairedDay      = 1,  // shuffle day-units intact: (gap, H/L/C[, Volume]) together
-    N2_BlockDays      = 2   // shuffle contiguous blocks of day-units; preserves local volatility regimes
-  };
+  // SyntheticNullModel (N1_MaxDestruction, N0_PairedDay, N2_BlockDays) is in SyntheticNullModel.h.
 
   // ============================================================
   // EodFactors<Decimal>
