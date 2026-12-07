@@ -835,13 +835,13 @@ TEST_CASE("DefaultPermuteMarketChangesPolicy: large permutation count",
   
   DefaultPermuteMarketChangesPolicy<DecimalType, DeterministicStatPolicy> policy;
   
-  auto start = std::chrono::high_resolution_clock::now();
+  auto start = std::chrono::steady_clock::now();
   
   // Run with large permutation count
   constexpr uint32_t LARGE_N = 10000;
   auto result = policy.runPermutationTest(bt, LARGE_N, DecimalType("0.3"));
   
-  auto end = std::chrono::high_resolution_clock::now();
+  auto end = std::chrono::steady_clock::now();
   auto duration = std::chrono::duration_cast<std::chrono::seconds>(end - start);
   
   // Verify result is valid
@@ -1142,9 +1142,9 @@ TEST_CASE("DefaultPermuteMarketChangesPolicy: baseline performance",
   std::vector<std::pair<uint32_t, double>> benchmarks;
   
   for (uint32_t N : {100, 500, 1000, 5000}) {
-    auto start = std::chrono::high_resolution_clock::now();
+    auto start = std::chrono::steady_clock::now();
     auto result = policy.runPermutationTest(bt, N, DecimalType("0.3"));
-    auto end = std::chrono::high_resolution_clock::now();
+    auto end = std::chrono::steady_clock::now();
     
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
     benchmarks.push_back({N, duration.count()});
@@ -1795,17 +1795,17 @@ TEST_CASE("ThresholdEarlyStoppingPolicy: early stopping reduces runtime",
   constexpr uint32_t N = 5000;
   const DecimalType baseline("0.1");  // all permutations extreme → clear fail
 
-  auto t0 = std::chrono::high_resolution_clock::now();
+  auto t0 = std::chrono::steady_clock::now();
   // Use SingleThreadExecutor to match EarlyStopTester — ensures both policies
   // pay identical per-permutation overhead so the timing delta isolates the
   // early-stopping benefit rather than executor differences.
   NoStopTester noStop;
   noStop.runPermutationTest(bt, N, baseline);
-  auto t1 = std::chrono::high_resolution_clock::now();
+  auto t1 = std::chrono::steady_clock::now();
 
   EarlyStopTester earlyStop;
   earlyStop.runPermutationTest(bt, N, baseline);
-  auto t2 = std::chrono::high_resolution_clock::now();
+  auto t2 = std::chrono::steady_clock::now();
 
   const auto noStopMs    = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
   const auto earlyStopMs = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
