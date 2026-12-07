@@ -10,8 +10,9 @@ set(PALSEARCH_CATALOG_SOURCE "${CMAKE_SOURCE_DIR}/docs/pal-replacement/reference
 configure_file("${PALSEARCH_CATALOG_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/pal_template_catalog.json" COPYONLY)
 install(TARGETS palsearch_cli DESTINATION bin)
 install(FILES "${PALSEARCH_CATALOG_SOURCE}" DESTINATION share/palvalidator)
-# palsearch_helper.sh: runs palsearch --setup twice (same-day exits no and yes) into two output
-# directories; installed next to palsearch, as an executable.
+# palsearch_helper.sh: asks for the symbol, format and split dates, runs palsearch --setup once into a
+# new <SYM>_Search_<Mon>_<DD>_<YYYY>_<HHMM> directory and prints the PalValidator --settings command;
+# installed next to palsearch, as an executable.
 install(PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/palsearch_helper.sh" DESTINATION bin)
 
 # The built binary finds the build-tree copy without --catalog or PALSEARCH_CATALOG, whatever the

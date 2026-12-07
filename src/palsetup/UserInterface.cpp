@@ -555,7 +555,7 @@ bool UserInterface::validatePercentages(double inSample, double outOfSample, dou
 }
 
 void UserInterface::displayUsage() {
-    std::cout << "Usage: PalSetup [options] datafile file-type" << std::endl;
+    std::cout << "Usage: palsetup [options] datafile file-type" << std::endl;
     std::cout << "Options:" << std::endl;
     std::cout << "  -indicator|--indicator: Use indicator values (e.g., IBS) instead of close prices" << std::endl;
     std::cout << "  -stats-only|--stats-only: Print statistics only, do not write files" << std::endl;
