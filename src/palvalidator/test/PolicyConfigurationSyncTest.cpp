@@ -6,11 +6,13 @@
 
 namespace palvalidator {
 
+// The shipped permutation_test_policies.json (PALVALIDATOR_POLICIES_FILE, set by CMake) must agree
+// with the built-in defaults, PolicyConfiguration::createDefault().
 TEST_CASE("Policy configuration JSON and code defaults should be synchronized", "[PolicyConfiguration]") {
     
     SECTION("JSON file should load successfully") {
         PolicyConfiguration jsonConfig;
-        bool loaded = jsonConfig.loadFromFile("config/policies.json");
+        bool loaded = jsonConfig.loadFromFile(PALVALIDATOR_POLICIES_FILE);
         if (!loaded) {
             std::cout << "Error loading config: " << jsonConfig.getLastError() << std::endl;
         }
@@ -20,7 +22,7 @@ TEST_CASE("Policy configuration JSON and code defaults should be synchronized", 
     SECTION("JSON config should match code defaults") {
         // Load from JSON
         PolicyConfiguration jsonConfig;
-        REQUIRE(jsonConfig.loadFromFile("config/policies.json"));
+        REQUIRE(jsonConfig.loadFromFile(PALVALIDATOR_POLICIES_FILE));
         
         // Create code defaults
         PolicyConfiguration codeConfig = PolicyConfiguration::createDefault();
@@ -64,7 +66,7 @@ TEST_CASE("Policy configuration JSON and code defaults should be synchronized", 
     
     SECTION("The bootstrap policies are enabled, except BootStrappedLogProfitabilityPFPolicy (DESIGN.md 8.14)") {
         PolicyConfiguration config;
-        REQUIRE(config.loadFromFile("config/policies.json"));
+        REQUIRE(config.loadFromFile(PALVALIDATOR_POLICIES_FILE));
         
         auto enabled = config.getEnabledPolicies();
         
@@ -76,7 +78,7 @@ TEST_CASE("Policy configuration JSON and code defaults should be synchronized", 
     
     SECTION("Experimental filtering should be disabled") {
         PolicyConfiguration config;
-        REQUIRE(config.loadFromFile("config/policies.json"));
+        REQUIRE(config.loadFromFile(PALVALIDATOR_POLICIES_FILE));
         
         REQUIRE_FALSE(config.getPolicySettings().filterExperimental);
     }

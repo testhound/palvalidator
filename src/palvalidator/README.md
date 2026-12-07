@@ -211,6 +211,7 @@ All of these exit with status 1. A config file that does not exist is asked for 
 | `main.cpp` | Command line, questions, summary, and the pipeline: `runValidationFor<Method>` → `runValidationWorker` (permutation test, survivors file) → `runBootstrapAnalysis` (filtering, meta-strategy, reports). |
 | `SettingsMode.h/.cpp` | Settings mode: reads the settings file, checks it, builds the configuration. |
 | `ValidatorConfiguration.h/.cpp` | The config CSV reader and `buildValidatorConfiguration()`, shared by both modes. |
+| `permutation_test_policies.json` | The policy file: the source of the build-tree copy and the installed copy. |
 | `ExitRulesPrompt.h/.cpp` | The exit-rule questions (shows the search's rules in settings mode). |
 | `ValidationInterface.h` | The interface of a validation method. |
 | `PolicyFactory`, `PolicyRegistry`, `TemplateRegistry`, `PolicyRegistration`, `PolicyMetadata` | Policies by name: registration with metadata, and creation of a validation object for (method, policy). |
@@ -230,9 +231,9 @@ the unit tests link.
    `MonteCarloTestPolicy.h`).
 2. Register it in `PolicyRegistration.cpp` with `registerPolicyWithMetadata<...>(name, display
    name, description, category, ...)`: this makes it available to every validation method.
-3. To offer it, add its name to `enabled` in `permutation_test_policies.json` **and** to the
-   built-in defaults (`PolicyConfiguration::createDefault()`); `PolicyConfigurationSyncTest` checks
-   that the two agree.
+3. To offer it, add its name to `enabled` in `permutation_test_policies.json` (in this directory)
+   **and** to the built-in defaults (`PolicyConfiguration::createDefault()`);
+   `PolicyConfigurationSyncTest` checks that the two agree (enabled list, default, groups).
 
 ## Tests
 
@@ -250,4 +251,4 @@ The tests read data and configuration copied into `build/src/palvalidator`, so r
 | `test/PolicySelectorTest`, `PolicyFileLookupTest`, `PolicyConfigurationSyncTest`, `PolicyArchitectureTest` | The policy menu, finding the policy file, the file agreeing with the built-in defaults, registration and the factory. |
 | `filtering/test/*` | The filtering stages, hurdles, slippage, bootstrap helpers and the robustness analyzer. |
 
-`policies.json` and `permutation_test_policies.json` use CRLF line endings; keep them that way.
+`permutation_test_policies.json` uses CRLF line endings; keep it that way.

@@ -112,9 +112,6 @@ include_directories(${CMAKE_SOURCE_DIR}
 file(GLOB TXT_FILES "${CMAKE_SOURCE_DIR}/dataset/*.txt")
 set(DATASET_FILES ${TXT_FILES} CACHE INTERNAL "List of dataset files")
 
-# Copy policy configuration file to build directory
-configure_file("${CMAKE_SOURCE_DIR}/permutation_test_policies.json" "${CMAKE_BINARY_DIR}/permutation_test_policies.json" COPYONLY)
-
 include(CMakePrintHelpers)
 
 add_subdirectory(libs/timeseries)
@@ -166,4 +163,4 @@ install(PROGRAMS "${CMAKE_SOURCE_DIR}/src/palholdingcomparison/holding_compariso
 install(TARGETS bcastats DESTINATION bin)
 # palvalidator finds it there through its policies lookup (DESIGN.md 9.3); before step 9g it was
 # installed to bin as policies.json, where palvalidator only found it when run from bin.
-install(FILES "${CMAKE_SOURCE_DIR}/permutation_test_policies.json" DESTINATION share/palvalidator)
+install(FILES "${CMAKE_SOURCE_DIR}/src/palvalidator/permutation_test_policies.json" DESTINATION share/palvalidator)

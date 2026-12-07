@@ -120,7 +120,7 @@ PolicyConfiguration PolicyConfiguration::createDefault() {
     
     // Create default groups
     config.policyGroups_["recommended"] = PolicyGroup(
-        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "BootStrappedSharpeRatioPolicy"},
+        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy"},
         "Primary bootstrap-based policies for robust statistical analysis"
     );
     
@@ -130,7 +130,7 @@ PolicyConfiguration PolicyConfiguration::createDefault() {
     );
     
     config.policyGroups_["advanced"] = PolicyGroup(
-        {"GatedPerformanceScaledPalPolicy"},
+        {"GatedPerformanceScaledPalPolicy", "BootStrappedSharpeRatioPolicy"},
         "Advanced PAL analysis with performance gating and scaling"
     );
     

@@ -1401,9 +1401,9 @@ fixture, the old `/usr/local/bin/policies.json` and the built-in `createDefault(
 schema. They give the same selection menu, confirmed with the pre-9g binary with and without the
 file. The generic name is replaced:
 
-- The file is `permutation_test_policies.json` (repository root, build-tree copies, installed to
-  `share/palvalidator`). The option is `--permutation-policies FILE` and the variable is
-  `PALVALIDATOR_PERMUTATION_POLICIES`. They replace `--policies` and `PALVALIDATOR_POLICIES`, which
+- The file is `permutation_test_policies.json` (in `src/palvalidator/`, moved there from the
+  repository root on 2026-12-07; a build-tree copy; installed to `share/palvalidator`). The option
+  is `--permutation-policies FILE` and the variable is `PALVALIDATOR_PERMUTATION_POLICIES`. They replace `--policies` and `PALVALIDATOR_POLICIES`, which
   were renamed with no transition because they had just been added.
 - The lookup order above is unchanged. **Transition until the end of step 11:** at each of the three
   places (working directory, installed, next to the executable), the old name `policies.json` is
@@ -1418,8 +1418,11 @@ file. The generic name is replaced:
   palvalidator uses only the enabled list, the default and the settings. The groups are used only by
   `PolicySelector` functions that `main` never calls, and `sort_by` is not parsed (the menu is sorted
   by name). This is noted in `PolicyConfiguration.h`.
-- The test fixture `src/palvalidator/test/config/policies.json` keeps its name: it is read by explicit
-  path, not looked up.
+- The test fixture `src/palvalidator/test/config/policies.json` was removed on 2026-12-07. It had
+  drifted from the shipped file (its groups differed), and `PolicyConfigurationSyncTest` compared it,
+  not the shipped file, with `createDefault()`. The test now reads the shipped file. The built-in
+  groups were made to match it (`BootStrappedSharpeRatioPolicy` in `advanced`, not `recommended`;
+  palvalidator does not use the groups).
 
 ### 9.4 Step 9h design: the thin driver (proposed, for review)
 

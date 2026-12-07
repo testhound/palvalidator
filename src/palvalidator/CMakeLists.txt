@@ -37,7 +37,7 @@ add_executable(PalValidator main.cpp)
 
 # permutation_test_policies.json (DESIGN.md 9.3): a copy next to the binary in the build tree;
 # installed to <prefix>/share/palvalidator (top-level CMakeLists.txt).
-configure_file("${CMAKE_SOURCE_DIR}/permutation_test_policies.json"
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/permutation_test_policies.json"
                "${CMAKE_CURRENT_BINARY_DIR}/permutation_test_policies.json" COPYONLY)
 target_link_libraries(PalValidator PRIVATE
     ${LIB_NAME}
@@ -68,17 +68,10 @@ target_link_libraries(${LIB_NAME}_unit_tests PRIVATE testinfra)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE palvalidator)
 target_link_libraries(${LIB_NAME}_unit_tests PRIVATE backtesting)
 target_compile_definitions(${LIB_NAME}_unit_tests PRIVATE
-    PALVALIDATOR_POLICIES_FILE="${CMAKE_SOURCE_DIR}/permutation_test_policies.json")
+    PALVALIDATOR_POLICIES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/permutation_test_policies.json")
 
 enable_testing()
 
 add_test(NAME ${LIB_NAME}_test COMMAND ${LIB_NAME}_unit_tests)
 
 file(COPY ${DATASET_FILES} DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-
-# Copy config directory for tests
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/config)
-    file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test/config DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-    # Also copy to the binary root in case tests run from there
-    file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test/config DESTINATION ${CMAKE_BINARY_DIR})
-endif()
