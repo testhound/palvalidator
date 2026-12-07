@@ -7,6 +7,8 @@
 #ifndef MKC_CSVREADER_H_
 #define MKC_CSVREADER_H_
 
+#include <algorithm>
+#include <cstddef>
 #include <fstream>
 #include <stdexcept>
 #include <utility>
@@ -92,7 +94,9 @@ namespace mkc_timeseries
         mTimeSeries(rhs.mTimeSeries),
         mMinimumTick(rhs.mMinimumTick),
         mMinimumTickDiv2(rhs.mMinimumTickDiv2),
-        mPolicy(rhs.mPolicy)
+        mPolicy(rhs.mPolicy),
+        mRepairTolerance(rhs.mRepairTolerance),
+        mRepairedBars(rhs.mRepairedBars)
     {}
 
     TimeSeriesCsvReader& operator=(const TimeSeriesCsvReader& rhs)
@@ -105,6 +109,8 @@ namespace mkc_timeseries
       mMinimumTick     = rhs.mMinimumTick;
       mMinimumTickDiv2 = rhs.mMinimumTickDiv2;
       mPolicy          = rhs.mPolicy;
+      mRepairTolerance = rhs.mRepairTolerance;
+      mRepairedBars    = rhs.mRepairedBars;
 
       return *this;
     }
@@ -136,6 +142,26 @@ namespace mkc_timeseries
       return mTimeSeries;
     }
 
+    /**
+     * @brief Repair bars whose OHLC order is broken by less than `tolerance` (0, the default,
+     *        repairs nothing).
+     *
+     * Adjusted data sometimes puts a bar's low a few millionths above its close, or its high just
+     * below its open (dividend-adjustment residue). Such a bar is widened: high becomes the largest
+     * of its four prices and low the smallest; open and close are kept. A bar broken by
+     * `tolerance` or more is left as read, and stays an error. Set before readFile().
+     */
+    void setOhlcRepairTolerance(const Decimal& tolerance)
+    {
+      mRepairTolerance = tolerance;
+    }
+
+    /// The number of bars readFile() repaired.
+    std::size_t getRepairedBarCount() const
+    {
+      return mRepairedBars;
+    }
+
     virtual void readFile() = 0;
 
   protected:
@@ -149,6 +175,24 @@ namespace mkc_timeseries
     Decimal normalizePrice(const boost::gregorian::date& d, const Decimal& price)
     {
       return mPolicy.round(d, price, mMinimumTick, mMinimumTickDiv2);
+    }
+
+    /// Applies the OHLC repair (setOhlcRepairTolerance) to one bar; counts it if repaired.
+    void repairBar(const Decimal& open, Decimal& high, Decimal& low, const Decimal& close)
+    {
+      if (!(mRepairTolerance > DecimalConstants<Decimal>::DecimalZero))
+        return;
+      const Decimal top    = std::max(std::max(open, close), std::max(high, low));
+      const Decimal bottom = std::min(std::min(open, close), std::min(high, low));
+      if (top == high && bottom == low)
+        return;
+      const Decimal overshoot = std::max(top - high, low - bottom);
+      if (overshoot < mRepairTolerance)
+        {
+          high = top;
+          low = bottom;
+          ++mRepairedBars;
+        }
     }
 
     bool checkForErrors(boost::gregorian::date entryDate,
@@ -216,6 +260,8 @@ namespace mkc_timeseries
     Decimal mMinimumTick;
     Decimal mMinimumTickDiv2;
     RoundingPolicy<Decimal> mPolicy;
+    Decimal mRepairTolerance{DecimalConstants<Decimal>::DecimalZero};
+    std::size_t mRepairedBars = 0;
   };
 
   // ===========================================================================
@@ -286,6 +332,7 @@ namespace mkc_timeseries
         lowPrice   = this->normalizePrice(entryDate, num::fromString<Decimal>(lowString.c_str()));
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         this->addEntry(OHLCTimeSeriesEntry<Decimal>(
             entryDate, openPrice, highPrice, lowPrice, closePrice,
             DecimalConstants<Decimal>::DecimalZero,
@@ -365,6 +412,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         this->addEntry(OHLCTimeSeriesEntry<Decimal>(
             entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
             this->getTimeFrame()));
@@ -442,6 +490,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
         if (!errorResult)
@@ -523,6 +572,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         this->addEntry(OHLCTimeSeriesEntry<Decimal>(
             entryDate, openPrice, highPrice, lowPrice, closePrice, volume,
             this->getTimeFrame()));
@@ -599,6 +649,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
         if (!errorResult)
@@ -698,6 +749,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volumeString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         this->addEntry(OHLCTimeSeriesEntry<Decimal>(
             ptime(entryDate, barTime),
             openPrice, highPrice, lowPrice, closePrice, volume,
@@ -790,6 +842,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volumeString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
         if (!errorResult)
@@ -891,6 +944,7 @@ namespace mkc_timeseries
         std::cout << entryDate << ", " << openPrice << ", " << highPrice << ", "
                   << lowPrice << ", " << closePrice << ", " << indicator1 << std::endl;
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         this->addEntry(OHLCTimeSeriesEntry<Decimal>(
             entryDate, openPrice, highPrice, lowPrice, closePrice, indicator1,
             this->getTimeFrame()));
@@ -982,10 +1036,11 @@ namespace mkc_timeseries
 
         // Now that the date is known, normalize prices through the policy
         const Decimal open  = this->normalizePrice(d, num::fromString<Decimal>(openStr.c_str()));
-        const Decimal high  = this->normalizePrice(d, num::fromString<Decimal>(highStr.c_str()));
-        const Decimal low   = this->normalizePrice(d, num::fromString<Decimal>(lowStr.c_str()));
+        Decimal high        = this->normalizePrice(d, num::fromString<Decimal>(highStr.c_str()));
+        Decimal low         = this->normalizePrice(d, num::fromString<Decimal>(lowStr.c_str()));
         const Decimal close = this->normalizePrice(d, num::fromString<Decimal>(closeStr.c_str()));
         const Decimal vol   = num::fromString<Decimal>(volStr.c_str());
+        this->repairBar(open, high, low, close);
 
         if (this->getTimeFrame() == TimeFrame::INTRADAY && !timePart.empty())
         {
@@ -1084,6 +1139,7 @@ namespace mkc_timeseries
         closePrice = this->normalizePrice(entryDate, num::fromString<Decimal>(closeString.c_str()));
         volume     = num::fromString<Decimal>(volumeString.c_str());
 
+        this->repairBar(openPrice, highPrice, lowPrice, closePrice);
         const bool errorResult = this->checkForErrors(entryDate, openPrice, highPrice,
                                                       lowPrice, closePrice);
         if (!errorResult)

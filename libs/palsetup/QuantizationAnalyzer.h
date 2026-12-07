@@ -66,9 +66,10 @@ public:
      * fraction of that reference; maxLowVolumeBarFrac caps how many bars are
      * allowed below the threshold.
      *
-     * Most effective once OHL fields have been snapped to the correct historical
-     * tick grid upstream (e.g., via the SecurityAttributesAwareRounding policy
-     * on CSV read).
+     * Prices are loaded as given, not rounded (DESIGN.md 5.11); the metrics use
+     * the tick as their tolerance, so floating-point residue in adjusted data is
+     * not counted as a separate price level. (Rounding at load, used until
+     * December 2026, did not move the clean start of SPY, QQQ or DIA.)
      */
     template <typename Decimal>
     CleanStartResult findCleanStartIndex(const mkc_timeseries::OHLCTimeSeries<Decimal>& series,
@@ -128,10 +129,8 @@ private:
      * and indicates thin participation regardless of how cleanly the closes
      * themselves are quantized.
      *
-     * Pairs cleanly with SecurityAttributesAwareRounding: once OHL fields are
-     * snapped to the correct historical grid (1/8, 1/16, or penny), H==L
-     * collapse is a reliable signal. Without rounding, the (h - l) < tick
-     * comparison still tolerates floating-point residue.
+     * Prices are loaded as given (DESIGN.md 5.11): the (h - l) < tick
+     * comparison tolerates the floating-point residue of adjusted data.
      */
     double calculateDegenerateBarFraction(const std::vector<double>& window_highs,
                                           const std::vector<double>& window_lows,

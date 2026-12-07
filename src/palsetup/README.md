@@ -50,8 +50,12 @@ take a value accept `--opt value` and `--opt=value`. Without a date option the s
 percentages, which palsetup asks for.
 
 palsetup looks the symbol up in the security attributes to find its tick. An unknown symbol
-gets a warning and the default equity tick ($0.01); its prices are then used as they are, without
-rounding.
+gets a warning and the default equity tick ($0.01). Prices are always used as given, never
+rounded (DESIGN.md §5.11); the tick only sets the clean-start analysis's scale and the OHLC
+repair: a bar whose order is broken by less than a hundredth of the tick (adjustment residue)
+has its high and low widened. palsetup prints how many (`[Prices]`), and the settings file
+records it (`data.ohlcRepairedBars`). The `[Tick]` line and the details file's `TickSource` say
+where the tick came from: `SecurityAttributes`, `DefaultEquityTick`, `Configured` or `Inferred`.
 
 ### The questions
 

@@ -211,6 +211,49 @@ namespace mkc_timeseries
     return reader->getTimeSeries();
   }
 
+  /// A series loaded with loadOhlcTimeSeriesAsGiven, and how many of its bars the OHLC repair changed.
+  template <class Decimal>
+  struct LoadedOhlcTimeSeries
+  {
+    std::shared_ptr<OHLCTimeSeries<Decimal>> series;
+    std::size_t repairedBars = 0;
+  };
+
+  /**
+   * @brief The OHLC repair tolerance for a security with this tick: one hundredth of a tick
+   *        (1e-4 for a 0.01 equity tick). Adjusted data's order violations are far smaller
+   *        (EWZ's WealthData file: up to 5e-5); a violation of a tick or more is a data error.
+   */
+  template <class Decimal>
+  Decimal ohlcRepairTolerance(const Decimal& tick)
+  {
+    return tick * num::fromString<Decimal>("0.01");
+  }
+
+  /**
+   * @brief Loads prices exactly as given (no rounding), repairing only bars whose OHLC order is
+   *        broken by less than `repairTolerance` (TimeSeriesCsvReader::setOhlcRepairTolerance).
+   *
+   * This is how palsetup, palsearch and palvalidator load data: comparisons see the prices as
+   * given, and only order prices are rounded to the tick (DESIGN.md 5.11).
+   *
+   * @throws TimeSeriesEntryException for a bar broken by repairTolerance or more.
+   */
+  template <class Decimal>
+  LoadedOhlcTimeSeries<Decimal>
+  loadOhlcTimeSeriesAsGiven(CsvFileFormatType format,
+                            const std::string& fileName,
+                            TimeFrame::Duration timeFrame,
+                            TradingVolume::VolumeUnit volumeUnits,
+                            const Decimal& tick,
+                            const Decimal& repairTolerance)
+  {
+    auto reader = createTimeSeriesCsvReader<Decimal>(format, fileName, timeFrame, volumeUnits, tick);
+    reader->setOhlcRepairTolerance(repairTolerance);
+    reader->readFile();
+    return LoadedOhlcTimeSeries<Decimal>{reader->getTimeSeries(), reader->getRepairedBarCount()};
+  }
+
   /**
    * @brief Symbol-aware convenience: look up SecurityAttributes for the given
    *        ticker symbol and load the file using the most appropriate rounding

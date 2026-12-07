@@ -157,6 +157,10 @@ std::string setupSettingsJson(const SetupRunRecord& run)
     }
     text(w, "symbol", config.getTickerSymbol());
     text(w, "securityTick", decimalText(config.getSecurityTick()));
+    text(w, "prices", "as given");
+    text(w, "ohlcRepairTolerance", decimalText(mkc_timeseries::ohlcRepairTolerance(config.getSecurityTick())));
+    key(w, "ohlcRepairedBars");
+    w.Uint64(run.repairedBars);
     periodFields(w, describePeriod(run.data), intraday);
     w.EndObject();
 

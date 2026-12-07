@@ -13,6 +13,9 @@
     "timeFrame": "Daily",
     "symbol": "QQQ",
     "securityTick": "0.01000000",
+    "prices": "as given",
+    "ohlcRepairTolerance": "0.00010000",
+    "ohlcRepairedBars": 0,
     "bars": 906,
     "first": "20210820",
     "last": "20250331"

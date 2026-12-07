@@ -238,8 +238,8 @@ patterns in memory.
 
 * **`SearchCommandLine` (`SearchCommandLine.h`)**: The `palsearch` command, in the library so the
   tests can run it whole: `parseSearchCommandLine()` (throws `CommandLineError`), `searchUsage()`,
-  `locateCatalog()`, `loadPrices()` (any format `libs/timeseries` reads, optional in-sample
-  period, optional palsetup rounding by symbol) and `runSearchCommand()`.
+  `locateCatalog()`, `loadPricesAsGiven()`/`loadPrices()` (any format `libs/timeseries` reads,
+  prices as given with the OHLC repair, optional in-sample period) and `runSearchCommand()`.
 
 ### Verification aid
 
@@ -280,8 +280,8 @@ There is no per-pattern scan of the history and no per-bar evaluation of conditi
 
 1. **Catalog**: `locateCatalog()` finds the template catalog first, so a missing catalog is
    reported before the setup, which can take a while.
-2. **Setup** (`libs/palsetup`): `prepareSetup()` loads the whole data file with palsetup's
-   rounding, finds the clean start and makes the split; `computeTargetsAndStops()` bootstraps the
+2. **Setup** (`libs/palsetup`): `prepareSetup()` loads the whole data file as given (with the
+   OHLC repair), finds the clean start and makes the split; `computeTargetsAndStops()` bootstraps the
    target and stop per side. The target scaled by the target multiple, the stop, and the
    threshold palsetup's `profitabilityThreshold()` gives for them go into the
    `SearchConfiguration`.
@@ -351,8 +351,12 @@ palsearch --data DIA_IS.txt --long 1.08202,1.394308 --short 1.197429,1.211169 \
 - **Classic-mode data**: palsetup's `<SYM>_IS.txt` (PAL format, the default) holds exactly the
   prices PAL searched. palsetup's intraday `<SYM>_IS.txt` numbers its bars instead of giving
   times, so for intraday data read the source file (`--format tradestation --timeframe Intraday`)
-  and give the in-sample period with `--from`/`--to`; `--symbol` applies palsetup's rounding for
-  that symbol.
+  and give the in-sample period with `--from`/`--to`.
+- **Prices are used as given** (DESIGN.md §5.11), in every mode: the data is never rounded, and
+  `--symbol` only selects the security's attributes. A bar whose OHLC order is broken by less than
+  a hundredth of the security's tick (adjustment residue, e.g. EWZ's WealthData file) has its high
+  and low widened to cover its open and close; the summary's `prices:` line gives the count. A
+  bar broken by more is an error. Only order prices (`--exit-prices tick`) are rounded.
 - Runs on all hardware threads; `--single-threaded` for an outer parallel loop.
 - Exit codes: 0 success, 1 error, 2 bad command line (with the usage text).
 - **ASTs without a file**: `AstBuilder().buildSystem(result.allPatterns())` gives the

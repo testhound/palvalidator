@@ -63,8 +63,7 @@ namespace
   {
     TimeSeriesProcessor processor;
     auto series = processor.loadTimeSeries(config.getFileType(), config.getHistoricDataFileName(),
-                                           config.getSecurityTick(), config.getTimeFrame(),
-                                           config.getTickerSymbol());
+                                           config.getSecurityTick(), config.getTimeFrame()).series;
     CleanStartSelection selection = selectCleanStart(config, *series);
     SplitPlan plan = planSplit(*series, selection.cleanStart.getStartIndex(), config);
     SplitTimeSeriesData split = processor.splitTimeSeries(*series, plan, config);

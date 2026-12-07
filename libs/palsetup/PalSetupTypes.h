@@ -45,8 +45,7 @@ using Num = num::DefaultNumber;
  * period; symbols whose early history is mostly mature with rare outliers
  * (one quiet day per year, say) keep that early history.
  *
- * Most effective once OHL fields have been snapped to the correct historical
- * tick grid upstream.
+ * Prices are loaded as given (DESIGN.md 5.11); the metrics use the tick as their tolerance.
  */
 class CleanStartConfig {
 public:

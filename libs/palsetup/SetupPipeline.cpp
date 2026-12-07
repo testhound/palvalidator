@@ -20,9 +20,11 @@ PreparedSetup prepareSetup(const SetupConfiguration& config, std::ostream& log)
     config.getSplitSpecification().validate();
 
     TimeSeriesProcessor processor(log);
-    auto series = processor.loadTimeSeries(config.getFileType(), config.getHistoricDataFileName(),
-                                           config.getSecurityTick(), config.getTimeFrame(),
-                                           config.getTickerSymbol());
+    mkc_timeseries::LoadedOhlcTimeSeries<Num> loaded = processor.loadTimeSeries(config.getFileType(),
+                                                                config.getHistoricDataFileName(),
+                                                                config.getSecurityTick(),
+                                                                config.getTimeFrame());
+    auto series = loaded.series;
     CleanStartSelection selection = selectCleanStart(config, *series);
     SplitPlan plan = planSplit(*series, selection.cleanStart.getStartIndex(), config);
 
@@ -36,7 +38,7 @@ PreparedSetup prepareSetup(const SetupConfiguration& config, std::ostream& log)
 
     SplitTimeSeriesData split = processor.splitTimeSeries(*series, plan, recorded);
     SplitDates dates = describeSplit(split, config.getTimeFrameStr() == "Intraday");
-    return PreparedSetup{recorded, series, selection, plan, split, dates};
+    return PreparedSetup{recorded, series, selection, plan, split, dates, loaded.repairedBars};
 }
 
 CombinedStatisticsResults computeTargetsAndStops(const PreparedSetup& setup)
@@ -120,6 +122,7 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
                                     : paths.getValDir() / (config.getTickerSymbol() + "_settings.json");
     SetupRunRecord record{program, config, *setup.series, setup.selection, setup.dates, stats, setup.plan, search, exits,
                           validationFileRecords(paths, config.getTickerSymbol(), out.settingsFile, irFile)};
+    record.repairedBars = setup.repairedBars;
     writeSetupSettingsFileAs(out.settingsFile, record);
     return out;
 }

@@ -31,6 +31,7 @@ namespace mkc_palsearch
   {
     SearchConfiguration config;
     std::string dataFile;
+    std::string pricesLine;   ///< "prices: as given ...; OHLC order repaired on N bars ..." (DESIGN.md 5.11)
     std::string catalogFile;        ///< absolute path
     std::string catalogSource;      ///< "--catalog", "PALSEARCH_CATALOG", "installed", "next to the executable"
     std::string catalogHash;        ///< FNV-1a 64 of the file

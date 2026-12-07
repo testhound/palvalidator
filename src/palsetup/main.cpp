@@ -37,7 +37,7 @@ int main(int argc, char** argv)
     auto config = ui.parseCommandLineArgs(argc, argv);
         
     // 3-7. Load, find the clean start, plan and make the split: the library's non-interactive
-    // pipeline (it prints only the [Rounding] line). Errors (also a split that cannot be made) stop here, before
+    // pipeline (it prints only the [Prices] line). Errors (also a split that cannot be made) stop here, before
     // any directory is made. For a date split the configuration's percentages become the actual shares.
     const PreparedSetup prepared = prepareSetup(config, std::cout);
     config = prepared.config;
@@ -59,10 +59,9 @@ int main(int argc, char** argv)
               << "  zeroFrac≈" << cleanStart.getZeroFrac()
               << "  degenFrac≈" << cleanStart.getDegenerateBarFrac() << std::endl;
 
-	if (knownTick)
-	  std::cout << "[Tick] from SecurityAttributes/CLI: " << *knownTick << std::endl;
-	else
-	  std::cout << "[Tick] inferred from data: " << cleanStart.getTick() << std::endl;
+	// The same labels as the details and settings files' TickSource.
+	std::cout << "[Tick] " << selection.tickSource << ": "
+	          << (knownTick ? *knownTick : cleanStart.getTick()) << std::endl;
       }
 
     // The summary, the split and the settings file all use the same plan.

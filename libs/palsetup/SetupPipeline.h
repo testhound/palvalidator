@@ -11,7 +11,7 @@
 //
 // A caller supplies a SetupConfiguration and adds whatever is its own: an interactive program asks
 // its questions first, a search writes its pattern file before the last step and passes its own
-// settings to it. Nothing here reads standard input; progress messages (the [Rounding] line) go
+// settings to it. Nothing here reads standard input; progress messages (the [Prices] line) go
 // to the stream given.
 
 #include "CleanStartSelection.h"
@@ -42,6 +42,7 @@ struct PreparedSetup
     SplitPlan plan;
     SplitTimeSeriesData split;
     SplitDates dates;
+    std::size_t repairedBars = 0;   ///< bars whose OHLC order the load repaired (DESIGN.md 5.11)
 };
 
 /**

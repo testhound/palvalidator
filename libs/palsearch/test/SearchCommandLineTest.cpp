@@ -299,6 +299,8 @@ TEST_CASE("The AST list handed to palvalidator equals the parse of the export", 
   const SearchSummary s = runSearchCommand(
     parseSearchCommandLine(with(diaArgs(), {"--pal-compatible", "--out", file})), log);
   REQUIRE_THAT(log.str(), ContainsSubstring("total patterns: 12838"));
+  REQUIRE_THAT(log.str(), ContainsSubstring(
+    "prices: as given (not rounded); OHLC order repaired on 0 bars (tolerance 0.00010000)"));
 
   const auto built = AstBuilder().buildSystem(s.result.allPatterns());
   const auto parsed = palsearch_test::parsePalFile(file);
@@ -384,4 +386,50 @@ TEST_CASE("loadPrices restricts the bars to the in-sample period", "[cli][fixtur
 
   source.path = kFixtureDir + "/missing.txt";
   REQUIRE_THROWS_WITH(loadPrices(source), ContainsSubstring("does not exist"));
+}
+
+TEST_CASE("Prices are loaded as given: --symbol does not round them", "[cli]")
+{
+  // DESIGN.md 5.11. SPY is an equity in SecurityAttributes; before December 2026 --symbol SPY
+  // rounded these prices to 1/16 (before 2001-04-09) or cents.
+  const auto dir = scratchDir("as_given");
+  const auto file = (dir / "SPY_IS.txt").string();
+  std::ofstream(file) << "20000103,147.8119202,147.8119202,143.4498596,145.0077362\n"
+                         "20210104,371.7836914,371.9300842,361.4935303,364.3829346\n";
+  DataSource source;
+  source.path = file;
+  source.symbol = "SPY";
+  const LoadedPrices loaded = loadPricesAsGiven(source);
+  REQUIRE(loaded.repairedBars == 0);
+  REQUIRE(loaded.repairTolerance == num::DefaultNumber("0.0001"));
+  REQUIRE(loaded.prices.open(0) == 147.8119202);
+  REQUIRE(loaded.prices.low(0) == 143.4498596);
+  REQUIRE(loaded.prices.close(1) == 364.3829346);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Loading as given repairs EWZ's out-of-order bars and reports them", "[cli]")
+{
+  // dataset/EWZ_ohlc_repair.txt: the 261 bars of EWZ's WealthData file whose OHLC order adjustment
+  // residue breaks (libs/timeseries OhlcRepairTest); 260 need repair at 8 decimals.
+  DataSource source;
+  source.path = kDatasetDir + "/EWZ_ohlc_repair.txt";
+  source.format = mkc_timeseries::CsvFileFormatType::WEALTH_LAB;
+  const LoadedPrices loaded = loadPricesAsGiven(source);
+  REQUIRE(loaded.prices.size() == 261);
+  REQUIRE(loaded.repairedBars == 260);
+  for (std::size_t i = 0; i < loaded.prices.size(); ++i)
+    {
+      REQUIRE(loaded.prices.high(i) >= std::max(loaded.prices.open(i), loaded.prices.close(i)));
+      REQUIRE(loaded.prices.low(i) <= std::min(loaded.prices.open(i), loaded.prices.close(i)));
+    }
+
+  // A bar broken by a tick is still an error.
+  const auto dir = scratchDir("one_tick");
+  const auto file = (dir / "SPY_IS.txt").string();
+  std::ofstream(file) << "20240102,100.00,101.00,100.01,100.00\n";
+  source.path = file;
+  source.format = mkc_timeseries::CsvFileFormatType::PAL;
+  REQUIRE_THROWS(loadPricesAsGiven(source));
+  std::filesystem::remove_all(dir);
 }
