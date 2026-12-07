@@ -152,12 +152,22 @@ TEST_CASE("Command line: defaults and settings", "[cli]")
   }
   SECTION("exit rules (DESIGN.md 8.6)")
   {
-    // Production: palvalidator's defaults.
+    // The default: PAL's exit rules (same-day exits, no holding period); palvalidator chooses the
+    // validation exit rules at validation time. The other production settings stay.
     const SearchCommand c = parseSearchCommandLine(diaArgs());
-    REQUIRE_FALSE(c.config.sameDayExits);
-    REQUIRE(c.config.maxHoldingPeriodLong == 8);
-    REQUIRE(c.config.maxHoldingPeriodShort == 8);
-    REQUIRE(c.config.exitRules(Side::Short) == ExitRules{false, 8});
+    REQUIRE(c.config.sameDayExits);
+    REQUIRE(c.config.maxHoldingPeriodLong == 0);
+    REQUIRE(c.config.maxHoldingPeriodShort == 0);
+    REQUIRE(c.config.exitRules(Side::Long) == ExitRules::pal());
+    REQUIRE(c.config.exitRules(Side::Short) == ExitRules::pal());
+    REQUIRE(c.config.delayBlockingRule == DelayBlockingRule::SignalBar);
+    REQUIRE(c.config.exitTickSymbol == std::optional<std::string>("DIA"));
+    REQUIRE(c.config.candidateWindowBars == 0);
+    // palvalidator's former defaults, given explicitly.
+    const SearchCommand old = parseSearchCommandLine(
+      with(diaArgs(), {"--same-day-exits", "no", "--max-hold", "8"}));
+    REQUIRE(old.config.exitRules(Side::Long) == ExitRules{false, 8});
+    REQUIRE(old.config.exitRules(Side::Short) == ExitRules{false, 8});
     // PAL-compatible: same-day exits, no holding period, unless given.
     const SearchCommand pal = parseSearchCommandLine(with(diaArgs(), {"--pal-compatible"}));
     REQUIRE(pal.config.sameDayExits);

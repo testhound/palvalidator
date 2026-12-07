@@ -160,9 +160,9 @@ too, but only to produce it.)
 | `RankingSignature.h/.cpp` | `RankingSignatures`: for one template, every bar's strict ranking of the points (4 bits per position in a `RankingKey`), bars with ties skipped, grouped by ranking. `chainConditions()` turns a ranking into conditions with a delay. |
 | `AcceptanceFilter.h` | Minimum (nominal) win %, minimum trades, maximum consecutive losers, optional minimum profit factor (nominal, `wins·T / (losses·S)` without time exits; off by default, and it cannot bind at or below Pf = 2); `profitabilityThreshold()` is palsetup's `100·Pf/(Pf + T/S)`. |
 | `DelayPolicy.h` | `DelayPolicy` interface; `PalCompatibleDelayPolicy` (DESIGN.md §3.8, the default) and `FirstPassingDelayPolicy` (an alternative). |
-| `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, delay-blocking rule, exit-price rounding symbol, same-day exits, maximum holding period per side (`exitRules(side)`; `usePalTradingRules()` sets all of PAL's), minimum trades, maximum consecutive losers, search modes. |
+| `SearchConfiguration.h` | The search settings (DESIGN.md §5.7): file name, per-side target/stop/minimum profitability, candidate window, maximum delay, delay-blocking rule, exit-price rounding symbol, same-day exits, maximum holding period per side (`exitRules(side)`; library default palvalidator's, the palsearch command sets PAL's; `usePalTradingRules()` sets all of PAL's), minimum trades, maximum consecutive losers, search modes. |
 | `DelayBlockingRule.h` | `SignalBar` (default) / `PalFormationBar` (DESIGN.md §8.6). |
-| `ExitRules.h` | Same-day exits and maximum holding period (production: no, 8 bars; `ExitRules::pal()`: yes, none). |
+| `ExitRules.h` | Same-day exits and maximum holding period (library default, palvalidator's: no, 8 bars; `ExitRules::pal()`: yes, none, the palsearch command's default). |
 | `ExitPriceRounding.h/.cpp` | Targets and stops as the backtester's broker computes and rounds them: the same `ProfitTarget`/`StopLoss` classes, and the execution tick from `computeExecutionTick` (`PriceTickPolicies.h`) with the policy choices `BacktesterStrategy` exposes (`BrokerTickRules`). It names no tick policy itself (DESIGN.md §8.12). |
 | `PatternSearchEngine.h/.cpp` | The search. `searchSide()` produces a `SideSearchResult` (patterns in PAL's export order; rankings, tested and eligible counts in total, per search mode and per delay); `search()` runs every configured side into a `SearchResult` with totals. Both take an optional `IParallelExecutor*` (nullptr = the calling thread). `palExportOrder()` is the output order. |
 | `AstBuilder.h/.cpp` | Builds `PriceActionLabPattern`s and a `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the export text. |
@@ -210,10 +210,11 @@ them.
   tick; one that fills on a later bar k, with bar k-1's (the bar it is placed on). With
   `--pal-compatible` (and in the reference comparisons) the prices are PAL's: unrounded, in double.
 - **Exits are checked** with each bar's High and Low, from the entry bar itself with **same-day
-  exits** (PAL, `--pal-compatible`), otherwise from the bar after it (production, as palvalidator's
-  default and the generated WealthLab 8 code; `ExitRules`, DESIGN.md §3.6, §8.6). Touching a level
-  counts: for a long, `Low <= stop` or `High >= target`.
-- **Maximum holding period** N per side (production 8/8; 0 = none, PAL): the stop and target are
+  exits** (PAL's rule and palsearch's default), otherwise from the bar after it (`--same-day-exits
+  no`, as palvalidator's default and the generated WealthLab 8 code; `ExitRules`, DESIGN.md §3.6,
+  §8.6). Touching a level counts: for a long, `Low <= stop` or `High >= target`.
+- **Maximum holding period** N per side (palsearch's default 0 = none, as PAL; palvalidator's
+  default 8/8): the stop and target are
   active up to bar `t+1+N`; a trade still open then exits at `Open[t+2+N]` (a *time exit*, the
   backtester's market-on-open exit), a win if its return is positive (exactly the entry price is a
   loss), unresolved if that bar is past the data. Each trade also has its profit in nominal units
@@ -344,14 +345,16 @@ build/src/palsearch/palsearch --data DIA_IS.txt --catalog docs/pal-replacement/r
   bars. PAL's tie handling is not implemented yet: ties are always skipped.
 - Production statistics are the backtester's: `--delay-blocking SignalBar` and `--exit-prices tick`
   (rounded to the tick of `--symbol`, or of the file name's leading letters; a symbol without
-  security attributes is an error unless `--exit-prices unrounded`), `--same-day-exits no` and
-  `--max-hold 8` (`--max-hold-long`/`--max-hold-short` for one side; 0 = none), palvalidator's
-  defaults. `--pal-compatible` switches to `PalFormationBar`, unrounded prices, same-day exits and no
-  holding period; each can still be given explicitly. The summary records all of them and lists
-  every pattern with its trades, win %, nominal profit factor, CL and time exits. With `--setup`
-  the settings file gets a top-level `"exits"` section (`sameDayExits`, `maxHoldingBarsLong`,
-  `maxHoldingBarsShort`) for palvalidator to read (step 9f); its `"holdingPeriod"` is palsetup's
-  ROC period, not a time limit.
+  security attributes is an error unless `--exit-prices unrounded`). The exit rules default to
+  PAL's, `--same-day-exits yes` and `--max-hold 0` (`--max-hold-long`/`--max-hold-short` for one
+  side; 0 = none): patterns are searched with PAL's exit rules, and the validation exit rules are
+  chosen when palvalidator runs (DESIGN.md §8.6, §9.2 decision 2). `--pal-compatible` switches to
+  `PalFormationBar`, unrounded prices and the 500-bar window; each can still be given explicitly.
+  The summary records all of them and lists every pattern with its trades, win %, nominal profit
+  factor, CL and time exits. With `--setup` the settings file gets a top-level `"exits"` section
+  (`sameDayExits`, `maxHoldingBarsLong`, `maxHoldingBarsShort`), the search's exit rules;
+  `palvalidator --settings` shows them for reference when it asks for the validation exit rules.
+  Its `"holdingPeriod"` is palsetup's ROC period, not a time limit.
 - `--out` writes both sides in one file (one header, long blocks then short blocks);
   `--out-long`/`--out-short` write one side each. palvalidator reads any of them through its
   config file's `IRPath`, unchanged.

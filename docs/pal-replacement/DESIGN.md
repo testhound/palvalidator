@@ -212,12 +212,15 @@ For a signal on bar t (the full delayed pattern holds at t):
 Gap handling at the open, strict vs non-strict exit comparisons, and float32 arithmetic were all
 tested and make no difference on DIA.
 
-These are PAL's rules (`--pal-compatible`). Production trades as palvalidator's backtester does
-(Section 8.6, `ExitRules.h`): step 3 starts at the bar after the entry bar (no same-day exits), and
-a **maximum holding period** N (default 8 bars per side, 0 = none) adds a time exit: a trade not
-closed by bar t+1+N exits at `Open[t+2+N]`, a win if that return is positive (an exit at exactly the
-entry price is a loss), unresolved if bar t+2+N is past the data. Targets and stops are rounded to
-the execution tick and step 6 uses the signal bar (Section 8.6).
+These are PAL's rules (`--pal-compatible`). The palsearch command searches with PAL's exit rules
+by default too: same-day exits and no holding period (Section 8.6); the validation exit rules are
+chosen when palvalidator runs. Either rule can be changed, as palvalidator's backtester does
+(`ExitRules.h`): without same-day exits, step 3 starts at the bar after the entry bar, and a
+**maximum holding period** N (0 = none, the default; palvalidator's default is 8 bars per side) adds
+a time exit: a trade not closed by bar t+1+N exits at `Open[t+2+N]`, a win if that return is
+positive (an exit at exactly the entry price is a loss), unresolved if bar t+2+N is past the data.
+In production, targets and stops are rounded to the execution tick and step 6 uses the signal bar
+(Section 8.6).
 
 Implementation note: the outcome of a signal at bar t (win/loss, exit bar) depends only on
 (side, T, S, exit rules, t). Precompute it once per side as an `OutcomeTable` and reuse it for every
@@ -487,11 +490,12 @@ d = 0..maxDelay, keep the first passing, replace only on a strictly higher win %
 | `catalog` | path to JSON | |
 | `threads` | hardware | output must not depend on it; 1 when called inside an outer parallel loop (5.9) |
 | `delayBlockingRule` | SignalBar (production); PalFormationBar (PAL-compatible) | Section 8.6 |
-| `sameDayExits` | no (production); yes (PAL-compatible) | Sections 3.6, 8.6; palvalidator's "same day exits" |
-| `maxHoldingPeriodLong`, `maxHoldingPeriodShort` | 8, 8 (production); 0 = none (PAL-compatible) | Sections 3.6, 3.7, 8.6; palvalidator's "max holding period" |
+| `sameDayExits` | yes (the palsearch command, production and PAL-compatible) | Sections 3.6, 8.6; palvalidator's "same day exits" |
+| `maxHoldingPeriodLong`, `maxHoldingPeriodShort` | 0 = none (the palsearch command, production and PAL-compatible) | Sections 3.6, 3.7, 8.6; palvalidator's "max holding period" |
 
 The search configuration should be one struct, filled by the palsetup code in production and from a
-config file or command line in testing.
+config file or command line in testing. (The struct's own exit defaults, `SearchConfiguration` and
+`ExitRules`, stay palvalidator's: no same-day exits, 8 / 8. The palsearch command sets PAL's.)
 
 ### 5.8 Multiple-testing integration
 
@@ -693,13 +697,22 @@ backtester's own target/stop classes and tick policies), since real orders fill 
 **Exit rules (owner decision, step 10b).** The search applies palvalidator's two other exit
 settings exactly as the backtester does (`ExitRules.h`): **same-day exits** (stop and target
 active on the entry bar) and a **maximum holding period** per side (a market exit at the open after
-N bars; Section 3.6). Production defaults are palvalidator's own, **no same-day exits and 8 / 8
-bars**, which is also how the generated WealthLab 8 code trades; `--pal-compatible` keeps PAL's
-same-day exits and no limit. The profitability threshold counts time exits by their nominal profit
+N bars; Section 3.6). The profitability threshold counts time exits by their nominal profit
 (Section 3.7, option C). palsearch writes the exit settings it used to the settings file as a
 top-level `"exits"` section (`sameDayExits`, `maxHoldingBarsLong`, `maxHoldingBarsShort`; named
-apart from `holdingPeriod`, palsetup's ROC period), which palvalidator is to read in step 9f so the
-two cannot disagree. Test 10 is a grid: same-day exits yes/no × holding period none, 8/8, 5/12, for
+apart from `holdingPeriod`, palsetup's ROC period).
+
+**Search and validation exit rules are chosen separately (owner decision, revised).** The palsearch
+command's defaults were first palvalidator's own, no same-day exits and 8 / 8 bars (how the
+generated WealthLab 8 code trades), and palvalidator took the file's exits with no prompt (Section
+9.2, decision 2). They are now **PAL's: same-day exits and no holding period**, with or without
+`--pal-compatible`, and palvalidator asks for the validation exit rules in settings mode as in the
+legacy mode, showing the search's rules from the file for reference. The owner's reason: patterns
+are searched with PAL's exit rules and the validation exit rules are chosen at validation time,
+deliberately. The search's statistics then describe the patterns under PAL's rules, not necessarily
+under the rules they are validated with; validation measures the patterns again with its own rules.
+Delay blocking (`SignalBar`), tick-rounded exits and the full-history window stay the production
+defaults; `--pal-compatible` is unchanged. Test 10 is a grid: same-day exits yes/no × holding period none, 8/8, 5/12, for
 DIA and UNG, long and short: all 24 agree exactly (from 3,022 to 8,954 patterns each, with up to
 22,529 time exits). The default unit-test run checks PAL's exit rules and the production defaults;
 the other four combinations are tagged `[test10grid]` and run with `"[test10]"` (about 4.5 minutes in
@@ -1089,10 +1102,11 @@ changes.
 
 ### 9.2 Step 9f design addendum: palvalidator's settings-file mode (decided)
 
-**Goal.** One file, `<SYM>_settings.json`, decides what palvalidator validates with: the data, the
-split dates, each side's target and stop, and the exit rules. palvalidator reads it instead of
-asking or re-typing those values, checks the patterns and data against it, and every validation
-method, stage and report uses the same exit rules (this also fixes Section 8.10). The legacy mode
+**Goal.** One file, `<SYM>_settings.json`, decides what palvalidator validates: the data, the
+split dates and each side's target and stop. palvalidator reads it instead of asking or re-typing
+those values, checks the patterns and data against it, and every validation method, stage and
+report uses the same exit rules (this also fixes Section 8.10). The exit rules themselves are asked,
+as in the legacy mode (decision 2, reversed). The legacy mode
 (config CSV, prompts) stays.
 
 **Scope (decided).** palvalidator reads the files `palsearch --setup` (or palsetup + PAL) already
@@ -1122,7 +1136,7 @@ config CSV is not read.
 | Pattern file | config CSV `IRPath` | `--ir FILE`, else the IR file of the chosen target multiple from `validationFiles`; error if neither exists |
 | Target, stop per side | each pattern's own values | each pattern's own values, **checked** against the settings (below) |
 | Pf for the threshold | 2 (built in) | `long/short.profitFactor`, checked to be 2 (below) |
-| Same-day exits, max hold long/short | prompts (Full and Bootstrap-only modes only) | the `exits` section; prompts as legacy if the file has none (palsetup alone) |
+| Same-day exits, max hold long/short | prompts | prompts, exactly as legacy; the file's `exits` section (the search's rules) is shown in the prompt text for reference only |
 | Pipeline mode, permutations, p-value, bootstrap samples and type, method, FDR, partitioning, policy, risk parameters | prompts | prompts, unchanged |
 
 The target multiple is `search.targetMultiple` when the file has a search section; otherwise
@@ -1199,15 +1213,18 @@ The four `runValidationFor…` orchestrators take the `StrategyRunOptions` bundl
 (same-day flag and both holding periods); another does the same for the bootstrap-only loader.
 
 **Permutation-only mode.** Today it does not ask the exit questions and uses no same-day exits, 8/8,
-although the permutation tests depend on them. Settings mode uses the file's exits in every pipeline
-mode. The legacy mode asks the three exit questions in all three pipeline modes (decided; one place in
-main.cpp). This changes the order of answers for anyone piping answers into a permutation-only run.
+although the permutation tests depend on them. Both modes ask the three exit questions in all three
+pipeline modes (decided; one function, `askExitRules` in `ExitRulesPrompt.h`; settings mode first
+took the file's exits, decision 2, reversed). This changes the order of answers for anyone piping
+answers into a permutation-only run.
 
 #### Reports
 
-- The configuration summary prints where each value came from: `Settings file: <path>` and
-  `(settings file)` / `(prompt)` beside same-day exits and the holding periods, plus the target
-  multiple, IR file and data hash. It already prints the exit values.
+- The configuration summary prints where each value came from: `Settings file: <path>`, the target
+  multiple, IR file and data hash. It already prints the exit values (the answers); in settings mode
+  it adds `Search Exit Rules (settings file): ...`, the search's rules, for reference. (It first
+  printed `(settings file)` / `(prompt)` beside the exit values; with decision 2 reversed they are
+  always the answers.)
 - The bootstrap log and the detailed surviving-patterns report gain one header line each with the
   exit rules (`Exit rules: same-day exits no, max hold long 8, short 8`), so a report records what it
   was validated with (decided; this changes those files' text).
@@ -1268,9 +1285,14 @@ main.cpp). This changes the order of answers for anyone piping answers into a pe
 #### Decisions (owner)
 
 1. Scope: settings-file mode only; then the thin driver; the in-process search remains a later option.
-2. Settings mode takes the file's exits with no prompt and no override (validating with other exits
+2. ~~Settings mode takes the file's exits with no prompt and no override (validating with other exits
    than the search used would make the search's statistics disagree with validation). A file without
-   an `exits` section (palsetup alone) falls back to the prompts.
+   an `exits` section (palsetup alone) falls back to the prompts.~~ **Reversed (owner):** settings
+   mode asks the same-day-exits and holding-period questions exactly as the legacy mode, and shows
+   the search's exit rules from the file in the prompt text for reference. Reason: the owner searches
+   with PAL's exit rules (now palsearch's defaults, Section 8.6) and chooses the validation exit rules
+   at validation time, deliberately. The search's statistics are then the patterns' statistics under
+   the search's rules; validation does not rely on them.
 3. Legacy mode asks the exit questions in all three pipeline modes.
 4. The `validationFiles` section in the settings file (palsetup and palsearch).
 5. Both report header lines.
@@ -1434,8 +1456,9 @@ Driver options (none collides with a palsearch option):
   driver's own executable location. palsearch's own checks, errors and `--help` apply.
 - **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--bcastats` and
   `--permutation-policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
-  both (the `search` section and `validationFiles`). The exit rules are never passed on the command
-  line; palvalidator reads them from the file (Section 9.2, decision 2).
+  both (the `search` section and `validationFiles`). The validation exit rules are not passed on the
+  command line; palvalidator asks for them, showing the search's from the file (Section 9.2,
+  decision 2, reversed).
 - If the search exports no pattern, the driver stops before validation with a message and exit
   status 0. palvalidator would have nothing to test.
 

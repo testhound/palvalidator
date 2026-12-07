@@ -15,9 +15,11 @@
 //   - if bar t+2+N is past the end of the data, the trade is unresolved.
 //   N = 0: no holding period; the trade runs until the stop or target is hit.
 //
-// Production (owner decision, DESIGN.md 8.6): no same-day exits, 8 bars on each side, which is
-// palvalidator's default and how the generated WealthLab 8 code trades. PAL (--pal-compatible):
-// same-day exits and no holding period.
+// The palsearch command searches with PAL's rules by default (owner decision, DESIGN.md 8.6):
+// same-day exits and no holding period. The validation exit rules are chosen when palvalidator
+// runs; its default (no same-day exits, 8 bars on each side) is how the generated WealthLab 8 code
+// trades. ExitRules' own defaults below are that validation default (the library default; test 10
+// gives its exit rules explicitly).
 
 #pragma once
 
@@ -25,7 +27,8 @@
 
 namespace mkc_palsearch
 {
-  /// The production default maximum holding period, in bars, for each side.
+  /// palvalidator's default maximum holding period, in bars, for each side (the library default; the
+  /// palsearch command defaults to 0, as PAL).
   constexpr std::uint32_t kDefaultMaxHoldingPeriod = 8;
 
   struct ExitRules

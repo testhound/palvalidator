@@ -56,8 +56,8 @@ namespace mkc_palsearch
     std::optional<std::string> exitTickSymbol;
 
     /// Exit rules (ExitRules.h, DESIGN.md 8.6), palvalidator's "same day exits" and "max holding
-    /// period" answers. Production: no same-day exits, 8 bars per side. PAL: same-day exits, no
-    /// holding period (0).
+    /// period" answers. These library defaults are palvalidator's (no same-day exits, 8 bars per
+    /// side); the palsearch command defaults to PAL's (same-day exits, no holding period, 0).
     bool sameDayExits = false;
     std::uint32_t maxHoldingPeriodLong = kDefaultMaxHoldingPeriod;
     std::uint32_t maxHoldingPeriodShort = kDefaultMaxHoldingPeriod;

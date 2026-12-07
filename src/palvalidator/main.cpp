@@ -17,6 +17,7 @@
 #include <streambuf>
 #include <optional>
 #include "ValidatorConfiguration.h"
+#include "ExitRulesPrompt.h"
 #include "SettingsMode.h"
 #include "PolicyFileLookup.h"
 #include "SecurityAttributesFactory.h"
@@ -1015,56 +1016,13 @@ int main(int argc, char **argv)
         tradeLevelBootstrapping = true;
     }
 
-    // Exit rules, asked in every pipeline mode: the permutation tests, the bootstrap stages and
-    // the reports all build their strategies with them (DESIGN.md 9.2). In settings mode they come
-    // from the settings file's exits section, with no prompt and no override; a file without one
-    // (palsetup alone) falls back to the prompts.
-    const bool exitsFromSettings = settingsSetup && settingsSetup->exits.has_value();
-    if (exitsFromSettings) {
-        const auto& exits = *settingsSetup->exits;
-        strategyRunOptions = palvalidator::utils::StrategyRunOptions(exits.sameDayExits,
-                                                                      exits.maxHoldingBarsLong,
-                                                                      exits.maxHoldingBarsShort);
-        std::cout << "\nExit rules from the settings file: " << strategyRunOptions.describeExitRules()
-                  << std::endl;
-    }
-    else {
-        std::cout << "\nEnable same day exits?" << std::endl;
-        std::cout << "  1. No (default)" << std::endl;
-        std::cout << "  2. Yes" << std::endl;
-        std::cout << "Enter choice (1 or 2): ";
-        std::getline(std::cin, input);
-
-        const bool sameDayExitsInput = (input == "2");
-        if (sameDayExitsInput) {
-            std::cout << "Selected: Same day exits enabled" << std::endl;
-        } else {
-            std::cout << "Selected: Same day exits disabled (default)" << std::endl;
-        }
-
-        std::cout << "\nEnter max holding period for LONG positions in bars (default: 8, 0 = unlimited): ";
-        std::getline(std::cin, input);
-        const unsigned int maxHoldLongInput =
-            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
-
-        std::cout << "Enter max holding period for SHORT positions in bars (default: 8, 0 = unlimited): ";
-        std::getline(std::cin, input);
-        const unsigned int maxHoldShortInput =
-            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
-
-        strategyRunOptions = palvalidator::utils::StrategyRunOptions(sameDayExitsInput,
-                                                                      maxHoldLongInput,
-                                                                      maxHoldShortInput);
-
-        if (strategyRunOptions.isHoldingPeriodSymmetric()) {
-            std::cout << "Max holding period: " << strategyRunOptions.getMaxHoldingPeriodLong()
-                      << " bars (symmetric)" << std::endl;
-        } else {
-            std::cout << "Max holding period: long=" << strategyRunOptions.getMaxHoldingPeriodLong()
-                      << " bars, short=" << strategyRunOptions.getMaxHoldingPeriodShort()
-                      << " bars (asymmetric)" << std::endl;
-        }
-    }
+    // Exit rules, asked in every pipeline mode and in both modes: the permutation tests, the
+    // bootstrap stages and the reports all build their strategies with them. In settings mode the
+    // search's exit rules (the file's exits section) are shown for reference only; the validation
+    // exit rules are chosen here (DESIGN.md 9.2, decision 2, reversed).
+    const std::optional<mkc_palsetup::TradeExitSettings> searchExits =
+        settingsSetup ? settingsSetup->exits : std::nullopt;
+    strategyRunOptions = palvalidator::askExitRules(std::cin, std::cout, searchExits);
 
     // Set validation method based on pipeline mode
     ValidationMethod validationMethod;
@@ -1220,14 +1178,19 @@ int main(int argc, char **argv)
         std::cout << "Bootstrap Samples: " << numBootstrapSamples << std::endl;
     }
 
-    // In settings mode, where each exit value came from.
-    const std::string exitSource = !settingsSetup ? "" : exitsFromSettings ? " (settings file)" : " (prompt)";
     std::cout << "Same Day Exits: "
-              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << exitSource << std::endl;
+              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << std::endl;
     std::cout << "Max Holding Period (Long):  "
-              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << exitSource << std::endl;
+              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << std::endl;
     std::cout << "Max Holding Period (Short): "
-              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << exitSource << std::endl;
+              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << std::endl;
+    // In settings mode, the exit rules the search used, for reference.
+    if (searchExits)
+        std::cout << "Search Exit Rules (settings file): "
+                  << palvalidator::utils::StrategyRunOptions(searchExits->sameDayExits,
+                                                             searchExits->maxHoldingBarsLong,
+                                                             searchExits->maxHoldingBarsShort).describeExitRules()
+                  << std::endl;
     std::cout << "Risk-Free Rate: " << (g_riskParameters.riskFreeRate * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "Risk Premium: " << (g_riskParameters.riskPremium * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "=============================" << std::endl;

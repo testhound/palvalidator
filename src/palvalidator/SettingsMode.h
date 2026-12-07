@@ -12,7 +12,8 @@
 //   - the data file's FNV-1a 64 hash against the one recorded;
 //   - Pf = 2 on both sides (palvalidator's thresholds and policies assume it);
 //   - every pattern's target and stop against the settings' values for the target multiple.
-// The exit rules come from the file's exits section, when it has one.
+// The file's exits section (the search's exit rules) is read only to be shown: palvalidator asks for
+// the validation exit rules in both modes (ExitRulesPrompt.h; DESIGN.md 9.2, decision 2 reversed).
 
 #include <optional>
 #include <stdexcept>
@@ -57,7 +58,7 @@ namespace palvalidator
     std::string dataContentHash;
     mkc_timeseries::ValidatorConfigurationFields fields;   ///< as the config CSV would hold them
     SideTargetStop longSide, shortSide;
-    std::optional<mkc_palsetup::TradeExitSettings> exits;   ///< none: palsetup alone; ask
+    std::optional<mkc_palsetup::TradeExitSettings> exits;   ///< the search's; shown, not used (none: palsetup alone)
     std::vector<std::string> warnings;
   };
 

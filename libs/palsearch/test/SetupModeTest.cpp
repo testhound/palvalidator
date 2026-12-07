@@ -248,10 +248,10 @@ TEST_CASE("palsearch --setup: target multiple and one side", "[cli][setup]")
   CHECK_FALSE(s.result.shortResult);
   const rapidjson::Document mine = readJson(dir / "s.json");
   CHECK(text(mine["search"]["targetMultiple"]) == "2.0");
-  // the exit rules the search used, for palvalidator (step 9f)
+  // the exit rules the search used (palvalidator shows them for reference)
   const auto exits = mkc_palsetup::TradeExitSettings::fromSettings(mine);
   REQUIRE(exits);
-  CHECK(*exits == mkc_palsetup::TradeExitSettings{true, 8, 12});
+  CHECK(*exits == mkc_palsetup::TradeExitSettings{true, 0, 12});   // long: the default, none (PAL's)
   // the IR file goes where palsetup's 2:1 config CSV expects it
   const auto valDir = dir / "QQQ_Validation" / "Daily" / "Roc1" / "Validation_Files";
   CHECK(std::filesystem::exists(valDir / "Risk_Reward_2_1" / "QQQ_IR.txt"));

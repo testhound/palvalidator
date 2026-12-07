@@ -9,8 +9,8 @@
 # With --palsearch, each case is also run as `palsearch --setup` with the same request (step 9d):
 # every validation file it writes must equal palsetup's (same path, same SHA-256 in the manifest),
 # every validation file palsetup writes must be there, and its settings file must equal palsetup's
-# except for "program" and its "search" and "exits" sections; "exits" must hold the production
-# exit rules (no same-day exits, 8 bars per side), and palsetup's settings file has none. It also writes <SYM>_IR.txt (the export) in the
+# except for "program" and its "search" and "exits" sections; "exits" must hold palsearch's default
+# search exit rules, PAL's (same-day exits, no holding period), and palsetup's settings file has none. It also writes <SYM>_IR.txt (the export) in the
 # Risk_Reward_1_1 directory and no PAL_Files; its "validationFiles" section names that file for the
 # 1.0 multiple and otherwise equals palsetup's.
 #
@@ -121,7 +121,7 @@ for c in "${cases[@]}"; do
 import json, sys
 a, b = (json.load(open(f)) for f in sys.argv[1:3])
 exits = b.pop("exits", None)
-if "exits" in a or exits != {"sameDayExits": False, "maxHoldingBarsLong": 8, "maxHoldingBarsShort": 8}:
+if "exits" in a or exits != {"sameDayExits": True, "maxHoldingBarsLong": 0, "maxHoldingBarsShort": 0}:
     print("  exits section: palsetup", a.get("exits"), "palsearch", exits)
     sys.exit(1)
 ir = [(v["multiple"], v.pop("irFile")) for v in b.get("validationFiles", {}).get("targetMultiples", [])

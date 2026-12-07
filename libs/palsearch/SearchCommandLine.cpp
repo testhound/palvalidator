@@ -275,7 +275,7 @@ namespace mkc_palsearch
       "  --window N                candidate window in bars; 0 = the entire in-sample history\n"
       "                            (default 0)\n"
       "  --pal-compatible          PAL's settings: --window 500, --delay-blocking PalFormationBar,\n"
-      "                            --exit-prices unrounded, --same-day-exits yes, --max-hold 0\n"
+      "                            --exit-prices unrounded (the exit rules are PAL's by default)\n"
       "                            (PAL's tie handling is not yet implemented; ties are skipped)\n"
       "  --max-delay N             delays 0..N (default 5; 0 = no delay; at most 25)\n"
       "  --exit-prices MODE        tick: round each trade's target and stop to the security's\n"
@@ -286,12 +286,11 @@ namespace mkc_palsearch
       "                            SignalBar (flat on the signal bar, as the backtester and the\n"
       "                            generated code trade it; default) or PalFormationBar (PAL's\n"
       "                            rule: the pattern's formation bar is on or after the exit bar)\n"
-      "  --same-day-exits yes|no   stop and target active on the entry bar (default no, as\n"
-      "                            palvalidator's default and the generated WealthLab 8 code;\n"
-      "                            yes with --pal-compatible)\n"
+      "  --same-day-exits yes|no   stop and target active on the entry bar (default yes, as PAL;\n"
+      "                            palvalidator asks for its own exit rules at validation time)\n"
       "  --max-hold N              maximum holding period in bars, both sides: a trade still open\n"
-      "                            N bars after its entry bar exits at the next open (default 8, as\n"
-      "                            palvalidator; 0 = none, the default with --pal-compatible)\n"
+      "                            N bars after its entry bar exits at the next open (default 0 =\n"
+      "                            none, as PAL)\n"
       "  --max-hold-long N, --max-hold-short N  the same for one side\n"
       "  --min-trades N            default 9\n"
       "  --max-consecutive-losers N  default 4\n"
@@ -638,10 +637,11 @@ namespace mkc_palsearch
       delayBlocking ? *delayBlocking
                     : (palCompatible ? mkc_palsearch::DelayBlockingRule::PalFormationBar
                                      : mkc_palsearch::defaultDelayBlockingRule);
-    c.config.sameDayExits = sameDayExits.value_or(palCompatible);
-    const std::uint32_t defaultHold = palCompatible ? 0 : kDefaultMaxHoldingPeriod;
-    c.config.maxHoldingPeriodLong = maxHoldLong.value_or(defaultHold);
-    c.config.maxHoldingPeriodShort = maxHoldShort.value_or(defaultHold);
+    // The search's exit rules default to PAL's (same-day exits, no holding period), with or without
+    // --pal-compatible: the validation exit rules are chosen at validation time (DESIGN.md 8.6).
+    c.config.sameDayExits = sameDayExits.value_or(true);
+    c.config.maxHoldingPeriodLong = maxHoldLong.value_or(0);
+    c.config.maxHoldingPeriodShort = maxHoldShort.value_or(0);
     if (exitPrices.value_or(palCompatible ? "unrounded" : "tick") == "tick")
       {
         const std::string symbol =
