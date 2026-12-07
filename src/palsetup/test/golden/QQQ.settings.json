@@ -21,7 +21,7 @@
     "index": 5,
     "bar": "20210827",
     "tick": 0.01,
-    "tickSource": "SecurityAttributes_or_CLI"
+    "tickSource": "SecurityAttributes"
   },
   "split": {
     "method": "percent",

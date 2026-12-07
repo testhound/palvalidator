@@ -170,7 +170,7 @@ std::string setupSettingsJson(const SetupRunRecord& run)
                                        intraday));
     key(w, "tick");
     w.Double(clean.getTick());
-    text(w, "tickSource", run.cleanStart.knownTick ? "SecurityAttributes_or_CLI" : "Inferred");
+    text(w, "tickSource", run.cleanStart.tickSource);
     w.EndObject();
 
     // The split as asked for, then the periods it gave.

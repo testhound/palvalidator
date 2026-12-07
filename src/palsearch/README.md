@@ -67,7 +67,7 @@ ones. Percentages are plain numbers: `--long 1.08,1.39` means a 1.08% target and
 | `--format NAME` | `pal` (default), `tradestation`, `csi`, `csi-extended`, `pinnacle`, `wealth-lab`. |
 | `--timeframe NAME` | `Daily` (default) or `Intraday`. |
 | `--intraday-minutes N` | Bar length in minutes; required for intraday data with `--setup`. |
-| `--symbol SYM` | The symbol, for its tick and price rounding. Default: the letters at the start of the file name (`QQQ_daily.txt` → `QQQ`). |
+| `--symbol SYM` | The security. With it, the prices read are rounded as palsetup rounds them (an equity to 1/8 before 1997-06-01, 1/16 to 2001-04-08, then cents; a future to its tick; a symbol not in SecurityAttributes not at all); without it, and without `--setup`, prices are used as given. It also names the tick for `--exit-prices tick`. Default, for `--setup` and the exit tick: the letters at the start of the file name (`QQQ_daily.txt` → `QQQ`). palsetup's `<SYM>_IS.txt` is already rounded if palsetup wrote it on or after 2026-05-12. |
 
 ### Setup mode (`--setup`)
 

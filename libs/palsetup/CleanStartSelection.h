@@ -5,6 +5,7 @@
 // is adjusted for the timeframe, and a missing clean start is an error.
 
 #include <optional>
+#include <string>
 
 #include "PalSetupTypes.h"
 #include "TimeSeries.h"
@@ -21,6 +22,13 @@ struct CleanStartSelection
     CleanStartResult cleanStart;
     CleanStartConfig trimConfig;
     std::optional<double> knownTick;   // from the configuration or SecurityAttributes, if any
+    /// Where the analysis tick came from, as the details and settings files print it:
+    ///   "SecurityAttributes" - the symbol's tick (palsetup and palsearch --setup look it up);
+    ///   "DefaultEquityTick"  - the symbol is not in SecurityAttributes and the configuration gives
+    ///                          the default EquityTick, as both programs do then;
+    ///   "Configured"         - another tick the configuration gives;
+    ///   "Inferred"           - no tick known, so the analysis inferred one from the data.
+    std::string tickSource;
 };
 
 /**

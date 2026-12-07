@@ -22,7 +22,7 @@
     "index": 70,
     "bar": "20120417T090000",
     "tick": 0.01,
-    "tickSource": "SecurityAttributes_or_CLI"
+    "tickSource": "SecurityAttributes"
   },
   "split": {
     "method": "date",

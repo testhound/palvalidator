@@ -114,7 +114,7 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
 
     FileOperations files;
     files.writeValidationFiles(paths, setup.split, config, *setup.series, setup.dates);
-    files.writeSeparateDetailsFile(paths.getValDir(), config, stats, setup.selection.cleanStart,
+    files.writeSeparateDetailsFile(paths.getValDir(), config, stats, setup.selection,
                                    setup.split, out.spreads);
     out.settingsFile = settingsFile ? *settingsFile
                                     : paths.getValDir() / (config.getTickerSymbol() + "_settings.json");
