@@ -1,29 +1,29 @@
 {
   "computation_policies": {
-    "_comment_enabled": "Only policies in this list will be available for selection. Remove policies to hide them from users.",
+    "_comment_enabled": "Only policies in this list will be available for selection, numbered in this order. Remove policies to hide them from users; add new ones at the end so existing numbers do not change.",
     "enabled": [
+	"RegularizedLogProfitFactorPolicy",
 	"RobustProfitFactorPolicy",
 	"AllHighResLogPFPolicy",
 	"GatedPerformanceScaledPalPolicy",
 	"BootStrappedProfitFactorPolicy",
-	"BootStrappedLogProfitFactorPolicy",
 	"BootStrappedProfitabilityPFPolicy",
-	"BootStrappedSharpeRatioPolicy",
+	"LogReturnSharpeRatioPolicy",
 	"GeoMeanPolicy",
 	"MeanLogReturnPolicy"
     ],
-    "default": "BootStrappedLogProfitFactorPolicy",
+    "default": "RegularizedLogProfitFactorPolicy",
     "groups": {
       "recommended": {
-        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy"],
+        "policies": ["BootStrappedProfitFactorPolicy", "RegularizedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy"],
         "description": "Primary bootstrap-based policies for robust statistical analysis"
       },
       "basic": {
-        "policies": ["BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"],
+        "policies": ["BootStrappedProfitFactorPolicy", "RegularizedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"],
         "description": "Bootstrap and basic profit factor policies for standard analysis"
       },
       "advanced": {
-        "policies": ["GatedPerformanceScaledPalPolicy", "BootStrappedSharpeRatioPolicy"],
+        "policies": ["GatedPerformanceScaledPalPolicy", "LogReturnSharpeRatioPolicy"],
         "description": "Advanced PAL analysis with performance gating and scaling"
       },
       "experimental": {

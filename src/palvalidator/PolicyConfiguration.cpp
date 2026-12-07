@@ -1,4 +1,6 @@
 #include "PolicyConfiguration.h"
+#include "PolicyRenames.h"
+#include <optional>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -97,21 +99,21 @@ std::vector<std::string> PolicyConfiguration::validate(const std::vector<std::st
 PolicyConfiguration PolicyConfiguration::createDefault() {
     PolicyConfiguration config;
     
-    // Default enabled policies (including Bootstrap policies)
+    // Default enabled policies, in menu order (the same list as permutation_test_policies.json)
     config.enabledPolicies_ = {
+        "RegularizedLogProfitFactorPolicy",
         "RobustProfitFactorPolicy",
         "AllHighResLogPFPolicy",
         "GatedPerformanceScaledPalPolicy",
         "BootStrappedProfitFactorPolicy",
-        "BootStrappedLogProfitFactorPolicy",
         "BootStrappedProfitabilityPFPolicy",
         // BootStrappedLogProfitabilityPFPolicy is disabled until it is redesigned (DESIGN.md 8.14).
-        "BootStrappedSharpeRatioPolicy",
+        "LogReturnSharpeRatioPolicy",
 	"GeoMeanPolicy",
 	"MeanLogReturnPolicy"
     };
     
-    config.defaultPolicy_ = "BootStrappedLogProfitFactorPolicy";
+    config.defaultPolicy_ = "RegularizedLogProfitFactorPolicy";
     
     // Set policy settings to show experimental policies by default
     config.policySettings_.filterExperimental = false;
@@ -120,17 +122,17 @@ PolicyConfiguration PolicyConfiguration::createDefault() {
     
     // Create default groups
     config.policyGroups_["recommended"] = PolicyGroup(
-        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy"},
+        {"BootStrappedProfitFactorPolicy", "RegularizedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy"},
         "Primary bootstrap-based policies for robust statistical analysis"
     );
     
     config.policyGroups_["basic"] = PolicyGroup(
-        {"BootStrappedProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"},
+        {"BootStrappedProfitFactorPolicy", "RegularizedLogProfitFactorPolicy", "BootStrappedProfitabilityPFPolicy", "RobustProfitFactorPolicy", "AllHighResLogPFPolicy"},
         "Bootstrap and basic profit factor policies for standard analysis"
     );
     
     config.policyGroups_["advanced"] = PolicyGroup(
-        {"GatedPerformanceScaledPalPolicy", "BootStrappedSharpeRatioPolicy"},
+        {"GatedPerformanceScaledPalPolicy", "LogReturnSharpeRatioPolicy"},
         "Advanced PAL analysis with performance gating and scaling"
     );
     
@@ -183,6 +185,18 @@ PolicyConfiguration PolicyConfiguration::createWithAllPolicies(const std::vector
     return config;
 }
 
+std::string PolicyConfiguration::currentPolicyName(const std::string& name) {
+    const std::optional<std::string> renamed = renamedPolicy(name);
+    if (!renamed) {
+        return name;
+    }
+    const std::string warning = renamedPolicyWarning(name, *renamed);
+    if (std::find(warnings_.begin(), warnings_.end(), warning) == warnings_.end()) {
+        warnings_.push_back(warning);
+    }
+    return *renamed;
+}
+
 // Simple JSON parser implementation
 bool PolicyConfiguration::parseJson(const std::string& jsonContent) {
     // This is a simplified JSON parser for our specific use case
@@ -193,6 +207,7 @@ bool PolicyConfiguration::parseJson(const std::string& jsonContent) {
         enabledPolicies_.clear();
         policyGroups_.clear();
         defaultPolicy_.clear();
+        warnings_.clear();
         
         // Find computation_policies section
         size_t policiesStart = jsonContent.find("\"computation_policies\"");
@@ -219,7 +234,7 @@ bool PolicyConfiguration::parseJson(const std::string& jsonContent) {
                     if (quoteEnd == std::string::npos) break;
                     
                     std::string policy = arrayContent.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-                    enabledPolicies_.push_back(policy);
+                    enabledPolicies_.push_back(currentPolicyName(policy));
                     
                     pos = quoteEnd + 1;
                 }
@@ -233,7 +248,7 @@ bool PolicyConfiguration::parseJson(const std::string& jsonContent) {
             if (quoteStart != std::string::npos) {
                 size_t quoteEnd = jsonContent.find("\"", quoteStart + 1);
                 if (quoteEnd != std::string::npos) {
-                    defaultPolicy_ = jsonContent.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
+                    defaultPolicy_ = currentPolicyName(jsonContent.substr(quoteStart + 1, quoteEnd - quoteStart - 1));
                 }
             }
         }
@@ -320,7 +335,7 @@ bool PolicyConfiguration::parseJson(const std::string& jsonContent) {
                                         if (quoteEnd == std::string::npos) break;
                                         
                                         std::string policy = arrayContent.substr(quoteStart + 1, quoteEnd - quoteStart - 1);
-                                        groupPolicies.push_back(policy);
+                                        groupPolicies.push_back(currentPolicyName(policy));
                                         
                                         policyPos = quoteEnd + 1;
                                     }

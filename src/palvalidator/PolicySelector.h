@@ -64,7 +64,8 @@ public:
 
     /**
      * @brief A policy named on the command line (--permutation-policy): an exact class name
-     *        among `menu`.
+     *        among `menu`. A renamed policy's old name (PolicyRenames.h) is accepted with a
+     *        warning.
      * @throws PolicySelectionError if it is unknown or not enabled
      */
     static std::string resolvePolicyName(const std::string& name, const std::vector<std::string>& menu);

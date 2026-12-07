@@ -39,6 +39,8 @@ namespace palvalidator
                             search.found->source + "): " + config.getLastError());
     log << "Permutation-test policy configuration: " << file << " (" << search.found->source << ")"
         << std::endl;
+    for (const std::string& warning : config.getWarnings())
+      log << warning << " (in " << file << ")" << std::endl;
     return config;
   }
 }

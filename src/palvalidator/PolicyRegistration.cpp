@@ -192,8 +192,8 @@ namespace statistics
         {"Sufficient sample size", "Bootstrap libraries"}
     );
     
-    registerPolicyWithMetadata<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
-        "BootStrappedLogProfitFactorPolicy",
+    registerPolicyWithMetadata<mkc_timeseries::RegularizedLogProfitFactorPolicy>(
+        "RegularizedLogProfitFactorPolicy",
         // Display text only (DESIGN.md 8.13): the class does not bootstrap; renaming it is pending.
         "Regularized Log Profit Factor",
         "Log profit factor of the bar-by-bar returns, with ruin clipping, a denominator floor and a weak prior (strength 0.01); not bootstrapped despite the class name. Needs 9 trades and 10 bars",
@@ -229,8 +229,8 @@ namespace statistics
         {"Large dataset", "Statistical computing resources"}
     );
     
-    registerPolicyWithMetadata<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
-        "BootStrappedSharpeRatioPolicy",
+    registerPolicyWithMetadata<mkc_timeseries::LogReturnSharpeRatioPolicy>(
+        "LogReturnSharpeRatioPolicy",
         // Display text only (DESIGN.md 8.13): the class does not bootstrap; renaming it is pending.
         "Sharpe Ratio of Log Returns",
         "Sharpe ratio of the bar-by-bar log returns, log(1 + r); not bootstrapped despite the class name. Needs 9 trades and 20 bars",

@@ -1,4 +1,6 @@
 #include "PolicySelector.h"
+#include "PolicyRenames.h"
+#include <iostream>
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
@@ -12,10 +14,12 @@ std::vector<std::string> PolicySelector::menuPolicies(const std::vector<std::str
 {
     std::vector<std::string> filteredPolicies = availablePolicies;
     if (config) {
-        // Only show enabled policies from configuration
+        // The enabled policies that are registered, in the order of the enabled list, so that a
+        // rename or a new registered policy never renumbers the menu (DESIGN.md 8.13).
         std::vector<std::string> enabledPolicies;
-        for (const std::string& policy : availablePolicies) {
-            if (config->isPolicyEnabled(policy)) {
+        for (const std::string& policy : config->getEnabledPolicies()) {
+            if (std::find(availablePolicies.begin(), availablePolicies.end(), policy) != availablePolicies.end() &&
+                std::find(enabledPolicies.begin(), enabledPolicies.end(), policy) == enabledPolicies.end()) {
                 enabledPolicies.push_back(policy);
             }
         }
@@ -28,7 +32,6 @@ std::vector<std::string> PolicySelector::menuPolicies(const std::vector<std::str
         if (settings.filterExperimental) {
             filteredPolicies = filterExperimentalPolicies(filteredPolicies);
         }
-        filteredPolicies = sortPolicies(filteredPolicies, settings.sortBy);
     }
 
     if (filteredPolicies.empty()) {
@@ -90,6 +93,13 @@ std::string PolicySelector::resolveChoice(const std::string& input, const std::v
     if (std::find(menu.begin(), menu.end(), text) != menu.end()) {
         return text;
     }
+    // A renamed policy's old name, exactly (PolicyRenames.h).
+    if (const auto renamed = palvalidator::renamedPolicy(text)) {
+        if (std::find(menu.begin(), menu.end(), *renamed) != menu.end()) {
+            std::cout << palvalidator::renamedPolicyWarning(text, *renamed) << std::endl;
+            return *renamed;
+        }
+    }
     auto lower = [](std::string v) {
         std::transform(v.begin(), v.end(), v.begin(), [](unsigned char ch) { return std::tolower(ch); });
         return v;
@@ -110,8 +120,14 @@ std::string PolicySelector::resolveChoice(const std::string& input, const std::v
     throw PolicySelectionError(text + " matches more than one policy: " + joined(matches));
 }
 
-std::string PolicySelector::resolvePolicyName(const std::string& name, const std::vector<std::string>& menu)
+std::string PolicySelector::resolvePolicyName(const std::string& givenName, const std::vector<std::string>& menu)
 {
+    // A renamed policy's old name is accepted, with a warning (PolicyRenames.h).
+    std::string name = givenName;
+    if (const auto renamed = palvalidator::renamedPolicy(givenName)) {
+        std::cout << palvalidator::renamedPolicyWarning(givenName, *renamed) << std::endl;
+        name = *renamed;
+    }
     if (std::find(menu.begin(), menu.end(), name) != menu.end()) {
         return name;
     }

@@ -756,7 +756,7 @@ void usage()
     printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
     printf("                the executable; built-in defaults if none is found)\n");
     printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
-    printf("                BootStrappedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
+    printf("                RegularizedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
     printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }

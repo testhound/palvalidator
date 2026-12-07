@@ -61,7 +61,7 @@ out-of-sample dates, timeframe), from different places:
 | `--target-multiple M` | Settings mode: which `Risk_Reward_*` files to use (0.5, 1.0 or 2.0) when the settings file records no search. Default 1.0. |
 | `--ir FILE` | Settings mode: the pattern file (default: the one the settings file records). |
 | `--permutation-policies FILE` | The policy file (below). |
-| `--permutation-policy NAME` | The permutation-test policy, by class name, instead of the prompt. It must be enabled in the policy file. |
+| `--permutation-policy NAME` | The permutation-test policy, by class name, instead of the prompt. It must be enabled in the policy file. The old names of the two renamed policies (`BootStrappedLogProfitFactorPolicy`, now `RegularizedLogProfitFactorPolicy`; `BootStrappedSharpeRatioPolicy`, now `LogReturnSharpeRatioPolicy`) are still accepted, here and in the policy file, with a warning, until the end of step 11 of the implementation plan (DESIGN.md §9). |
 | `--bcastats` | Write BCa bootstrap diagnostics to CSV files. |
 | `--version` | Print the version and exit. |
 
@@ -84,7 +84,7 @@ In this order (press Enter for the default):
 | Validation method: 1 Masters, 2 Romano-Wolf, 3 Benjamini-Hochberg, 4 Unadjusted | 4 | modes 1, 2 |
 | False discovery rate | 0.10 | Benjamini-Hochberg |
 | Partitioning: by direction (or none) / by detailed family | 1 | Masters, Romano-Wolf, Benjamini-Hochberg |
-| Permutation-test policy (a numbered menu) | the policy file's `default` | modes 1, 2, without `--permutation-policy`, if `interactive_mode` is on |
+| Permutation-test policy (a numbered menu, in the order of the policy file's `enabled` list) | the policy file's `default` (number 1) | modes 1, 2, without `--permutation-policy`, if `interactive_mode` is on |
 | Risk-free rate, % | 3 | always |
 | Risk premium, % | 5 | always |
 
@@ -146,8 +146,8 @@ Sharpe ratio, and so on (`libs/statistics`, `mkc_timeseries` namespace). All are
 ```json
 {
   "computation_policies": {
-    "enabled": ["RobustProfitFactorPolicy", "BootStrappedLogProfitFactorPolicy", "..."],
-    "default": "BootStrappedLogProfitFactorPolicy",
+    "enabled": ["RobustProfitFactorPolicy", "RegularizedLogProfitFactorPolicy", "..."],
+    "default": "RegularizedLogProfitFactorPolicy",
     "groups": { "...": "not used by PalValidator" }
   },
   "policy_settings": { "interactive_mode": true, "...": "..." }

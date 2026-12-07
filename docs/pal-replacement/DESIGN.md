@@ -918,9 +918,10 @@ Done:
 - Pure refactor: the backtester unit tests, `BacktesterAgreementTest`, the full test-10 grid and all
   other unit tests pass unchanged.
 
-### 8.13 Permutation-test policy selection (done; class renames pending)
+### 8.13 Permutation-test policy selection (done)
 palvalidator's prompt for the permutation-test policy (the Monte Carlo statistic) was hard to use
-correctly. The owner's policy is `BootStrappedLogProfitFactorPolicy`, the file's `"default"`. Before
+correctly. The owner's policy is `RegularizedLogProfitFactorPolicy` (formerly
+`BootStrappedLogProfitFactorPolicy`), the file's `"default"`. Before
 this change:
 - Enter selected menu item 1, `AllHighResLogPFPolicy`. The prompt's default was hard-coded to 1, and
   the file's `"default"` was used only with `interactive_mode` false.
@@ -932,7 +933,7 @@ this change:
 
 Decided and done (owner):
 - **A. Enter selects the configured default.** The prompt reads `Select a policy by number or class
-  name (default: 2 = Regularized Log Profit Factor [BootStrappedLogProfitFactorPolicy])`, and the
+  name (default: 1 = Regularized Log Profit Factor [RegularizedLogProfitFactorPolicy])`, and the
   menu marks it `(default)`. The default must be given, registered and offered (enabled). Otherwise
   palvalidator stops with an error before any prompt; there is no silent fallback. The
   recommendation line shows the configured default.
@@ -960,17 +961,28 @@ Decided and done (owner):
   `BootStrappedProfitFactorPolicy`, `BootStrappedProfitabilityPFPolicy` and
   `BootStrappedLogProfitabilityPFPolicy` do bootstrap, and keep their text.
 
-**Pending: renaming the two classes.** The class names are the policy names in
-`permutation_test_policies.json`, the registry, the `PolicyFactory` wrapper specializations, the
-`--permutation-policy` option and the tests. A rename (for example `RegularizedLogProfitFactorPolicy`,
-`LogReturnSharpeRatioPolicy`) would accept the old names, with a warning, for a transition period,
-like the policy-file rename (Section 9.3). It is not scheduled.
+**Done: the two classes renamed.** `BootStrappedLogProfitFactorPolicy` is now
+`RegularizedLogProfitFactorPolicy`, and `BootStrappedSharpeRatioPolicy` is now
+`LogReturnSharpeRatioPolicy`: in the classes, `permutation_test_policies.json`, `createDefault()`, the
+registry, the `PolicyFactory` wrapper specializations, the help text and the tests. Behaviour is
+unchanged.
+- **Old names accepted, with a warning, until the end of step 11** (`PolicyRenames.h`), as was
+  planned for `policies.json` (Section 9.3): in the policy file (`"enabled"`, `"default"`,
+  `"groups"`; one warning per old name, after the line naming the file), in
+  `--permutation-policy` and, typed exactly, at the prompt. The warning says when the old name stops
+  being accepted. The registry holds only the new names. At the end of step 11, `PolicyRenames.h`
+  and its uses are removed.
+- **The menu follows the enabled list (owner).** It lists the enabled, registered policies in the
+  order of the file's `"enabled"` list (or `createDefault()`'s), no longer sorted by class name, so
+  a rename or a newly registered policy never renumbers it. `RegularizedLogProfitFactorPolicy` is
+  first in both lists, so the default is number 1. New policies go at the end of the list.
 
 ### 8.14 `BootStrappedLogProfitabilityPFPolicy` is disabled until it is redesigned (pending)
 The policy is registered, but it is no longer in the enabled list of `permutation_test_policies.json`
 or of `createDefault()`. It is not on the menu, and `--permutation-policy` rejects it as registered but
-not enabled. The menu now has 9 policies. The default is still number 2; the policies after
-`BootStrappedLogProfitFactorPolicy` move up one. Its code, registry entry and `PolicyFactory`
+not enabled. The menu now has 9 policies. The default was still number 2 (it is number 1 since the
+menu follows the enabled list, Section 8.13); the policies after `BootStrappedLogProfitFactorPolicy`
+moved up one. Its code, registry entry and `PolicyFactory`
 wrappers are unchanged; it is removed from the unused `groups` too.
 
 Already fixed: its target and stop were used as fractions but are in percent, so a stop of 1% or more
@@ -1475,8 +1487,8 @@ file. The generic name is replaced:
   later.
 - Left alone (owner): `createDefault()` repeats the file's enabled list. Of the file's contents,
   palvalidator uses only the enabled list, the default and the settings. The groups are used only by
-  `PolicySelector` functions that `main` never calls, and `sort_by` is not parsed (the menu is sorted
-  by name). This is noted in `PolicyConfiguration.h`.
+  `PolicySelector` functions that `main` never calls, and `sort_by` is not parsed (the menu now follows
+  the enabled list's order, Section 8.13). This is noted in `PolicyConfiguration.h`.
 - The test fixture `src/palvalidator/test/config/policies.json` was removed on 2026-12-07. It had
   drifted from the shipped file (its groups differed), and `PolicyConfigurationSyncTest` compared it,
   not the shipped file, with `createDefault()`. The test now reads the shipped file. The built-in

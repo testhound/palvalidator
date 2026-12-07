@@ -163,7 +163,7 @@ namespace mkc_timeseries
   };
 
   /**
- * @class BootStrappedLogProfitFactorPolicy
+ * @class RegularizedLogProfitFactorPolicy
  * @brief Permutation test policy returning a symmetric log-profit-factor (log PF).
  *
  * Computes log(PF) from high-resolution bar returns using
@@ -178,7 +178,7 @@ namespace mkc_timeseries
  * @tparam Decimal Numeric type (e.g., num::DefaultNumber).
  */
 template <class Decimal>
-class BootStrappedLogProfitFactorPolicy
+class RegularizedLogProfitFactorPolicy
 {
 public:
   /**
@@ -195,7 +195,7 @@ public:
     // Enforce single-strategy invariant.
     if (bt->getNumStrategies() != 1) {
       throw BackTesterException(
-        "BootStrappedLogProfitFactorPolicy::getPermutationTestStatistic - "
+        "RegularizedLogProfitFactorPolicy::getPermutationTestStatistic - "
         "expected exactly one strategy");
     }
 
@@ -205,7 +205,7 @@ public:
     // programming contract violation, not a recoverable runtime condition.
     if (!std::dynamic_pointer_cast<PalStrategy<Decimal>>(strat)) {
       throw BackTesterException(
-        "BootStrappedLogProfitFactorPolicy::getPermutationTestStatistic - "
+        "RegularizedLogProfitFactorPolicy::getPermutationTestStatistic - "
         "strategy is not a PalStrategy");
     }
 
@@ -389,7 +389,7 @@ public:
   };
 
   /**
- * @class BootStrappedSharpeRatioPolicy
+ * @class LogReturnSharpeRatioPolicy
  * @brief Permutation test policy returning a Sharpe ratio computed over log returns.
  *
  * Converts bar-by-bar percent returns to log space via log(1 + r), then
@@ -401,7 +401,7 @@ public:
  * @tparam Decimal Numeric type (e.g., num::DefaultNumber).
  */
 template <class Decimal>
-class BootStrappedSharpeRatioPolicy
+class LogReturnSharpeRatioPolicy
 {
 public:
   /**
@@ -416,7 +416,7 @@ public:
   {
     if (bt->getNumStrategies() != 1) {
       throw BackTesterException(
-        "BootStrappedSharpeRatioPolicy::getPermutationTestStatistic - "
+        "LogReturnSharpeRatioPolicy::getPermutationTestStatistic - "
         "expected exactly one strategy, got "
         + std::to_string(bt->getNumStrategies()));
     }
