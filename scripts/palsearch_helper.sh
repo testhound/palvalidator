@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# palsearch_sameday_pair - run palsearch --setup twice on one data file, once with
+# palsearch_helper.sh - run palsearch --setup twice on one data file, once with
 # same-day exits disabled and once enabled, into two separate output directories:
 #
 #     <SYMBOL>_Validation_SameDay_False/
 #     <SYMBOL>_Validation_SameDay_True/
 #
 # Usage:
-#     palsearch_sameday_pair [--force] DATA_FILE [-- extra palsearch options...]
+#     palsearch_helper.sh [--force] DATA_FILE [-- extra palsearch options...]
 #
 # The script asks for the symbol, the data format, the in-sample end date and the
 # out-of-sample end date. Anything after "--" is passed unchanged to both palsearch
