@@ -16,6 +16,8 @@
   (`build/libs/palsearch/palsearch_unit_tests "[test10]"`; the default run covers only two of its
   six exit configurations).
 
+Pull requests: I open them manually. After pushing a branch, write the PR description to docs/pr/<branch-name>.md (not committed, or in /tmp only if I say so) and give me the GitHub link to create the PR.
+
 ## Build and test
 
 Build directory: `build/` (already configured with CMake).
