@@ -7,9 +7,14 @@
 #include <unordered_set>
 #include <algorithm>
 #include <iomanip>
+#include <fstream>
+#include <optional>
+#include <tuple>
+#include <utility>
 
 #include "PalParseDriver.h"
 #include "PalAst.h"
+#include "PatternComparison.h"
 #include "number.h"
 #include "version.h"
 
@@ -103,132 +108,6 @@ std::shared_ptr<PriceActionLabSystem> parsePatternFile(const std::filesystem::pa
 }
 
 /**
- * @brief Compares two pattern systems and generates a comparison report
- * @param system1 First pattern system
- * @param system2 Second pattern system
- * @param file1Name Name of first file for reporting
- * @param file2Name Name of second file for reporting
- */
-void comparePatternSystems(const std::shared_ptr<PriceActionLabSystem>& system1,
-                          const std::shared_ptr<PriceActionLabSystem>& system2,
-                          const std::string& file1Name,
-                          const std::string& file2Name)
-{
-    cout << "\n" << string(80, '=') << endl;
-    cout << "PATTERN COMPARISON REPORT" << endl;
-    cout << string(80, '=') << endl;
-    
-    // Collect all patterns from both systems
-    set<PALPatternPtr> patterns1, patterns2;
-    set<PALPatternPtr> commonPatterns, uniqueToFile1, uniqueToFile2;
-    
-    // Add all patterns from system1
-    for (auto it = system1->allPatternsBegin(); it != system1->allPatternsEnd(); ++it) {
-        patterns1.insert(*it);
-    }
-    
-    // Add all patterns from system2
-    for (auto it = system2->allPatternsBegin(); it != system2->allPatternsEnd(); ++it) {
-        patterns2.insert(*it);
-    }
-    
-    // Find common and unique patterns
-    for (const auto& pattern1 : patterns1) {
-        bool found = false;
-        for (const auto& pattern2 : patterns2) {
-            if (*pattern1 == *pattern2) {
-                commonPatterns.insert(pattern1);
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            uniqueToFile1.insert(pattern1);
-        }
-    }
-    
-    for (const auto& pattern2 : patterns2) {
-        bool found = false;
-        for (const auto& pattern1 : patterns1) {
-            if (*pattern1 == *pattern2) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            uniqueToFile2.insert(pattern2);
-        }
-    }
-    
-    // Generate summary report
-    cout << "\nSUMMARY:" << endl;
-    cout << string(40, '-') << endl;
-    cout << "File 1: " << file1Name << endl;
-    cout << "  Total patterns: " << patterns1.size() << endl;
-    
-    cout << "\nFile 2: " << file2Name << endl;
-    cout << "  Total patterns: " << patterns2.size() << endl;
-    
-    cout << "\nComparison Results:" << endl;
-    cout << "  Common patterns (exist in both files): " << commonPatterns.size() << endl;
-    cout << "  Patterns unique to file 1: " << uniqueToFile1.size() << endl;
-    cout << "  Patterns unique to file 2: " << uniqueToFile2.size() << endl;
-    
-    // Show detailed breakdown by pattern type
-    size_t commonLong = 0, commonShort = 0;
-    size_t unique1Long = 0, unique1Short = 0;
-    size_t unique2Long = 0, unique2Short = 0;
-    
-    for (const auto& pattern : commonPatterns) {
-        if (pattern->isLongPattern()) commonLong++;
-        else commonShort++;
-    }
-    
-    for (const auto& pattern : uniqueToFile1) {
-        if (pattern->isLongPattern()) unique1Long++;
-        else unique1Short++;
-    }
-    
-    for (const auto& pattern : uniqueToFile2) {
-        if (pattern->isLongPattern()) unique2Long++;
-        else unique2Short++;
-    }
-    
-    cout << "\nDetailed Breakdown:" << endl;
-    cout << string(40, '-') << endl;
-    cout << "Common patterns:" << endl;
-    cout << "  Long patterns:  " << commonLong << endl;
-    cout << "  Short patterns: " << commonShort << endl;
-    
-    cout << "\nPatterns unique to file 1 (" << file1Name << "):" << endl;
-    cout << "  Long patterns:  " << unique1Long << endl;
-    cout << "  Short patterns: " << unique1Short << endl;
-    
-    cout << "\nPatterns unique to file 2 (" << file2Name << "):" << endl;
-    cout << "  Long patterns:  " << unique2Long << endl;
-    cout << "  Short patterns: " << unique2Short << endl;
-    
-    // Show percentage overlap
-    double totalUnique = patterns1.size() + patterns2.size();
-    double overlapPercentage = (totalUnique > 0) ? (2.0 * commonPatterns.size() / totalUnique) * 100.0 : 0.0;
-    
-    cout << "\nOverlap Analysis:" << endl;
-    cout << string(40, '-') << endl;
-    cout << fixed << setprecision(2);
-    cout << "Pattern overlap: " << overlapPercentage << "%" << endl;
-    cout << "Jaccard similarity: " << fixed << setprecision(4);
-    
-    if (patterns1.size() + patterns2.size() - commonPatterns.size() > 0) {
-        double jaccard = (double)commonPatterns.size() / (patterns1.size() + patterns2.size() - commonPatterns.size());
-        cout << jaccard << endl;
-    } else {
-        cout << "1.0000" << endl;
-    }
-    
-    cout << string(80, '=') << endl;
-}
-
-/**
  * @brief Prompts user for a yes/no answer (default is yes)
  * @param prompt The prompt message to display
  * @return true if user answered yes (or pressed enter), false otherwise
@@ -307,8 +186,18 @@ void displayUsage(const string& programName)
     cout << "  FILE2     Path to the second PAL IR file" << endl;
     cout << endl;
     cout << "Options:" << endl;
-    cout << "  --version    Show version information and exit" << endl;
-    cout << "  -h, --help   Show this help message" << endl;
+    cout << "  --unmatched-dir DIR   Write the patterns without a match to DIR (created if needed):" << endl;
+    cout << "                        <FILE1 stem>_file1_only.txt and <FILE2 stem>_file2_only.txt," << endl;
+    cout << "                        in PAL's export format" << endl;
+    cout << "  --compare-stats       Compare Trades, win % and CL of the matched patterns; with" << endl;
+    cout << "                        --unmatched-dir, write the disagreeing pairs to" << endl;
+    cout << "                        DIR/stats_differences.txt" << endl;
+    cout << "  --win-tolerance P     With --compare-stats: win % may differ by up to P percentage" << endl;
+    cout << "                        points (default 0, exact)" << endl;
+    cout << "  --stats-out FILE      With --compare-stats: write the disagreeing pairs to FILE" << endl;
+    cout << "  --version             Show version information and exit" << endl;
+    cout << "  -h, --help            Show this help message" << endl;
+    cout << "  Options that take a value accept --opt VALUE and --opt=VALUE." << endl;
     cout << endl;
     cout << "Description:" << endl;
     cout << "  Compares two PAL IR files and reports:" << endl;
@@ -316,6 +205,7 @@ void displayUsage(const string& programName)
     cout << "  - Number of patterns common to both files" << endl;
     cout << "  - Number of patterns unique to first file" << endl;
     cout << "  - Number of patterns unique to second file" << endl;
+    cout << "  - The share of each file's patterns the other file contains, by side" << endl;
     cout << "  - Pattern overlap percentage and Jaccard similarity" << endl;
     cout << endl;
 }
@@ -329,12 +219,43 @@ int main(int argc, char* argv[])
     
     string file1Path, file2Path;
     bool showHelp = false;
-    
+    optional<string> unmatchedDir, statsOut, winToleranceText;
+    bool compareStats = false;
+
     // Parse command line arguments
     for (int i = 1; i < argc; i++) {
         string arg = argv[i];
-        
-        if (arg == "--version") {
+
+        // An option with a value: --opt VALUE or --opt=VALUE.
+        optional<string>* valueOption = nullptr;
+        string optionName = arg.substr(0, arg.find('='));
+        if (optionName == "--unmatched-dir") valueOption = &unmatchedDir;
+        else if (optionName == "--stats-out") valueOption = &statsOut;
+        else if (optionName == "--win-tolerance") valueOption = &winToleranceText;
+        if (valueOption) {
+            if (arg.size() > optionName.size()) {
+                *valueOption = arg.substr(optionName.size() + 1);
+            }
+            else if (i + 1 < argc) {
+                *valueOption = argv[++i];
+            }
+            else {
+                cerr << "Error: " << optionName << " needs a value" << endl;
+                displayUsage(argv[0]);
+                return INVALID_INPUT_ERROR;
+            }
+            if ((*valueOption)->empty()) {
+                cerr << "Error: " << optionName << " needs a value" << endl;
+                displayUsage(argv[0]);
+                return INVALID_INPUT_ERROR;
+            }
+            continue;
+        }
+
+        if (arg == "--compare-stats") {
+            compareStats = true;
+        }
+        else if (arg == "--version") {
             cout << palvalidator::Version::getAboutString() << endl;
             return SUCCESS;
         }
@@ -366,6 +287,29 @@ int main(int argc, char* argv[])
     if (showHelp) {
         displayUsage(argv[0]);
         return SUCCESS;
+    }
+
+    // --win-tolerance and --stats-out belong to --compare-stats.
+    for (const auto& [given, name] : {pair<bool, const char*>{winToleranceText.has_value(), "--win-tolerance"},
+                                      {statsOut.has_value(), "--stats-out"}}) {
+        if (given && !compareStats) {
+            cerr << "Error: " << name << " needs --compare-stats" << endl;
+            displayUsage(argv[0]);
+            return INVALID_INPUT_ERROR;
+        }
+    }
+
+    decimal7 winTolerance(0);
+    if (winToleranceText) {
+        const string& t = *winToleranceText;
+        const bool wellFormed = t.find_first_not_of("0123456789.") == string::npos &&
+                                count(t.begin(), t.end(), '.') <= 1 && t != ".";
+        if (!wellFormed) {
+            cerr << "Error: --win-tolerance must be a number of percentage points, 0 or more: " << t << endl;
+            displayUsage(argv[0]);
+            return INVALID_INPUT_ERROR;
+        }
+        winTolerance = decimal7(t);
     }
     
     // -----------------------------------------------------------------------
@@ -485,10 +429,60 @@ int main(int argc, char* argv[])
         }
         
         // Compare the pattern systems
-        comparePatternSystems(system1, system2,
-                            filePath1.filename().string(),
-                            filePath2.filename().string());
-        
+        const auto result = palfilecompare::comparePatterns(palfilecompare::patternsOf(*system1),
+                                                            palfilecompare::patternsOf(*system2));
+        palfilecompare::printComparisonReport(cout, result,
+                                              filePath1.filename().string(),
+                                              filePath2.filename().string());
+
+        optional<palfilecompare::StatisticsComparison> stats;
+        if (compareStats) {
+            stats = palfilecompare::compareStatistics(result.pairs, winTolerance);
+            palfilecompare::printStatisticsReport(cout, *stats);
+        }
+
+        // Output files. A file that cannot be written is a file system error.
+        try {
+            if (unmatchedDir) {
+                const filesystem::path dir(*unmatchedDir);
+                filesystem::create_directories(dir);
+                cout << "\nUnmatched patterns:" << endl;
+                for (const auto& [file, only, which] :
+                     {tuple<const filesystem::path&, const vector<PALPatternPtr>&, const char*>{filePath1, result.onlyInFile1, "file1"},
+                      {filePath2, result.onlyInFile2, "file2"}}) {
+                    const filesystem::path out = dir / (file.stem().string() + "_" + which + "_only.txt");
+                    const auto written = palfilecompare::writePatternFile(out, only);
+                    cout << "  " << written.written << " patterns written to " << out.string() << endl;
+                    if (written.fallback > 0) {
+                        cerr << "Warning: " << written.fallback << " of the patterns in " << out.string()
+                             << " could not be written in PAL's exact format (for example, conditions that do not"
+                             << " form a chain) and were written in LogPalPattern's format, which the PAL parser"
+                             << " also reads" << endl;
+                    }
+                }
+            }
+
+            if (stats && (statsOut || unmatchedDir)) {
+                const filesystem::path out = statsOut ? filesystem::path(*statsOut)
+                                                      : filesystem::path(*unmatchedDir) / "stats_differences.txt";
+                ofstream file(out);
+                if (!file) {
+                    throw runtime_error("cannot write " + out.string());
+                }
+                palfilecompare::writeStatisticsDifferences(file, *stats);
+                file.flush();
+                if (!file) {
+                    throw runtime_error("cannot write " + out.string());
+                }
+                cout << "\nStatistics differences: " << stats->differences.size()
+                     << " disagreeing pairs written to " << out.string() << endl;
+            }
+        }
+        catch (const exception& e) {
+            cerr << "Error: " << e.what() << endl;
+            return FILE_SYSTEM_ERROR;
+        }
+
         cout << "\nComparison completed successfully!" << endl;
     }
     catch (const filesystem::filesystem_error& e) {

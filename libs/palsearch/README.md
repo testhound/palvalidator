@@ -223,6 +223,12 @@ patterns in memory.
 * **`AstBuilder` (`AstBuilder.h`)**: Builds `PriceActionLabPattern`s and a
   `PriceActionLabSystem` from `DiscoveredPattern`s exactly as `PalParseDriver` would from the
   export text, so a caller can hand patterns to validation without writing and parsing a file.
+* **`AstReader` (`AstReader.h`)**: The inverse: `discoveredPatternFromAst()` turns a parsed
+  pattern back into a `DiscoveredPattern`, description included, so patterns read from any PAL
+  export can be written again in PAL's exact format (palfilecompare's `--unmatched-dir`). It throws
+  for a pattern the writer cannot reproduce: not a chain, a reference other than OPEN/HIGH/LOW/CLOSE,
+  PL and PS not adding up to 100 or with more than two decimals, a volatility or portfolio
+  attribute.
 * **`SearchSummary` (`SearchSummary.h`)**: The run summary (DESIGN.md F6c, F7): settings, and per
   side the rankings, tested and eligible hypotheses and patterns, in total, per mode and per
   delay, plus the runtime, then every pattern with trades, win %, nominal profit factor, CL and
@@ -242,10 +248,10 @@ patterns in memory.
   gives the delay, firing bars and formation bars, and `withoutDelay()`. The search never
   evaluates conditions, since it works from ranking groups. `ConditionPattern` exists so PAL's own
   patterns can be fed through the search's simulator: the golden tests for acceptance test 2
-  (simulation) and test 3 (Index Date), the writer round-trip (test 4, through the test helper
-  `discoveredFromAst()`), and the comparison of search output with PAL's export. It is the only
-  class that reads the priceactionlab AST, and the search core must not depend on it.
-  (`AstBuilder` depends on the AST too, but only to produce it.)
+  (simulation) and test 3 (Index Date), the writer round-trip (test 4, through `AstReader`), and the comparison of search output with
+  PAL's export. It and `AstReader`, which uses it, are the only classes that read the
+  priceactionlab AST, and the search core must not depend on either. (`AstBuilder` depends on the
+  AST too, but only to produce it.)
 
 ## How the search works (DESIGN.md §5.2)
 
@@ -531,7 +537,7 @@ make -j 10 tests                                      # all suites through ctest
 | File | What it checks |
 |------|----------------|
 | `TestPriceData.h` | Helpers for small synthetic price series (`makePrices`, `flat`). |
-| `PalTestSupport.h` | Parsing PAL text or files with the existing parser, `discoveredFromAst()` (parsed pattern → `DiscoveredPattern`), and `astDifference()` (compares two ASTs including the description, which `operator==` ignores). |
+| `PalTestSupport.h` | Parsing PAL text or files with the existing parser, `discoveredFromAst()` (parsed pattern → `DiscoveredPattern`, now `AstReader`'s `discoveredPatternFromAst()`), and `astDifference()` (compares two ASTs including the description, which `operator==` ignores). |
 | `OutcomeTableTest.cpp` | Entry, target, stop, same-bar conflict, unresolved and short-side rules. |
 | `PalTradeSimulatorTest.cpp` | Position blocking, delay blocking under both rules (formation bar, signal bar), unresolved trades under both rules, max consecutive losses. |
 | `ExitRulesTest.cpp` | Same-day exits, time exits (win, loss, exactly flat, last active bar, no exit bar), the first order's tick without same-day exits, time exits in the statistics, the nominal threshold and profit factor, and bit-for-bit equality with PAL's measures without time exits. |
@@ -543,7 +549,8 @@ make -j 10 tests                                      # all suites through ctest
 | `IndexDateTest.cpp` | Daily and intraday encoding, formatting and validation. |
 | `PalExportWriterTest.cpp` | Exact long and short blocks, PL/PS text, target/stop text, intraday Index Date, whole-file layout, rejected patterns. |
 | `AstBuilderTest.cpp` | Built AST equals the parse of the writer's text; left-nested AND; description values; `astDifference()` catches description-only differences. |
-| `PalExportRoundTripTest.cpp` | Golden acceptance tests 4 and 5 on the DIA and UNG exports. |
+| `AstReaderTest.cpp` | `AstReader` inverts `AstBuilder` and the parse of the writer's text; conditions in the order written; patterns the writer cannot reproduce are rejected; PL/PS hundredths. |
+| `PalExportRoundTripTest.cpp` | Golden acceptance tests 4 and 5 on the DIA and UNG exports (test 4 converts each parsed pattern with `AstReader`). |
 | `TemplateCatalogTest.cpp` | Loading the real catalog (521 templates, per-mode counts, order, mode classification) and rejecting invalid catalogs. |
 | `RankingSignatureTest.cpp` | Rankings and groups on synthetic data, ties skipped, groups cross-checked with `ConditionPattern`. |
 | `DelayPolicyTest.cpp` | Profitability threshold, acceptance filter and profit factor, both delay policies. |

@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "AstReader.h"
 #include "ConditionPattern.h"
 #include "DiscoveredPattern.h"
 #include "IndexDate.h"
@@ -52,36 +53,10 @@ namespace palsearch_test
       }
   }
 
-  /// A PL/PS value from an export in hundredths of a percent; throws if it has more than two
-  /// decimals.
-  inline std::uint32_t percentHundredths(const decimal7& v)
-  {
-    constexpr long long kPerHundredth = 1000000;   // decimal<8>: 10^8 per unit
-    const long long unbiased = v.getUnbiased();
-    if (unbiased < 0 || unbiased % kPerHundredth != 0)
-      throw std::invalid_argument("percentHundredths: not a two-decimal percentage");
-    return static_cast<std::uint32_t>(unbiased / kPerHundredth);
-  }
-
-  /// The DiscoveredPattern a parsed PAL pattern corresponds to.
+  /// The DiscoveredPattern a parsed PAL pattern corresponds to (the library's AstReader).
   inline mkc_palsearch::DiscoveredPattern discoveredFromAst(const PriceActionLabPattern& ast)
   {
-    using namespace mkc_palsearch;
-    auto desc = ast.getPatternDescription();
-
-    DiscoveredPattern p;
-    p.sourceFile = desc->getFileName();
-    p.index = desc->getpatternIndex();
-    p.indexDate = IndexDate::fromValue(desc->getIndexDate());
-    p.side = ast.isLongPattern() ? Side::Long : Side::Short;
-    p.targetPercent = ast.getProfitTargetAsDecimal();
-    p.stopPercent = ast.getStopLossAsDecimal();
-    p.conditions = ConditionPattern::fromAst(ast).conditions();
-    p.trades = desc->numTrades();
-    p.maxConsecutiveLosses = desc->numConsecutiveLosses();
-    p.winPercentHundredths =
-      percentHundredths(p.side == Side::Long ? *desc->getPercentLong() : *desc->getPercentShort());
-    return p;
+    return mkc_palsearch::discoveredPatternFromAst(ast);
   }
 
   /**

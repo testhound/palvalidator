@@ -71,7 +71,7 @@ implementation and the template catalog.
 | `palsetup` | Setup for searching with PAL. |
 | `PalValidator` (`src/palvalidator`) | Validation: permutation tests, then bootstrap filtering. |
 | `palcodegen` | Trading code from a pattern file, for WealthLab 8 (default) or TradeStation. |
-| `palfilecompare` | Compares two PAL pattern files. |
+| `palfilecompare` | Compares two PAL pattern files: patterns in common, recall each way, and optionally the unmatched patterns and the statistics of matched ones ([README](src/palfilecompare/README.md)). |
 | `paldatafilecompare` | Compares two OHLC data files. |
 | `paltradehistory` | A CSV of the trades of a set of patterns, optionally compared with another platform's trades. |
 | `palholdinganalysis` | Studies a pattern set's holding period: trade trajectories, decay, and a recommended maximum holding period checked out of sample. |
@@ -137,8 +137,8 @@ ctest -R palsearch    # run only the tests whose names match
 ```
 
 Each library has a Catch2 executable, `build/libs/<lib>/<lib>_unit_tests`; PalValidator's is
-`build/src/palvalidator/palvalidator_unit_tests` (run it from that directory). To run some of the
-tests:
+`build/src/palvalidator/palvalidator_unit_tests` (run it from that directory) and palfilecompare's
+`build/src/palfilecompare/palfilecompare_unit_tests`. To run some of the tests:
 
 ```bash
 ./libs/palsearch/palsearch_unit_tests --list-tests
