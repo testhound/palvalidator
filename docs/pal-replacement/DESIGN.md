@@ -1405,11 +1405,11 @@ file. The generic name is replaced:
   repository root on 2026-12-07; a build-tree copy; installed to `share/palvalidator`). The option
   is `--permutation-policies FILE` and the variable is `PALVALIDATOR_PERMUTATION_POLICIES`. They replace `--policies` and `PALVALIDATOR_POLICIES`, which
   were renamed with no transition because they had just been added.
-- The lookup order above is unchanged. **Transition until the end of step 11:** at each of the three
-  places (working directory, installed, next to the executable), the old name `policies.json` is
-  read if `permutation_test_policies.json` is not there. palvalidator then prints a warning naming
-  the file and the new name. A local old-name file still wins over the installed new-name file,
-  because both names are tried place by place. After step 11 the old name is no longer looked for.
+- The lookup order above is unchanged. **Transition (ended 2026-12-07):** at each of the three
+  places (working directory, installed, next to the executable), the old name `policies.json` was
+  read if `permutation_test_policies.json` was not there, with a warning naming the file and the new
+  name. It was planned to last until the end of step 11 and was removed early, at the owner's
+  request; `ResourceLocator` no longer supports old names.
 - The report line is `Permutation-test policy configuration: <path> (<source>)`.
 - `--policies` is rejected with a message naming `--permutation-policies`. Any other unknown `--`
   option is now an error naming it; before, palvalidator took it for the config file name and failed
@@ -1478,8 +1478,7 @@ the holding periods.
 palvalidator finds `permutation_test_policies.json` by the lookup of Section 9.3 (step 9g, done),
 whose third place is its working directory. Because the driver changes that directory, it passes
 `--permutation-policies` itself: the user's if given, otherwise `./permutation_test_policies.json`
-(or, until the end of step 11, `./policies.json`) from the directory the driver was
-started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
+from the directory the driver was started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
 `Risk_Reward_*` directory, the installed file), and its `Policy configuration:` line shows which file
 was used.
 

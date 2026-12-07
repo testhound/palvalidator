@@ -133,26 +133,3 @@ TEST_CASE("executableDirectory and installedDataDirectory", "[ResourceLocator]")
   CHECK(fs::exists(dir / "palsetup_unit_tests"));
   CHECK(installedDataDirectory("/opt/pal/bin") == fs::path("/opt/pal/share/palvalidator"));
 }
-
-TEST_CASE("locateResource: a place's old file name is used only when the new one is not there",
-          "[ResourceLocator]")
-{
-  Places p;
-  const ScopedEnvironment unset(kVariable, std::nullopt);
-  const fs::path oldFirst = p.root / "a" / "old.json";
-  ResourceRequest r = p.request();
-  r.places[0].oldNameFile = oldFirst;
-  touch(oldFirst);
-  touch(p.second);
-  touch(p.first);
-  CHECK_FALSE(locateResource(r).found->oldName);   // the new name at the same place wins
-  fs::remove(p.first);
-  const auto old = locateResource(r);   // the old name at an earlier place wins over a later place
-  CHECK(old.found->file == oldFirst);
-  CHECK(old.found->oldName);
-  CHECK(old.found->source == "first place");
-  fs::remove(oldFirst);
-  const auto later = locateResource(r);
-  CHECK(later.found->file == p.second);
-  CHECK_THAT(later.lookedText(), ContainsSubstring(oldFirst.string() + " (first place, old name): not found"));
-}

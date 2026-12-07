@@ -9,8 +9,8 @@
 // found must load: both are errors. Only if no file is found anywhere does palvalidator use the
 // built-in defaults.
 //
-// Transition: the file was called policies.json. Until the end of step 11 (DESIGN.md 9), each place
-// also accepts policies.json when permutation_test_policies.json is not there, with a warning.
+// The file was called policies.json until step 9g; the old name was accepted, with a warning,
+// until 2026-12-07 and is no longer looked for.
 
 #include <filesystem>
 #include <optional>
@@ -24,7 +24,6 @@
 namespace palvalidator
 {
   inline constexpr const char* kPermutationPoliciesFileName = "permutation_test_policies.json";
-  inline constexpr const char* kOldPermutationPoliciesFileName = "policies.json";
   inline constexpr const char* kPermutationPoliciesOption = "--permutation-policies";
   inline constexpr const char* kPermutationPoliciesEnvironmentVariable = "PALVALIDATOR_PERMUTATION_POLICIES";
 
@@ -41,7 +40,7 @@ namespace palvalidator
 
   /**
    * @brief The policy configuration palvalidator uses: the located file, or the built-in defaults
-   *        if no file is found anywhere. Reports which to `log`, with a warning for the old name.
+   *        if no file is found anywhere. Reports which to `log`.
    * @throws mkc_palsetup::ResourceLocatorError if the option or the variable names a missing file
    * @throws PolicyFileError if the located file does not load
    */

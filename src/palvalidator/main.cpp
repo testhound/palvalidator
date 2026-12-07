@@ -754,8 +754,7 @@ void usage()
     printf("                default (default: PALVALIDATOR_PERMUTATION_POLICIES, else\n");
     printf("                ./permutation_test_policies.json, else the installed\n");
     printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
-    printf("                the executable; built-in defaults if none is found. The old name policies.json\n");
-    printf("                is still read, with a warning, until the end of step 11)\n");
+    printf("                the executable; built-in defaults if none is found)\n");
     printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
     printf("                BootStrappedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
     printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
@@ -844,8 +843,7 @@ int main(int argc, char **argv)
 
     // The permutation-test policy configuration: --permutation-policies,
     // PALVALIDATOR_PERMUTATION_POLICIES, the working directory, the installed file, the copy next to
-    // the executable (DESIGN.md 9.3); built-in defaults if none. The old name policies.json is read
-    // with a warning until the end of step 11.
+    // the executable (DESIGN.md 9.3); built-in defaults if none.
     // A named but missing file, or a file found that does not load, is an error.
     palvalidator::PolicyConfiguration policyConfig;
     // The policies offered, the configured default (it must be offered) and --permutation-policy,
