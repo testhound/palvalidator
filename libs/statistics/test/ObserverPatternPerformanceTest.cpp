@@ -50,17 +50,17 @@ TEST_CASE("ThreadSafeAccumulator performance validation", "[observer][performanc
         REQUIRE(customStorage.size() == NUM_VALUES);
         
         // ThreadSafeAccumulator provides O(1) retrieval
-        auto start = high_resolution_clock::now();
+        auto start = steady_clock::now();
         for (int i = 0; i < NUM_ITERATIONS; ++i) {
             auto min = accumulator.getMin();
             auto max = accumulator.getMax();
             auto stddev = accumulator.getStdDev();
             (void)min; (void)max; (void)stddev;  // Suppress unused warnings
         }
-        auto accumulator_time = high_resolution_clock::now() - start;
+        auto accumulator_time = steady_clock::now() - start;
         
         // Custom implementation requires O(n) or O(n log n) operations
-        start = high_resolution_clock::now();
+        start = steady_clock::now();
         for (int i = 0; i < NUM_ITERATIONS; ++i) {
             // Min/Max: O(n)
             auto min_it = std::min_element(customStorage.begin(), customStorage.end());
@@ -80,7 +80,7 @@ TEST_CASE("ThreadSafeAccumulator performance validation", "[observer][performanc
                 variance_sum = variance_sum + (diff * diff);
             }
         }
-        auto custom_time = high_resolution_clock::now() - start;
+        auto custom_time = steady_clock::now() - start;
         
         // ThreadSafeAccumulator should be significantly faster for retrieval
         auto accumulator_ms = duration_cast<milliseconds>(accumulator_time).count();
@@ -151,7 +151,7 @@ TEST_CASE("UUID-based strategy identification performance", "[observer][uuid][pe
         std::vector<boost::uuids::uuid> uuids;
         std::vector<unsigned long long> hashes;
         
-        auto start = high_resolution_clock::now();
+        auto start = steady_clock::now();
         
         // Generate UUIDs and compute hashes
         boost::uuids::random_generator gen;
@@ -165,7 +165,7 @@ TEST_CASE("UUID-based strategy identification performance", "[observer][uuid][pe
             hashes.push_back(hash);
         }
         
-        auto generation_time = high_resolution_clock::now() - start;
+        auto generation_time = steady_clock::now() - start;
         
         // Verify uniqueness
         std::set<boost::uuids::uuid> unique_uuids(uuids.begin(), uuids.end());
@@ -241,13 +241,13 @@ TEST_CASE("UuidStrategyPermutationStatsAggregator basic functionality", "[observ
         // Test basic functionality without nullptr strategy pointers
         // which can cause segmentation faults
         
-        auto start = high_resolution_clock::now();
+        auto start = steady_clock::now();
         
         // Just test that the aggregator can be created and cleared
         aggregator.clear();
         REQUIRE(aggregator.getStrategyCount() == 0);
         
-        auto operation_time = high_resolution_clock::now() - start;
+        auto operation_time = steady_clock::now() - start;
         auto operation_ms = duration_cast<milliseconds>(operation_time).count();
         
         INFO("Basic aggregator operations completed in " << operation_ms << "ms");
