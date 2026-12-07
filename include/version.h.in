@@ -36,7 +36,7 @@ namespace palvalidator
     }
     
     static std::string getAboutString() {
-        return "MyProject v" + getVersionFull() + "\n" + getBuildInfo();
+        return "@PROJECT_NAME@ v" + getVersionFull() + "\n" + getBuildInfo();
     }
   };
 }

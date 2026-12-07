@@ -372,7 +372,10 @@ int main(int argc, char* argv[])
     // Resolve file paths
     //
     // When both paths are supplied on the command line they are used as-is.
-    // In interactive mode the user is first asked whether the two files share
+    // When only the first is, it is used as-is and the user is asked whether
+    // the second file is in the same directory: if yes, only its file name is
+    // asked for; if no, its full path.
+    // With neither, the user is first asked whether the two files share
     // a common directory (the most common scenario).  If yes, the directory is
     // collected once and prepended to each filename; if no, each full path is
     // collected independently.
@@ -385,8 +388,29 @@ int main(int argc, char* argv[])
         filePath1 = filesystem::path(file1Path);
         filePath2 = filesystem::path(file2Path);
     }
+    else if (!file1Path.empty()) {
+        // Only the first path provided: keep it, and ask only for the second.
+        filePath1 = filesystem::path(file1Path);
+
+        if (getUserYesNo("Is the second PAL IR file in the same directory as " + file1Path + "?")) {
+            string fname2 = getUserInput("Enter the filename of the second PAL IR file");
+            if (fname2.empty()) {
+                cerr << "Error: Second filename cannot be empty" << endl;
+                return INVALID_INPUT_ERROR;
+            }
+            filePath2 = filePath1.parent_path() / filesystem::path(fname2);
+        }
+        else {
+            file2Path = getUserInput("Enter the full path to the second PAL IR file");
+            if (file2Path.empty()) {
+                cerr << "Error: Second file path cannot be empty" << endl;
+                return INVALID_INPUT_ERROR;
+            }
+            filePath2 = filesystem::path(file2Path);
+        }
+    }
     else {
-        // Interactive mode: ask about shared directory first.
+        // Neither path provided: ask about a shared directory first.
         bool sameDirectory = getUserYesNo("Are both PAL IR files in the same directory?");
 
         if (sameDirectory) {
@@ -402,18 +426,14 @@ int main(int argc, char* argv[])
                 return FILE_SYSTEM_ERROR;
             }
 
-            string fname1 = file1Path.empty()
-                ? getUserInput("Enter the filename of the first PAL IR file")
-                : filesystem::path(file1Path).filename().string();
+            string fname1 = getUserInput("Enter the filename of the first PAL IR file");
 
             if (fname1.empty()) {
                 cerr << "Error: First filename cannot be empty" << endl;
                 return INVALID_INPUT_ERROR;
             }
 
-            string fname2 = file2Path.empty()
-                ? getUserInput("Enter the filename of the second PAL IR file")
-                : filesystem::path(file2Path).filename().string();
+            string fname2 = getUserInput("Enter the filename of the second PAL IR file");
 
             if (fname2.empty()) {
                 cerr << "Error: Second filename cannot be empty" << endl;
@@ -425,20 +445,16 @@ int main(int argc, char* argv[])
         }
         else {
             // Files are in different directories – collect each full path separately.
+            file1Path = getUserInput("Enter the full path to the first PAL IR file");
             if (file1Path.empty()) {
-                file1Path = getUserInput("Enter the full path to the first PAL IR file");
-                if (file1Path.empty()) {
-                    cerr << "Error: First file path cannot be empty" << endl;
-                    return INVALID_INPUT_ERROR;
-                }
+                cerr << "Error: First file path cannot be empty" << endl;
+                return INVALID_INPUT_ERROR;
             }
 
+            file2Path = getUserInput("Enter the full path to the second PAL IR file");
             if (file2Path.empty()) {
-                file2Path = getUserInput("Enter the full path to the second PAL IR file");
-                if (file2Path.empty()) {
-                    cerr << "Error: Second file path cannot be empty" << endl;
-                    return INVALID_INPUT_ERROR;
-                }
+                cerr << "Error: Second file path cannot be empty" << endl;
+                return INVALID_INPUT_ERROR;
             }
 
             filePath1 = filesystem::path(file1Path);
