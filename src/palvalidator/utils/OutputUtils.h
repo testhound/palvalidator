@@ -6,6 +6,7 @@
 #include <vector>
 #include <memory>
 #include "ValidationTypes.h"
+#include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 
 // Forward declarations
 namespace mkc_timeseries {
@@ -153,13 +154,18 @@ void writePermutationTestSurvivors(const std::vector<std::shared_ptr<PalStrategy
  * @brief Load Monte Carlo permutation test survivors from PAL pattern file using PalParseDriver
  * @param filename Input filename containing permutation test survivor patterns
  * @param security Security object for strategy reconstruction
+ * @param sameDayExits Whether stop and target are active on the entry bar
+ * @param strategyOptions Options for every strategy built (maximum holding periods); the
+ *        default is the legacy symmetric 8-bar configuration
  * @return Vector of reconstructed permutation test surviving strategies
  */
 template<typename Num>
 std::vector<std::shared_ptr<PalStrategy<Num>>>
 loadPermutationTestSurvivors(const std::string& filename,
                            std::shared_ptr<Security<Num>> security,
-                           bool sameDayExits = false);
+                           bool sameDayExits = false,
+                           const mkc_timeseries::StrategyOptions& strategyOptions =
+                               mkc_timeseries::defaultStrategyOptions);
 
 /**
  * @brief Check if survivor file exists and is readable

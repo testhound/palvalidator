@@ -1,170 +1,162 @@
 # PalValidator
 
-PalValidator Project Overview
+A C++ framework for finding, validating and trading price-action patterns in the style of Price
+Action Lab (PAL). It prepares a market's data, searches the in-sample period for patterns, tests on
+out-of-sample data whether those patterns are real rather than luck, and generates trading code for
+the ones that pass.
 
-The `PalValidator` project is a comprehensive C++ framework designed for the backtesting, statistical validation, and code generation of trading strategies, particularly those defined using the Price Action Lab (PAL) pattern language. It provides robust tools for simulating strategy performance on historical market data, performing rigorous statistical analysis, and translating validated patterns into executable code for various trading platforms.
+## The workflow
 
-## Key Components and Modules
+```
+          data file (OHLC bars, the whole history)
+                │
+                ▼
+   palsearch --setup ──────────── or ────────── palsetup → PAL (the commercial program)
+   (setup + pattern search)                      (setup)     (pattern search)
+                │                                                │
+                └──────────────► <SYM>_IR.txt, <SYM>_settings.json, <SYM>_config.csv
+                                               │
+                                               ▼
+                                         PalValidator   (permutation tests, bootstrap filtering)
+                                               │
+                                               ▼
+                                    surviving patterns ──► palcodegen (WealthLab 8 or TradeStation code)
+```
 
-The project is modularized into several core libraries and source directories, each with distinct responsibilities:
+```bash
+# 1. Prepare the data and search for patterns
+palsearch --setup --data QQQ.txt --is-end 20231231 --oos-end 20241231 --output-dir QQQ_Search
 
-### 1. Backtesting Library (`libs/backtesting`)
+# 2. Validate the patterns found (asks its questions interactively)
+cd QQQ_Search/QQQ_Validation/Daily/Roc1/Validation_Files/Risk_Reward_1_1
+PalValidator --settings ../QQQ_settings.json
 
-This library forms the foundation of the simulation engine. It is responsible for:
+# 3. Generate trading code for the surviving patterns
+palcodegen Unadjusted_SameDayExit_False/QQQ_Unadjusted_SameDayExit_False_SurvivingPatterns_<time>.txt QQQ
+```
 
-- Driving the backtesting loop over historical market data.
-  
-- Managing financial portfolios and individual instrument positions.
-  
-- Processing and executing various types of trading orders (market, limit, stop).
-  
-- Logging detailed trade history and calculating performance metrics.
-  
+`palsearch` replaces PAL: it searches the same templates PAL does and writes PAL's export format.
+`palsetup` is the setup step of the older workflow, in which PAL itself does the search. Both write
+the same validation files.
 
-### 2. Concurrency Library (`libs/concurrency`)
+Each program's README has its usage, options, output and errors:
 
-This library provides utilities for parallel task execution, optimizing the performance of computationally intensive operations within the framework, such as Monte Carlo simulations.
+- [`src/palsearch/README.md`](src/palsearch/README.md): setup and pattern search.
+- [`src/palsetup/README.md`](src/palsetup/README.md): setup for searching with PAL.
+- [`src/palvalidator/README.md`](src/palvalidator/README.md): validation.
 
-### 3. Price Action Search Algorithm Library (`libs/pasearchalgo`)
+The pattern search's design, decisions and measurements are in
+[`docs/pal-replacement/DESIGN.md`](docs/pal-replacement/DESIGN.md).
+[`docs/pal-replacement/reference/`](docs/pal-replacement/reference/) holds the Python reference
+implementation and the template catalog.
 
-This component implements algorithms for discovering and evaluating Price Action Lab patterns. Its functionalities include:
+## Libraries (`libs/`)
 
-- Processing and generating comparisons between patterns.
-  
-- Matching patterns against historical data.
-  
-- Managing the parameters and execution of pattern search runs.
-  
+| Library | Responsibility |
+|---------|----------------|
+| [`timeseries`](libs/timeseries/README.md) | OHLC time series, data file readers and writers for several formats, time frames, indicators, security attributes (tick sizes). |
+| [`backtesting`](libs/backtesting/README.md) | The backtester: the bar loop, orders (market, limit, stop), positions, portfolios, trade history and performance figures. |
+| [`priceactionlab`](libs/priceactionlab/README.md) | PAL's pattern language: the parser (Bison and Flex), the abstract syntax tree, and code generators for WealthLab, TradeStation (EasyLanguage), TradingBlox and QuantConnect. |
+| [`statistics`](libs/statistics/README.md) | Monte Carlo permutation tests and multiple-testing corrections (Masters, Romano-Wolf, Benjamini-Hochberg), the permutation-test policies, bootstrap methods. |
+| [`concurrency`](libs/concurrency/README.md) | Thread pools and parallel executors. |
+| [`palsetup`](libs/palsetup/README.md) | The setup: clean start, the in-sample / out-of-sample / reserved split, profit targets and stops, the validation files and the settings file. Used by `palsetup` and `palsearch --setup`. |
+| [`palsearch`](libs/palsearch/README.md) | The pattern search engine and the `palsearch` command. |
+| `testinfra` | Shared helpers for the unit tests. |
 
-### 4. Price Action Lab (PAL) Code Processing Library (`libs/priceactionlab`)
+## Programs (`src/`)
 
-This crucial library handles the core logic for working with PAL patterns:
+| Program | Purpose |
+|---------|---------|
+| `palsearch` | Setup and pattern search; replaces PAL. Installed with `palsearch_helper.sh`, which asks for the split and runs `palsearch --setup`. |
+| `palsetup` | Setup for searching with PAL. |
+| `PalValidator` (`src/palvalidator`) | Validation: permutation tests, then bootstrap filtering. |
+| `palcodegen` | Trading code from a pattern file, for WealthLab 8 (default) or TradeStation. |
+| `palfilecompare` | Compares two PAL pattern files. |
+| `paldatafilecompare` | Compares two OHLC data files. |
+| `paltradehistory` | A CSV of the trades of a set of patterns, optionally compared with another platform's trades. |
+| `palholdinganalysis` | Studies a pattern set's holding period: trade trajectories, decay, and a recommended maximum holding period checked out of sample. |
+| `holding_period_comparison` (`src/palholdingcomparison`) | Python script: compares two PalValidator logs (baseline and candidate holding period) and recommends whether to adopt the change. |
+| `bcastats` | Summarizes the BCa bootstrap diagnostics PalValidator writes with `--bcastats`. |
 
-- **Parsing**: Reads and interprets PAL pattern definition files.
-  
-- **Abstract Syntax Tree (AST) Generation**: Constructs an in-memory AST representation of the parsed patterns.
-  
-- **Code Generation**: Translates the AST into executable trading strategy code for multiple platforms, including EasyLanguage, QuantConnect, TradingBlox, and WealthLab.
-  
-
-### 5. Statistics Library (`libs/statistics`)
-
-Dedicated to the statistical validation and robustness testing of trading strategies, this library offers:
-
-- Implementations of various multiple testing correction procedures (e.g., Masters' methods, Romano-Wolf, Benjamini-Hochberg).
-  
-- Tools for Monte Carlo simulations to assess statistical significance.
-  
-- Utilities for calculating key statistical measures (e.g., Profit Factor, Profitability).
-  
-
-### 6. Time Series Library (`libs/timeseries`)
-
-This foundational library provides robust mechanisms for handling time series data, especially OHLC (Open-High-Low-Close) financial data. It includes:
-
-- Efficient readers and writers for various CSV data formats.
-  
-- Utilities for discovering and managing different time frames.
-  
-- Functions for calculating common technical indicators.
-  
-
-### 7. Source Applications (`src/`)
-
-- **`src/palcodegen`**: Contains the main application for generating trading strategy code from PAL pattern definitions.
-  
-- **`src/palsetup`**: Provides utilities for setting up the project, potentially including data preparation or configuration file generation.
-  
-- **`src/palvalidator`**: Houses the primary application logic for validating strategies, managing policy configurations, and dynamically selecting validation methods based on user input or predefined settings.
-  
-
-### 8. Data and Examples
-
-- **`data/` and `dataset/`**: These directories contain various sample financial data files (e.g., daily and hourly data for different symbols like QQQ, SSO, MSFT, AMZN, GILD) used for testing, development, and demonstrating the framework's capabilities.
-  
-- **`example/`**: Contains example configuration files and invocation scripts that illustrate how to use different components and set up specific backtesting or validation scenarios.
+`dataset/` holds sample data (for example QQQ, SSO, MSFT, AMZN, GILD), used by the unit tests;
+it is copied into the build tree. `example/` holds older example configuration files.
 
 ## Dependencies
 
-PalValidator requires the following dependencies to be installed on your system:
+- A C++17 compiler (GCC or Clang). The build uses `-march=native`, so binaries are for the machine
+  that built them.
+- CMake 3.5 or later, and pkg-config.
+- Boost: filesystem, date_time, chrono, system, program_options, regex, thread, container.
+- RapidJSON.
+- libcurl.
+- Bison and Flex (the PAL parser).
+- Catch2 version 3 (the unit tests; required to configure).
+- zlib (the palsearch unit tests).
+- Doxygen, and Graphviz for its diagrams (required to configure).
 
-### Required Dependencies
-- **C++17 compatible compiler** (GCC 7+ or Clang 5+)
-- **CMake 3.1+**
-- **Boost Libraries** (filesystem, date_time, chrono, system, program_options, regex, thread, container)
-- **RapidJSON** - High-performance JSON parsing library
-- **libcurl** - HTTP client library for network operations
-- **Doxygen** - For generating documentation
-- **Bison** - Parser generator (for PAL pattern parsing)
-- **Flex** - Lexical analyzer generator
+### Ubuntu / Debian
 
-### Installing Dependencies
-
-#### Ubuntu/Debian:
 ```bash
 sudo apt-get update
-sudo apt-get install build-essential cmake libboost-all-dev rapidjson-dev libcurl4-openssl-dev doxygen bison flex pkg-config catch2 graphviz
+sudo apt-get install build-essential cmake pkg-config libboost-all-dev rapidjson-dev \
+    libcurl4-openssl-dev bison flex catch2 zlib1g-dev doxygen graphviz
 ```
 
-#### macOS (using Homebrew):
+### macOS (Homebrew)
+
 ```bash
-brew install cmake boost rapidjson curl doxygen bison flex
+brew install cmake pkg-config boost rapidjson curl bison flex catch2 zlib doxygen graphviz
 ```
 
-#### Setting Environment Variables
-If dependencies are installed in non-standard locations, set these environment variables:
+If RapidJSON is somewhere CMake does not look, give its include directory to CMake:
+`cmake -DRAPIDJSON_DIR=/path/to/include ..`.
+
+## Building
+
 ```bash
-export RAPIDJSON_DIR=/path/to/rapidjson/include
-export CURL_DIR=/path/to/curl/include
-```
-
-## How to build executables
-
-For production, use:
-```
-mkdir build
-cd build
+mkdir build && cd build
 cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo ..
-make
+make -j 10
+sudo make install
 ```
 
-For debug & profiling puposes, use the following instead:
-```
-mkdir build-debug
-cd build-debug
-cmake -DCMAKE_BUILD_TYPE=Debug ..
-make
-```
+For debugging, use a separate directory (`build-debug`) with `-DCMAKE_BUILD_TYPE=Debug`.
 
-## How to build & view the doc
+`make install` puts the programs in `<prefix>/bin` (default `/usr/local/bin`) and their data files
+in `<prefix>/share/palvalidator`: the template catalog `pal_template_catalog.json` (palsearch) and
+`permutation_test_policies.json` (PalValidator). The programs find these there, so they can run
+from any directory. In the build tree the programs are in `build/src/<program>/` (`bcastats` in
+`build/`), and palsearch and PalValidator have their own copies of the data files next to them.
 
-```
+## Tests
+
+```bash
 cd build
-make doc
-open ./html/index.html
+make -j 10 tests      # builds every unit test and runs them all (ctest)
+ctest -R palsearch    # run only the tests whose names match
 ```
 
-`open` will use your default web browser.
+Each library has a Catch2 executable, `build/libs/<lib>/<lib>_unit_tests`; PalValidator's is
+`build/src/palvalidator/palvalidator_unit_tests` (run it from that directory). To run some of the
+tests:
 
-## How to build & run tests
-
+```bash
+./libs/palsearch/palsearch_unit_tests --list-tests
+./libs/palsearch/palsearch_unit_tests "[cli]"            # by tag
+./libs/palsearch/palsearch_unit_tests "test name"        # by name
 ```
+
+Besides the unit tests, ctest runs `palsetup_golden_test` (palsetup's and `palsearch --setup`'s
+output files must not change) and `palsearch_catalog_lookup_test`.
+
+The default run covers only two of the six exit configurations of palsearch's acceptance test 10.
+Run the full grid, `./libs/palsearch/palsearch_unit_tests "[test10]"` (about 4.5 minutes), before
+committing a change to the search's exit or simulation code.
+
+## Documentation
+
+```bash
 cd build
-make tests
-```
-
-To run a specific test, first check the test name:
-```
-./libs/{LIB}/{LIB}_unit_tests --list-tests
-```
-Then simply run
-```
-./libs/{LIB}/{LIB}_unit_tests {TEST_NAME}
-```
-
-## How to run PalValidator
-
-```
-cd build
-./PalValidator config.cfg
+make doc                    # Doxygen, into build/html
+xdg-open html/index.html    # macOS: open html/index.html
 ```

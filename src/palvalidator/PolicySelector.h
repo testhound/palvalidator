@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <iostream>
+#include <stdexcept>
 
 namespace statistics {
 
@@ -14,17 +15,62 @@ namespace statistics {
  * This class provides a command-line interface for users to select
  * computation policies from the available registered policies.
  */
+/// A policy choice that cannot be resolved, or a configuration whose default is unusable.
+class PolicySelectionError : public std::runtime_error {
+public:
+    explicit PolicySelectionError(const std::string& msg) : std::runtime_error(msg) {}
+};
+
 class PolicySelector {
 public:
     /**
      * @brief Select a policy interactively from available policies
-     * 
+     *
+     * Shows the menu (menuPolicies), marks the configured default, and reads a number or a class
+     * name (exact, or a unique case-insensitive prefix). Enter selects the configured default
+     * (the first policy without a configuration).
+     *
      * @param availablePolicies List of available policy names
      * @param config Optional configuration to filter policies
+     * @param in Where the choice is read from
      * @return Selected policy name
+     * @throws PolicySelectionError if the configuration's default is unusable (defaultPolicy)
      */
     static std::string selectPolicy(const std::vector<std::string>& availablePolicies,
-                                   const palvalidator::PolicyConfiguration* config = nullptr);
+                                   const palvalidator::PolicyConfiguration* config = nullptr,
+                                   std::istream& in = std::cin);
+
+    /**
+     * @brief The policies the menu offers, in menu order: the configuration's enabled policies
+     *        (experimental ones removed if filter_experimental), sorted by class name. All
+     *        available policies if the configuration enables none of them.
+     */
+    static std::vector<std::string> menuPolicies(const std::vector<std::string>& availablePolicies,
+                                                 const palvalidator::PolicyConfiguration* config);
+
+    /**
+     * @brief The configuration's default policy.
+     * @throws PolicySelectionError if it is missing, not registered, or not in `menu`
+     */
+    static std::string defaultPolicy(const palvalidator::PolicyConfiguration& config,
+                                     const std::vector<std::string>& menu);
+
+    /**
+     * @brief A typed menu choice: a menu number, a class name, or a unique case-insensitive prefix
+     *        of a class name.
+     * @throws PolicySelectionError saying why the choice does not resolve
+     */
+    static std::string resolveChoice(const std::string& input, const std::vector<std::string>& menu);
+
+    /**
+     * @brief A policy named on the command line (--permutation-policy): an exact class name
+     *        among `menu`.
+     * @throws PolicySelectionError if it is unknown or not enabled
+     */
+    static std::string resolvePolicyName(const std::string& name, const std::vector<std::string>& menu);
+
+    /// "Display Name [ClassName]" (the class name alone if there is no display name).
+    static std::string describe(const std::string& policyName);
     
     /**
      * @brief Select a policy from a specific category
@@ -132,11 +178,13 @@ public:
                             int defaultChoice = 1);
     
     /**
-     * @brief Display policy recommendations based on use case
-     * 
-     * @param availablePolicies List of available policies
+     * @brief Display the configured default policy, if it is in the menu
+     *
+     * @param menu The policies offered
+     * @param defaultPolicyName The configured default
      */
-    static void displayPolicyRecommendations(const std::vector<std::string>& availablePolicies);
+    static void displayPolicyRecommendations(const std::vector<std::string>& menu,
+                                             const std::string& defaultPolicyName);
 
 private:
     /**
@@ -145,10 +193,12 @@ private:
      * @param policies List of policy names
      * @param showDescriptions Whether to show descriptions
      * @param startIndex Starting index for numbering
+     * @param defaultPolicyName The policy marked "(default)", if any
      */
     static void displayNumberedPolicyList(const std::vector<std::string>& policies,
                                          bool showDescriptions = true,
-                                         int startIndex = 1);
+                                         int startIndex = 1,
+                                         const std::string& defaultPolicyName = "");
     
     /**
      * @brief Get policy display name or fallback to policy name

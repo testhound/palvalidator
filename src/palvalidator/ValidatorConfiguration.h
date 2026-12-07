@@ -98,6 +98,26 @@ namespace mkc_timeseries
     DateRange mOosDateRange;
   };
 
+  /// The nine fields of a config CSV row. The legacy mode reads them from the config CSV; the
+  /// settings mode (DESIGN.md 9.2) fills them from the settings file. Either way the configuration
+  /// is built from them by buildValidatorConfiguration.
+  struct ValidatorConfigurationFields
+  {
+    std::string tickerSymbol;
+    std::string irFilePath;
+    std::string historicDataFilePath;
+    std::string historicDataFormat;
+    std::string inSampleStartDate, inSampleEndDate;
+    std::string oosStartDate, oosEndDate;
+    std::string timeFrame;
+  };
+
+  /// Checks the dates and paths, loads the data and parses the IR file (what
+  /// ValidatorConfigurationFileReader::readConfigurationFile does after reading its row).
+  /// @throws ValidatorConfigurationException, SecurityAttributesFactoryException
+  std::shared_ptr<ValidatorConfiguration<num::DefaultNumber>>
+  buildValidatorConfiguration(const ValidatorConfigurationFields& fields);
+
   class ValidatorConfigurationFileReader
   {
     using Decimal = num::DefaultNumber;

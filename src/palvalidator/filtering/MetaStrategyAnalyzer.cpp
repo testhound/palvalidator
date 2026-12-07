@@ -1,4 +1,5 @@
 #include "MetaStrategyAnalyzer.h"
+#include "filtering/MicroTargetSlippage.h"
 #include <algorithm>
 #include <limits>
 #include <numeric>
@@ -1115,57 +1116,9 @@ namespace palvalidator
         const std::optional<palvalidator::filtering::OOSSpreadStats>& oosSpreadStats,
         std::ostream& outputStream) const
     {
-      using mkc_timeseries::DecimalConstants;
-
-      // 1. Calculate Average Profit Target
-      Num sumTargets = DecimalConstants<Num>::DecimalZero;
-      size_t count = 0;
-      
-      for (const auto& strat : survivingStrategies) {
-          if (strat && strat->getPalPattern()) {
-              sumTargets = sumTargets + strat->getPalPattern()->getProfitTargetAsDecimal();
-              count++;
-          }
-      }
-      
-      Num avgTarget = (count > 0) ? (sumTargets / Num(count)) : Num("0.01");
-
-      // 2. Check Threshold (0.75% / 0.0075)
-      // If avg target < 0.75%, we assume this is a Low Volatility / Micro-Target strategy.
-      const bool isLowVolStrategy = (avgTarget < Num("0.75"));
-      
-      // 3. Determine Floor
-      if (isLowVolStrategy) 
-      {
-          // Case A: We have actual spread stats (Preferred)
-          if (oosSpreadStats.has_value()) 
-          {
-              outputStream << "      [Auto-Tune] Detected Micro-Target Strategy (Avg Target: " 
-                           << (avgTarget * DecimalConstants<Num>::DecimalOneHundred) 
-                           << "%).\n"
-                           << "      [Auto-Tune] Policy: Removing 10bps fixed floor. Using actual OOS spread statistics (" 
-                           << (oosSpreadStats->mean * DecimalConstants<Num>::DecimalOneHundred) << "%).\n";
-              
-              // Return 0.0. 
-              // This causes makeCostStressHurdles to use std::max(0.0, actual_spread/2), 
-              // effectively letting the actual spread drive the cost.
-              return Num("0.0"); 
-          }
-          // Case B: No stats available (Fallback)
-          else 
-          {
-              const Num lowVolFallback = Num("0.0002"); // 2 bps
-              outputStream << "      [Auto-Tune] Detected Micro-Target Strategy (Avg Target: " 
-                           << (avgTarget * DecimalConstants<Num>::DecimalOneHundred) 
-                           << "%).\n"
-                           << "      [Auto-Tune] Warning: No OOS spread stats available. Lowering floor to 2 bps ("
-                           << (lowVolFallback * DecimalConstants<Num>::DecimalOneHundred) << "%).\n";
-              return lowVolFallback;
-          }
-      }
-      
-      // Default: Return original configured value (usually 10 bps)
-      return currentConfiguredSlippage;
+      // Targets are in percent, the threshold too (MicroTargetSlippage.h).
+      return effectiveSlippageFloor(averageProfitTargetPercent(survivingStrategies), currentConfiguredSlippage,
+                                    oosSpreadStats, outputStream);
     }
 
     /**

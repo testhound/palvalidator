@@ -7,6 +7,7 @@
 #include "BackTester.h"
 #include "Portfolio.h"
 #include "DecimalConstants.h"
+#include "PalProfitabilityThreshold.h"
 #include "utils/TimeUtils.h"
 #include "utils/OutputUtils.h"
 #include "reporting/PerformanceReporter.h"
@@ -39,14 +40,15 @@ void PatternReporter::writeDetailedSurvivingPatterns(
     TimeFrame::Duration timeFrame,
     const std::string& policyName,
     const ValidationParameters& params,
-    bool sameDayExits)
+    bool sameDayExits,
+    const std::string& exitRules)
 {
     std::string filename = palvalidator::utils::createDetailedSurvivingPatternsFileName(
         baseSecurity->getSymbol(), method, sameDayExits);
     std::ofstream survivingPatternsFile(filename);
     
     writeValidationSummary(survivingPatternsFile, baseSecurity, method, policyName, 
-                          backtestingDates, params, strategies.size());
+                          backtestingDates, params, strategies.size(), exitRules);
     
     for (const auto& strategy : strategies)
     {
@@ -173,7 +175,8 @@ void PatternReporter::writeValidationSummary(
     const std::string& policyName,
     const DateRange& backtestingDates,
     const ValidationParameters& params,
-    size_t numStrategies)
+    size_t numStrategies,
+    const std::string& exitRules)
 {
     file << "=== VALIDATION SUMMARY ===" << std::endl;
     file << "Security Ticker: " << baseSecurity->getSymbol() << std::endl;
@@ -186,6 +189,10 @@ void PatternReporter::writeValidationSummary(
     if (method == ValidationMethod::BenjaminiHochberg)
     {
         file << "False Discovery Rate: " << params.falseDiscoveryRate << std::endl;
+    }
+    if (!exitRules.empty())
+    {
+        file << "Exit rules: " << exitRules << std::endl;
     }
     file << "Total Surviving Strategies (Performance Filtered): " << numStrategies << std::endl;
     file << "===========================" << std::endl << std::endl;
@@ -327,13 +334,8 @@ Num PatternReporter::calculateTheoreticalPALProfitability(
         return DecimalConstants<Num>::DecimalZero;
     }
     
-    Num payoffRatio = target / stop;
-    Num oneHundred = DecimalConstants<Num>::DecimalOneHundred;
-    
-    // Formula from BootStrappedProfitabilityPFPolicy::getPermutationTestStatistic
-    Num expectedPALProfitability = (targetProfitFactor / (targetProfitFactor + payoffRatio)) * oneHundred;
-    
-    return expectedPALProfitability;
+    // The threshold formula shared with palsetup and MonteCarloTestPolicy.
+    return palProfitabilityThreshold(target, stop, targetProfitFactor);
 }
 
 } // namespace reporting

@@ -1,0 +1,65 @@
+[Rounding] Using SplitAdjustedEquityRounding for symbol 'SSO' (equity, tick from SecurityAttributes: 0.01000000)
+[Data Range] Could not read <DATASET>/SSO_Hourly.txt - Missing column "Vol" in header of file "<DATASET>/SSO_Hourly.txt".
+Enter ticker symbol [default SSO]: Enter time frame ([D]aily, [W]eekly, [M]onthly, [I]ntraday) [default D]: Enter number of minutes for intraday timeframe (1-1440, default 90): Enter percent of data to reserve (0-100, default 0%): Enter holding period (integer, default 1): [Rounding] Using SplitAdjustedEquityRounding for symbol 'SSO' (equity, tick from SecurityAttributes: 0.01000000)
+[Quantization-aware trim] Start index 70 (2012-04-17)  tick≈0.01  relTick≈0.000739098  zeroFrac≈0.273381  degenFrac≈0
+[Tick] from SecurityAttributes/CLI: 0.01
+
+=== Setup Configuration ===
+Ticker: SSO
+Time Frame: Intraday (60 minutes)
+File Type: 3
+Indicator Mode: No
+Data Split: by date: --is-end 20120507T150000, reserve 20%
+  In-Sample:     2012-04-17 to 2012-05-07 (105 entries)
+  Out-of-Sample: 2012-05-08 to 2012-05-15 (39 entries)
+  Reserved:      2012-05-15 to 2012-05-22 (35 entries)
+Holding Period: 2
+=========================
+[Warning] Out-of-sample period has 39 bars, fewer than the minimum 50 (--min-oos-bars)
+
+[Diagnostic] Edge Estimator Zero Spreads:
+  Total spreads calculated: 38
+  Zero spreads: 0 (0.00%)
+In-sample% = 58.66%
+Out-of-sample% = 21.79%
+Reserved% = 19.55%
+
+2. Long Position Stop and Target (Typical-day q10/median/q90):
+   Statistics - Pos: Med=0.2954%, Qn=0.2990%, Skew=0.3718
+                Neg: Med=-0.5180%, Skew=-0.2933
+   Profit Target Width: 0.43%
+   Stop Loss Width:     1.69%
+
+3. Short Position Stop and Target (Typical-day q10/median/q90):
+   Statistics - Neg: Med=-0.5180%, Qn=0.4665%, Skew=-0.2933
+                Pos: Med=0.2954%, Skew=0.3718
+   Profit Target Width: 0.87%
+   Stop Loss Width:     1.20%
+
+=== Summary Comparison ===
+Position Type             | Profit Target | Stop Loss | Data Partition
+--------------------------|---------------|-----------|------------------
+Long Position             |        0.43% |    1.69% | Pos/Neg (56/46)
+Short Position            |        0.87% |    1.20% | Neg/Pos (46/56)
+
+=== Data Summary ===
+Total ROC observations:   102
+Positive ROC count:       56 (54.9%)
+Negative ROC count:       46 (45.1%)
+
+=== Bid/Ask Spread Analysis ===
+
+Corwin-Schultz Estimator:
+  Mean:      0.0775%
+  Median:    0.0773%
+  Robust Qn: 0.0008%
+
+Edge Estimator (30-day):
+  Mean:      0.4516%
+  Median:    0.4466%
+  Robust Qn: 0.1311%
+
+================================
+
+=================================
+Note: All values are percentage widths from median/center point.

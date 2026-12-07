@@ -1,0 +1,1551 @@
+# Price Action Lab Replacement — Requirements and Design
+
+Status: draft for implementation with Claude Code  
+Owner: Michael Collison  
+Scope: `palvalidator` repository
+
+---
+
+## 1. Purpose
+
+Replace the legacy Windows program **Price Action Lab (PAL)** with a pattern-discovery engine inside
+`palvalidator`, so that one Linux program both **discovers** and **validates** price-action strategies.
+
+PAL is closed source, slow, Windows-only and no longer maintained. Its behaviour has been
+reverse-engineered from its exports and **verified against real data** (Section 3). The new engine must:
+
+1. Reproduce PAL's search closely enough that its output can be checked against PAL exports
+   (same pattern grammar, same trade simulation, same acceptance filters).
+2. Produce **PAL's text export format**, so the existing `palvalidator` workflow and tests keep working.
+3. For production, also produce the **in-memory intermediate representation** that `palvalidator`
+   already consumes: the list of pattern ASTs produced today by the `libs/priceactionlab` parser,
+   one entry per strategy.
+4. Be fast, deterministic and parallel.
+5. Report the number of hypotheses tested in-sample (tested and eligible), as diagnostics in the run
+   summary. *(Superseded: this item first asked for the count to feed the multiple-testing
+   corrections in `libs/statistics`. Section 8.8 decided otherwise: validation tests the survivors
+   out-of-sample, so its corrections count the strategies tested out-of-sample.)*
+
+`libs/pasearchalgo` is legacy code from an earlier attempt and must be ignored.
+
+---
+
+## 2. Background: current workflow
+
+```
+OHLC csv ──► palsetup ──► (long T/S, short T/S)
+   │                              │
+   └────────► Price Action Lab ◄──┘   (Windows; several instances run in parallel;
+                    │                  long and short searched separately)
+                    ▼
+           PAL text export (thousands of patterns)
+                    ▼
+        palvalidator: parse → AST list → backtest → statistical validation → survivors
+                    ▼
+        palcodegen: survivors → EasyLanguage / QuantConnect / TradingBlox / WealthLab
+```
+
+`palsetup` computes the profit target and stop loss for each side with
+`ComputeBootStrappedLongStopAndTarget()` / `ComputeBootStrappedShortStopAndTarget()`
+(`libs/timeseries/BootStrapIndicators.h`). These values are **inputs** to the search: together they set
+the minimum profitability a pattern must reach (Section 3.7). As of the
+`fix/palsetup-bootstrap-reproducibility` branch they are deterministic for a given input file.
+
+Target state:
+
+```
+OHLC csv ──► palsetup ──► T/S ──► discovery engine ──┬──► PAL text export (testing / comparison)
+                                                     └──► AST list ──► palvalidator (production)
+```
+
+---
+
+## 3. Verified PAL behaviour (normative)
+
+Everything in this section was measured on two fixtures (Section 7) and checked against the PAL
+manual's workspace documentation:
+
+- **DIA**: 4,303 daily bars (2000-01-10 to 2017-02-15), PAL export of **12,060 patterns**.
+- **UNG**: 2,761 daily bars (2007-05-16 to 2018-05-02), PAL export of **6,240 patterns**.
+
+The Python reference implementation in `reference/` encodes these rules. Where a rule is a
+hypothesis rather than an exact match, the match rate is stated.
+
+### 3.1 Input data
+
+Plain text, no header, one bar per line: `YYYYMMDD,open,high,low,close`. PAL file names such as
+`DIA_IS.txt` are CSV despite the `.txt` extension. Prices are used exactly as given; do not round
+or clean them, because strict `>` comparisons are sensitive to equal values (Section 3.5).
+
+### 3.2 Pattern grammar
+
+A pattern is a **single strict total order (a chain)** over a set of price points:
+
+```
+IF  P1 > P2
+AND P2 > P3
+...
+AND Pk-1 > Pk
+THEN BUY|SELL NEXT BAR ON THE OPEN WITH <target> AND <stop>
+```
+
+- A **price point** is `(field, offset)` with field ∈ {OPEN, HIGH, LOW, CLOSE} and offset = bars ago
+  (0 = the signal bar).
+- The right-hand side of every condition is the left-hand side of the next one (verified on all
+  12,060 patterns). A pattern with k points has k−1 conditions.
+- Observed point counts are 4–10. Observed offsets are 0–13 (template offsets 0–8 plus delay 0–5).
+  The PAL manual describes the Deep search as "2–9 bar patterns".
+- No point appears twice in a pattern.
+
+Implied relations within a bar (H ≥ O, C ≥ L) are never violated by an exported chain, because
+every chain was read from real data (Section 3.4).
+
+### 3.3 Templates, search modes and the Index
+
+A **template** is the set of `(field, offset)` points of a pattern with the delay removed, so its
+smallest offset is 0. The ordering of the points is not part of the template.
+
+PAL has a fixed **catalog** of templates ("index groups" in the PAL manual). The catalog used in
+practice is PAL's **Deep** search (gold add-on), the union of four **search modes**. PAL writes the
+header field `Index` in one of **two numberings**, depending on how the search was run:
+
+| Mode | Groups (PAL manual) | Per-mode Index | Global Index | Pattern content | Recovered (42 exports) |
+|---|---|---|---|---|---|
+| Mixed | 172 | 1–172 | 1–172 | mixtures of O, H, L, C | 157 |
+| High Low | 153 | 1–153 | 173–325 | H and L of each bar | **153 (complete)** |
+| Open Close | 153 | 1–153 | 326–478 | O and C of each bar | **153 (complete)** |
+| Close | 67 | 1–67 | 479–545 | closes only | 58 |
+| **Deep (total)** | **545** | | | | **521** |
+
+The counts in this section were first measured on 24 exports (520 templates); the catalog has since
+grown to 42 exports and 521 templates (Open Close 130, from GOOGL and TQQQ). Figures not re-measured
+on all 42 are marked "(24 exports)".
+
+Most exports (DIA, UNG and 20 others of the first 24) use per-mode numbering. GDX and TSM use the global numbering,
+one sequence over all 545 templates in the order Mixed, High Low, Open Close, Close. Verified: each of
+the 277 global Indexes above its mode's per-mode range has exactly the shape of (global Index − mode
+offset), with no exception. The catalog therefore stores the **per-mode Index**, and readers must accept
+both numberings (`build_catalog.canonical_index`). The engine's PAL-compatible writer emits per-mode
+numbering.
+
+Verified properties:
+- Within a mode, **each per-mode Index maps to exactly one shape**, across 42 exports and about
+  335,000 patterns: **0 conflicts**.
+- The mode of a pattern can be recognised from its fields: closes only → Close; H and L of every bar
+  → High Low; O and C of every bar → Open Close; anything else → Mixed.
+- **Six shapes are shared by two Indexes** (Close 5/24, 6/29, 7/40, 8/31, 16/17; Mixed 31/169; Close
+  7/40 appeared with the later exports). PAL reports the lower Index in 224 of 239 such patterns (24
+  exports, five shared shapes). The generator must not emit the same ranking twice;
+  report the lowest Index.
+- The still-missing Indexes are the same across all 42 exports (Mixed 110–119 and 156–160; Close 1,
+  9, 10, 14, 15, 20–23). They are most likely templates with few points (e.g. Close 1 is
+  presumably the 3-point C0,C1,C2) that fire too often to ever reach the profitability threshold, so
+  they may never appear in any export. Their exact shapes are unknown.
+
+The recovered catalog is `reference/pal_template_catalog.json` (keyed by mode and Index), built by
+`reference/build_catalog.py`, which merges any number of exports and reports conflicts.
+
+### 3.4 Pattern generation
+
+PAL generates candidates from the data itself:
+
+1. **Index Date window (PAL "Search Depth").** Only the most recent **500 bars** are used as Index
+   Dates (DIA: exactly the last 500 trading days; UNG: 490 distinct dates within the last 500). The PAL
+   manual describes Search Depth (default 500, minimum 250 recommended) as the number of recent bars in
+   which each reported pattern "must have at least one trade". The data shows the actual rule is an
+   **occurrence** of the ranking in the window, not a counted trade: 48 exported DIA long patterns have
+   no counted trade in the window. Search Depth must be configurable; the production default is the
+   entire in-sample history (Section 5.10), with 500 bars as the PAL-compatible setting.
+2. For each template and each bar `t` in the window, read the **ranking** of the template's points
+   on bar `t` (highest to lowest). That ranking is a candidate pattern. Every candidate therefore
+   occurred at least once.
+3. Evaluate the candidate over the **entire** history (not just the window) at each delay
+   d = 0..5 (Section 3.6); choose one delay (Section 3.8); keep it if it passes the filters
+   (Section 3.7).
+4. **One pattern per ranking.** No ranking appears twice in the export, and no ranking appears
+   with more than one delay (verified: 12,060 distinct rankings).
+5. **Index Date** in the export is the bar the ranking was read from. With the delay removed, the
+   ranking holds on its Index Date for 11,817 of 12,060 patterns; the other 243 involve equal
+   prices (Section 3.5). In the reference regeneration the Index Date equals the **latest**
+   occurrence of the ranking in the window for 98.7% / 98.3% (DIA long / short) and 93.1% / 94.1%
+   (UNG) of matched patterns.
+
+**Delay.** The delay is a pure backward shift: every offset is increased by d. Evaluating a delayed
+pattern at bar t is the same as evaluating the undelayed ranking at bar t − d. In an exported
+pattern, **d = smallest offset**. (Source: Harris, *Profitability and Systematic Trading*, ch. 7,
+confirmed by the data.)
+
+### 3.5 Ties (equal prices)
+
+DIA: 243 of 12,060 exported patterns, UNG: 490 of 6,240 (UNG prices are lower and coarser, so ties
+are more common) contain two points whose prices were **exactly equal** on the Index Date
+(e.g. C6 = C1 = 198.75 on 2017-01-13), yet PAL wrote them with `>`. PAL breaks ties in an order that
+could not be determined (both older-first and newer-first occur). Pattern **evaluation** uses strict
+`>`, so these patterns do not fire on their own Index Date.
+
+Requirements:
+- Evaluation: **strict `>`** always (verified: `>=` reproduces only 22% of patterns).
+- Generation, PAL-compatible mode: for a ranking containing ties, emit a candidate for **each**
+  ordering of the tied group(s) (2^k candidates for k tied pairs, rarely more than 1–2 pairs). The
+  result is a superset of PAL's choice.
+- Generation, default production mode: skip tie-containing rankings at that bar (the same ranking
+  is still generated from any tie-free occurrence in the window).
+
+### 3.6 Trade simulation (verified DIA 12,060 / 12,060 and UNG 6,240 / 6,240)
+
+For a signal on bar t (the full delayed pattern holds at t):
+
+1. **Entry** at `Open[t+1]`.
+2. Long: target = entry × (1 + T/100), stop = entry × (1 − S/100).
+   Short: target = entry × (1 − T/100), stop = entry × (1 + S/100).
+3. **Exits are checked from the entry bar onward**, using each bar's High and Low.
+   Long: stop hit if `Low ≤ stop`, target hit if `High ≥ target`; short mirrored.
+4. **Both hit on the same bar → loss.**
+5. A trade that has not exited by the last bar is **not counted**.
+6. **One position at a time, delay-aware.** A signal at bar t is taken only if the *undelayed*
+   formation bar `t − d` is **≥ the previous trade's exit bar**. For d = 0 a signal on the exit bar
+   itself is allowed (entry on the next open). This rule is essential: ordinary "skip signals while
+   in a position" logic reproduces only 89% of patterns, and the mismatch grows with delay.
+7. Statistics: `Trades` = counted trades; `PL` = % winners for a long pattern, `PS` = % winners for a
+   short pattern, the other field is printed as 100 minus it; `CL` = maximum consecutive losers.
+
+Gap handling at the open, strict vs non-strict exit comparisons, and float32 arithmetic were all
+tested and make no difference on DIA.
+
+These are PAL's rules (`--pal-compatible`). The palsearch command searches with PAL's exit rules
+by default too: same-day exits and no holding period (Section 8.6); the validation exit rules are
+chosen when palvalidator runs. Either rule can be changed, as palvalidator's backtester does
+(`ExitRules.h`): without same-day exits, step 3 starts at the bar after the entry bar, and a
+**maximum holding period** N (0 = none, the default; palvalidator's default is 8 bars per side) adds
+a time exit: a trade not closed by bar t+1+N exits at `Open[t+2+N]`, a win if that return is
+positive (an exit at exactly the entry price is a loss), unresolved if bar t+2+N is past the data.
+In production, targets and stops are rounded to the execution tick and step 6 uses the signal bar
+(Section 8.6).
+
+Implementation note: the outcome of a signal at bar t (win/loss, exit bar) depends only on
+(side, T, S, exit rules, t). Precompute it once per side as an `OutcomeTable` and reuse it for every
+pattern.
+
+### 3.7 Acceptance filters (PAL search parameters)
+
+PAL's workspace asks for these per search line; the observed exports agree with them:
+
+| Parameter | PAL behaviour | Source of the value | Evidence |
+|---|---|---|---|
+| Minimum profitability (long, short) | `win% ≥ threshold` per side | **palsetup**: `Pf / (Pf + T/S)` with Pf = 2, e.g. DIA long 72.04542098%, short 66.91972159%; UNG long 69.43621842%, short 69.94339072% | DIA long/short and UNG long: minimum exported win% sits just above the palsetup value. UNG short: 52 patterns are below it (minimum 69.23%), unexplained; the owner may have entered a different value |
+| Minimum profit factor | separate PAL setting | user setting, about 1.90–1.95 | With fixed exits PF = P/(1−P) × T/S, so the profitability threshold already implies PF ≥ 2; a PF setting below 2 does not bind |
+| Minimum trades | `Trades ≥ N` | user setting (8–10; PAL default 20) | Minimum observed: DIA 9, UNG 10 |
+| Maximum consecutive losers | `CL ≤ N` (PAL shows "< N+1") | user setting (4; PAL default 3) | Maximum observed: 4 in both |
+| Delay | on/off; range 1–N, N ≤ 25 (default 5) | user setting (5) | Delays 0–5 observed: delay 0 is always a candidate |
+| Search Depth | 500 bars | user setting | Section 3.4 |
+| Search type | Deep = Close + Mixed + High Low + Open Close | user setting | Section 3.3 |
+| Trade input | next bar's Open (Close entry also exists in PAL) | user setting | All exports use Open |
+
+All of these must be configurable. Harris's own worked example (T = 2%, S = 4%, "minimum profitability
+80% (min Profit factor = 2)") matches the profitability rule exactly.
+
+**Time exits (owner decision, step 10b).** The threshold is the win % at which wins of +T and losses
+of −S give profit factor Pf. A trade closed by the maximum holding period ends at neither, so the
+threshold is compared with the **nominal win %** `100 · G / (G + L)`, where G counts one unit per
+target exit plus each time-exit gain divided by T, and L one unit per stop exit plus each time-exit
+loss divided by S. Passing it means a nominal profit factor `G·T / (L·S) ≥ Pf`. Without time exits
+G and L are the win and loss counts and the test is PAL's, bit for bit. The reported win % (export,
+CL, test 10) stays the backtester's: a trade with a positive return is a win. The run summary lists
+each pattern's nominal profit factor next to its win % (and its number of time exits);
+`minProfitFactor` uses the same nominal profit factor, and the delay policy ranks delays by the
+nominal win % (Section 3.8).
+
+**palsetup integration.** The owner intends to fold palsetup into palvalidator, so that the target,
+stop and minimum profitability per side are computed by the existing `libs/timeseries` code
+(`ComputeBootStrappedLongStopAndTarget` / `ComputeBootStrappedShortStopAndTarget`, then
+`Pf / (Pf + T/S)`) and passed straight into the search configuration (Section 5.7). palsetup's output
+also includes the in-sample / out-of-sample split, which defines the data the search runs on.
+
+### 3.8 Delay selection (hypothesis)
+
+The PAL manual says that with delay on, "PAL will determine the best value for the delay to apply in
+each pattern discovered". Of the delays that pass the filters, PAL keeps one. The best rule found:
+
+> The **maximum win % among the passing delays, ties to the smallest delay.**
+
+Equivalently: scan d = 0, 1, …, N, keep the first delay that passes, and replace it only with a later
+delay whose win % is strictly higher. That is how the reference (`choose_delay`) and
+`PalCompatibleDelayPolicy` implement it; a unit test checks the two descriptions agree. With a
+maximum holding period, `PalCompatibleDelayPolicy` ranks by the nominal win % the threshold tests
+(Section 3.7); without time exits it is the win %, bit for bit, so `--pal-compatible` is unaffected.
+
+Two measures:
+
+- **Rule accuracy given PAL's ranking.** Apply the rule to PAL's own ranking for every exported DIA
+  pattern (excluding the 1,288 mirrored shorts, Section 8.3), whether or not the search recovers that
+  ranking: the chosen rule picks PAL's delay for **10,221 of 10,772** (about 95%). The rule
+  **maximum win %, ties broken by fewer consecutive losses, then the later delay** picks it for only
+  **8,624 of 10,772**; "the smallest passing delay" also does worse.
+- **End to end (acceptance test 7).** The search finds the same ranking *and* the same delay, as a
+  share of all exported patterns (excluding mirrored): DIA 93.0% long / 96.2% short (10,164 of
+  10,772), UNG 88.8% long / 86.0% short. The 57 DIA patterns between 10,221 and 10,164 are rankings
+  the search does not recover.
+
+Cases exist where delay 0 passes and a later delay is clearly better, yet PAL kept delay 0, and vice
+versa, so no rule based only on the full-history statistics of each delay can be exact. Make the delay
+rule a pluggable policy.
+
+### 3.9 Export format
+
+```
+Code For Selected Patterns
+----------------------------------------------------------------------------------------------------------------------------------
+ 
+{File:DIA_IS.txt  Index:5  Index Date:20170215  PL:76.19%  PS:23.81%  Trades:42  CL:4}
+
+IF CLOSE OF 3 BARS AGO > CLOSE OF 4 DAYS AGO
+AND CLOSE OF 4 BARS AGO > CLOSE OF 5 BARS AGO
+...
+THEN BUY NEXT BAR ON THE OPEN WITH
+PROFIT TARGET AT ENTRY PRICE + 1.08202 %
+AND STOP LOSS AT ENTRY PRICE - 1.394308 %
+----------------------------------------------------------------------------------------------------------------------------------
+ 
+```
+
+- The traded side's percentage is printed with 2 decimals; the other side is 100 minus it with
+  trailing zeros trimmed (`PL:76.00%  PS:24%`, `PL:20%  PS:80.00%`).
+- PAL sometimes writes `DAYS AGO` instead of `BARS AGO`, even mid-chain. **Readers must accept both;
+  the writer should always emit `BARS AGO`.**
+- Short: `THEN SELL NEXT BAR ON THE OPEN WITH`, `PROFIT TARGET AT ENTRY PRICE - T %`,
+  `AND STOP LOSS AT ENTRY PRICE + S %`.
+- Target and stop are printed exactly as supplied.
+- Within each run's block of patterns, patterns are ordered by Index Date, newest first.
+- `reference/pal_ref.py:format_pattern` reproduces all 12,060 DIA blocks exactly (whitespace and
+  BARS/DAYS normalised).
+
+### 3.10 Evidence summary
+
+| Check | DIA | UNG |
+|---|---|---|
+| All patterns are single chains | 12,060 / 12,060 | 6,240 / 6,240 |
+| Trade simulation (Trades, win %, CL) | **12,060 / 12,060** | **6,240 / 6,240** |
+| Ranking holds on Index Date | 11,817 / 12,060 (rest are ties) | 5,750 / 6,240 (rest are ties) |
+| Export writer round-trip | 12,060 / 12,060 | – |
+| Catalog conflicts (mode, Index → shape) | 0 | 0 (also 0 across all 42 exports) |
+| Generator recovers PAL rankings — long | 6,208 / 6,243 (99.4%) | 1,828 / 1,853 (98.7%) |
+| — short | 4,506 / 4,529 (99.5%) | 4,266 / 4,387 (97.2%) |
+| Same ranking and same delay, of all exported patterns (excluding mirrored) — long / short | 93.0% / 96.2% | 88.8% / 86.0% |
+| Generated but **not** in PAL export — long / short (share of generated) | 22.9% / 5.9% | 48.1% / 19.8% |
+| Hypotheses evaluated per side (500-bar window) | 944,358 | 683,250 |
+| Generator runtime per side (Python, 520-template catalog) | ~7 s | ~5 s |
+| C++ search, both sides (500-bar window; 1 thread / 32 threads) | 0.30 s / 0.034 s | – |
+
+UNG generator runs use minimum trades 10 (the observed minimum); DIA uses 9. The recall rows were
+measured with the 520-template catalog and are unchanged with 521 (acceptance test 7). The hypothesis
+counts are with the 521-template catalog and a shape shared by two templates counted once (Section 8.8);
+the first measurements (834,540 and 631,218) predate both.
+
+---
+
+## 4. Requirements
+
+### 4.1 Functional
+
+- **F1 Inputs:** OHLC file (PAL format and the formats `libs/timeseries` already reads), template
+  catalog (JSON), per-side target/stop percentages (from palsetup or configuration), search
+  settings (Section 5.7).
+- **F2 Generation:** implement Section 3.4 for every catalog template, for long and short, in one run.
+- **F3 Simulation:** implement Section 3.6 exactly.
+- **F4 Filters:** implement Section 3.7 with configurable thresholds.
+- **F5 Delay policy:** implement Section 3.8 as the default `PalCompatible` policy; allow other
+  policies (e.g. `BestWinRate`, `ZeroOnly`, `AllPassing` for research).
+- **F6 Outputs:**
+  - (a) PAL text export (Section 3.9), loadable by the existing parser.
+  - (b) The in-memory AST list `palvalidator` consumes, built with the existing
+    `libs/priceactionlab` AST classes — the same structure the parser yields for the same text.
+  - (c) A run summary: hypotheses tested per side, per search mode and per delay; candidates; survivors;
+    runtime; seed/settings.
+- **F7 Hypothesis counts:** report in the run summary the number of (ranking, delay) hypotheses
+  evaluated, the number of distinct rankings, and the number of **eligible** hypotheses (those with at
+  least `minTrades` occurrences, i.e. ones that could possibly pass), per side, mode and delay
+  (Section 5.10). *(Superseded: F7 first asked to expose these to `libs/statistics` for the
+  multiple-testing corrections; Section 8.8 decided they are in-sample diagnostics only.)*
+- **F8 Catalog tooling:** load the catalog from JSON; provide the catalog builder that merges any
+  number of PAL exports and reports conflicts (port of `reference/build_catalog.py`, or keep the
+  Python script as a tool).
+- **F9 Compatibility mode:** a `--pal-compatible` switch enabling the tie-permutation behaviour of
+  Section 3.5, the PAL delay policy and the 500-bar candidate window, intended for regression against
+  PAL exports. *(Not implemented: tie permutation. The search skips tie-containing rankings in every
+  mode, `--pal-compatible` included; the summary reports `ties: skipped`.)*
+- **F10 Candidate window:** configurable as bars, calendar duration, fraction of the in-sample period,
+  occurrence probability, or the entire in-sample history (Section 5.10).
+- **F11 Backtester agreement:** the existing `libs/backtesting` backtester must reproduce the search's
+  Trades, win % and CL for every discovered pattern on the same data (Section 6, test 10), subject to the
+  delay-blocking decision in Section 8.6.
+
+### 4.2 Non-functional
+
+- **N1 Determinism:** identical inputs and settings give byte-identical outputs regardless of thread
+  count. Order output by (Index Date desc, side, mode, Index, ranking) or another total order.
+- **N2 Performance:** a full two-sided DIA search (the whole catalog, currently 521 templates; 4,303 bars) should complete in well
+  under one second of CPU per side in C++ (measured, test 9: 0.30 s single-threaded and 0.034 s on 32
+  threads with the 500-bar window, 0.35 s and 0.042 s with the whole history); scale linearly with templates and bars; parallel over
+  templates via `libs/concurrency`.
+- **N3 Numerical fidelity:** compare raw input prices; no rounding before comparisons. Use the
+  project's `Decimal` type or `double` consistently; DIA showed no difference between float32 and
+  float64 for exits, but strict comparisons must use unmodified input values.
+- **N4 Testability:** every rule in Section 3 has a unit test; the golden DIA fixtures run in CI.
+- **N5 No dependency on `libs/pasearchalgo`.**
+
+---
+
+## 5. Design
+
+### 5.1 Placement in the repository
+
+As built (the file-by-file table is in `libs/palsearch/README.md`):
+
+```
+libs/palsearch/      the search library, namespace mkc_palsearch: catalog, ranking signatures,
+                     OutcomeTable, exit rules, simulator, delay policy, filters, engine,
+                     export writer, AstBuilder, run summary, command line; test/ holds the
+                     unit and golden tests (acceptance tests 2-10)
+src/palsearch/       the palsearch command (a thin main around SearchCommandLine)
+libs/palsetup/       palsetup's computing code as a library (step 9), used by palsetup and
+                     palsearch --setup
+docs/pal-replacement/reference/
+                     the Python reference, including build_catalog.py (kept as the catalog tool)
+```
+
+*(Superseded: the first draft suggested `libs/patterndiscovery` and `src/paldiscovery`. That name
+belonged to legacy discovery code, since removed (SURVEY.md §7 decision 4); `libs/palsearch` avoids
+confusion with it in the git history.)*
+
+Before implementing, read `libs/priceactionlab` (parser, AST node types, how a pattern's
+description fields — file, index, index date, PL, PS, trades, CL — are stored) and
+`src/palvalidator` (how the parsed list is consumed), and build ASTs that are indistinguishable
+from parsed ones.
+
+### 5.2 Core algorithm: ranking signatures
+
+For one template with k points:
+
+1. Build an n × k matrix M with `M[t][j] = price(field_j, t − offset_j)`.
+2. For each bar, compute the **ranking** of the k values (argsort, highest first) and a **valid**
+   flag (t ≥ max offset and all k values distinct). Encode the ranking as a compact key
+   (k ≤ 10, so a permutation index fits in 22 bits, or pack 4 bits per position into a `uint64_t`).
+3. Group valid bars by key: `key → sorted vector of bars`. This single O(n·k log k) pass yields,
+   **for every pattern the template can produce, every bar on which it fires.** Two bars with the
+   same key satisfy exactly the same chain; a bar with ties satisfies no strict chain.
+4. Candidate keys = keys occurring on a valid bar in the Index Date window; Index Date = latest such
+   bar.
+5. For each candidate key and delay d: firing bars = group bars + d; simulate with the
+   `OutcomeTable`; apply filters; choose a delay with the `DelayPolicy`.
+
+Cost: one signature pass per template plus, per candidate, a walk over its firing bars (typically
+10–80). The `OutcomeTable` makes each trade O(1). No per-pattern scan of the full history and no
+per-bar AST evaluation is needed.
+
+### 5.3 OutcomeTable
+
+Per (side, T, S): arrays `outcome[t] ∈ {win, loss, unresolved}` and `exitBar[t]` for a signal at bar t
+(entry `Open[t+1]`), using the rules in 3.6 steps 1–5. Build cost O(n · average holding period). Shared
+read-only across threads.
+
+### 5.4 Simulation (3.6 step 6)
+
+```
+busy = −∞
+for t in firing bars (ascending):
+    if t − d < busy or outcome[t] == unresolved: continue
+    record outcome[t]; busy = exitBar[t]
+```
+
+### 5.5 Delay policy and filters
+
+`AcceptanceFilter::passes(trades, winPct, maxCL)` with `threshold = 100·Pf/(Pf + T/S)`.
+`PalCompatibleDelayPolicy`: the maximum win % among passing delays, ties to the smallest delay (scan
+d = 0..maxDelay, keep the first passing, replace only on a strictly higher win %).
+
+### 5.6 Outputs
+
+- `PalExportWriter` writes Section 3.9 exactly.
+- `AstBuilder` converts (template, ranking, delay, side, T, S, stats) into the existing AST types: a
+  chain of greater-than comparisons joined by AND, entry on next open, percent target and stop, and
+  the description fields (file name, Index, Index Date, PL, PS, Trades, CL).
+- Both outputs come from the same internal `DiscoveredPattern` record, so they cannot disagree.
+  A test parses the text output with the existing parser and checks it equals the built AST list.
+
+### 5.7 Configuration
+
+| Setting | Default | Notes |
+|---|---|---|
+| `candidateWindow` | entire in-sample (production); 500 bars (PAL-compatible) | Section 5.10 |
+| `delayEnabled`, `maxDelay` | true, 5 | PAL allows 1–25 |
+| `minProfitabilityLong`, `minProfitabilityShort` | from palsetup | `Pf/(Pf+T/S)`, Pf = 2 |
+| `targetLong`, `stopLong`, `targetShort`, `stopShort` | from palsetup | percent of entry |
+| `minProfitFactor` | 0 (off) | PAL setting; non-binding when ≤ 2 |
+| `minTrades` | 9 | owner uses 8–10 |
+| `maxConsecutiveLosers` | 4 | |
+| `searchModes` | Close, Mixed, HighLow, OpenClose | PAL Deep search |
+| `delayPolicy` | PalCompatible | |
+| `exitPrices` | rounded to the security's execution tick (production); unrounded (PAL-compatible) | Section 8.6 |
+| `tieMode` | Skip (production) / Permute (PAL-compatible) | 3.5 |
+| `catalog` | path to JSON | |
+| `threads` | hardware | output must not depend on it; 1 when called inside an outer parallel loop (5.9) |
+| `delayBlockingRule` | SignalBar (production); PalFormationBar (PAL-compatible) | Section 8.6 |
+| `sameDayExits` | yes (the palsearch command, production and PAL-compatible) | Sections 3.6, 8.6; palvalidator's "same day exits" |
+| `maxHoldingPeriodLong`, `maxHoldingPeriodShort` | 0 = none (the palsearch command, production and PAL-compatible) | Sections 3.6, 3.7, 8.6; palvalidator's "max holding period" |
+
+The search configuration should be one struct, filled by the palsetup code in production and from a
+config file or command line in testing. (The struct's own exit defaults, `SearchConfiguration` and
+`ExitRules`, stay palvalidator's: no same-day exits, 8 / 8. The palsearch command sets PAL's.)
+
+### 5.8 Multiple-testing integration
+
+**Decided (Section 8.8): nothing is passed to `libs/statistics`.** The search selects on in-sample
+data; validation tests the survivors on out-of-sample data the search never saw, and its corrections
+count the strategies tested out-of-sample (`m` = container size, as `libs/statistics` already does).
+The search is never rerun under permutation. The engine reports, per side, mode and delay, the
+(ranking, delay) hypotheses tested, the distinct rankings and the eligible hypotheses, in the run
+summary only, as diagnostics. DIA, 500-bar window, 521 templates: 944,358 tested per side (157,393
+rankings × 6 delays), 148,219 eligible (≥ 9 occurrences).
+
+*History (superseded):* the first draft proposed passing the eligible count to the multiple-testing
+procedures instead of the survivor count, and rerunning the whole search on each permuted series in
+the Masters and Romano-Wolf tests.
+
+### 5.9 Concurrency
+
+**Unit of work: one template.** The templates (521 of PAL's 545 in the catalog) are independent: each needs one ranking-signature pass
+over the data followed by evaluation of its candidates. Search modes are **not** the unit of
+parallelism: they are badly unbalanced (Close 67 templates, Mixed 172), so one thread per mode would
+leave cores idle and cap parallelism at four.
+
+- Submit templates to the `libs/concurrency` thread pool in small chunks (dynamic scheduling), so uneven
+  template costs balance out.
+- **Both sides inside one task.** The signature pass is independent of side; compute it once per template
+  and evaluate long and short from the same grouping. The two `OutcomeTable`s (one per side) are built
+  once before the search and shared read-only.
+- **Determinism.** Each task returns its own result list. Results are merged after all tasks finish and
+  sorted into the total order of N1. Cross-template de-duplication (templates sharing a shape, Section 3.3)
+  happens during the merge in (mode, Index) order, so the lowest Index wins regardless of which thread
+  finished first.
+- **Search modes** remain a configuration option (`searchModes`, default all four) for PAL comparison,
+  research and debugging; they only filter the template list.
+
+**Two levels, never nested.** A single search of DIA or UNG should take well under a second in C++, so
+parallelism inside one search matters little. The search runs on **in-sample data only** and is never
+repeated under permutation: Monte Carlo permutation testing in `libs/statistics` runs on
+**out-of-sample data only**, on the strategies the search produced (see Section 8.8). The engine must
+support both:
+1. **Inner parallelism** (threads over templates) for a single search.
+2. **Single-threaded mode** for use inside an **outer** parallel loop, for example searching many markets
+   at once (one market per task). This gives near-linear scaling without nested thread pools.
+
+### 5.10 Candidate window (Search Depth)
+
+The window decides **which rankings become candidates**: a ranking is a candidate only if it occurs in
+the window. It has **no effect on evaluation**, which always uses the entire in-sample history.
+
+PAL's 500-bar default has no stated rationale and is daily-bar specific (about two years). The owner is
+sceptical of it: a two-year bull market, for example, may hide short-side setups. Measured on DIA
+(`palsearch --pal-compatible --window N`, 521 templates; tested and eligible are the same for both
+sides):
+
+| Window | Hypotheses per side | Eligible (≥ 9 occurrences) | Passing long | Passing short |
+|---|---|---|---|---|
+| 500 bars (PAL) | 944,358 | 148,219 | 8,050 | 4,788 |
+| 1,000 bars | 1,583,478 | 169,309 | 9,745 | 5,747 |
+| 2,000 bars | 2,726,682 | 174,277 | 10,151 | 6,028 |
+| Entire in-sample (4,303) | 4,886,112 | 174,511 | **10,170** | **6,044** |
+
+(The first measurements, with the Python reference, the 520-template catalog and shared shapes counted
+twice, differed by a few patterns and up to 17% in the counts; the findings are unchanged.)
+
+Findings:
+- The 500-bar window drops about **21% of patterns that pass**, on both sides (DIA's last 500 bars were a
+  mostly rising market, yet the short side lost the same share).
+- Raw hypotheses grow 5.2× from 500 bars to the whole history, but **eligible** hypotheses grow only 18%:
+  most extra candidates are rare rankings that cannot reach the minimum trade count, so a full-history
+  search costs little in runtime and adds few testable candidates. (The first draft also argued from
+  multiple-testing corrections on the eligible count; Section 8.8 superseded that.)
+
+Configuration options (F10):
+
+| Form | Meaning |
+|---|---|
+| `bars: N` | last N bars (PAL: 500) |
+| `duration: 2y` | calendar duration converted to bars for the data's time frame (≈ 104 weekly, ≈ 3,250 hourly bars for 2 years) |
+| `fraction: 0.12` | last fraction of the in-sample period (500 bars = 11.6% of DIA, 18% of UNG) |
+| `occurrenceProbability: p` | `W = −N·ln(1 − p) / minTrades`: the window in which a pattern firing exactly `minTrades` times in N in-sample bars occurs at least once with probability p. 500 bars on DIA corresponds to p ≈ 0.65; the same p gives ≈ 290 bars for UNG. Works across time frames |
+| `full` | entire in-sample history |
+
+Defaults: **`full`** in production; **`bars: 500`** in PAL-compatible mode (acceptance tests 6 and 7).
+
+**Follow-on study (Section 8.7):** choose the production setting empirically by out-of-sample survival.
+
+---
+
+## 6. Verification and acceptance
+
+Tests in order of dependency. Fixtures in Section 7.
+
+1. **Parser compatibility:** the existing `priceactionlab` parser reads every block of the DIA export
+   (including `DAYS AGO`).
+2. **Simulator (exact):** for every pattern in both exports, the C++ simulator reproduces Trades,
+   win % and CL — **DIA 12,060 / 12,060 and UNG 6,240 / 6,240 required.** This is the most important
+   test.
+3. **Index Date check:** with the delay removed, each ranking holds on its Index Date for all patterns
+   except those with ties (expected DIA 11,817 / 12,060, UNG 5,750 / 6,240).
+4. **Writer round-trip:** writing each parsed pattern reproduces its export block (12,060 / 12,060,
+   BARS/DAYS normalised).
+5. **AST equivalence:** text → parser → AST list equals `AstBuilder` output for the same patterns.
+6. **Generator vs reference:** for DIA, both sides, the C++ engine produces **exactly** the same
+   patterns as `reference/regen.py` (same rankings, delays, Index Dates, stats). Cross-implementation
+   equality is required even where PAL itself differs.
+7. **Generator vs PAL (tracked, not exact):** report recall of PAL rankings and same-delay rate on both
+   fixtures (reference values in Section 3.10). Recall must stay at or above the reference values
+   (DIA ≥ 99.4% / 99.5%, UNG ≥ 98.7% / 97.2%), with identical Trades, win % and CL for every recovered
+   ranking. Extra patterns are expected (Section 8.2).
+8. **Determinism:** identical output across runs and thread counts.
+9. **Performance:** benchmark the full DIA search; record runtime. Verify single-threaded mode and
+   inner-parallel mode give identical output.
+10. **Backtester agreement:** run every discovered pattern through the existing `libs/backtesting`
+    backtester on the same in-sample data and T/S (no commissions or slippage). Trades, win % and CL must
+    equal the search's values for all patterns, exactly, with the production settings (SignalBar,
+    tick-rounded exits; Section 8.6), for each exit configuration of a grid configured the same way
+    in both: same-day exits yes/no × maximum holding period none, 8/8, 5/12 (long/short). The
+    backtester trades one position at a time.
+
+---
+
+## 7. Fixtures and reference material
+
+| File | Purpose |
+|---|---|
+| `fixtures/DIA_IS.txt` | DIA in-sample daily OHLC, 4,303 bars, 2000-01-10 → 2017-02-15 |
+| `fixtures/DIA_IR_1_1_Delay5.txt` | PAL export, 12,060 patterns (long T/S 1.08202/1.394308; short T/S 1.197429/1.211169; plus 1,288 short patterns exported by mistake with the long T/S, Section 8.3) |
+| `fixtures/DIA_palsetup.txt` | palsetup output for DIA (profitability thresholds, T/S) |
+| `fixtures/UNG_IS.txt` | UNG in-sample daily OHLC, 2,761 bars, 2007-05-16 → 2018-05-02 |
+| `fixtures/UNG_Patterns_1_1_Delay5.txt` | PAL export, 6,240 patterns (long T/S 2.9257312/3.323406; short T/S 2.9244484/3.4026765) |
+| `fixtures/UNG_palsetup.txt` | palsetup output for UNG |
+| `reference/pal_ref.py` | Reference implementation: loader, parser, writer, simulator, `OutcomeTable`, signature generator, delay policy, filters |
+| `reference/verify_export.py` | `python3 verify_export.py DATA EXPORT` → checks 2 and 3 of Section 6 |
+| `reference/regen.py` | `python3 regen.py DATA EXPORT CATALOG SIDE T S [--min-trades N --max-cl N --pf X --window N --max-delay N --out FILE]` → runs the reference generator and compares with PAL |
+| `reference/build_catalog.py` | `python3 build_catalog.py CATALOG.json NEW_EXPORT_OR_DIR...` → **additive** (a directory means every `*.txt` in it; non-export files are skipped): merges new exports into an existing catalog, skips exports already included, converts global Index numbers to per-mode, reports per-mode coverage; on any conflict it writes nothing and exits 1. `--rebuild` starts from scratch |
+| `reference/pal_template_catalog.json` | Catalog recovered from 42 exports (521 of 545 templates, 0 conflicts), per-mode Index numbering |
+
+The reference code is the executable specification. Where this document and the reference code
+disagree, the reference code reflects what was measured; raise the discrepancy rather than guessing.
+
+---
+
+## 8. Open questions and known gaps
+
+### 8.1 Catalog completeness
+521 of PAL's 545 Deep templates are recovered from 42 exports (Section 3.3; 520 from the first 24). Run `build_catalog.py` over all available
+exports (dozens of ETFs, stocks and commodity ETFs) to fill gaps. Some missing Indexes may never appear
+in any export (Section 3.3); if a complete catalog matters, it would have to come from PAL itself (for
+example, a PAL run with very loose filters on one market so that every template produces output).
+
+### 8.2 Patterns PAL did not export, and delay mismatches
+The reference generator recovers 97–99.5% of PAL's rankings with identical statistics, but also finds
+patterns that satisfy every known rule and are not in the export: DIA 22.9% / 5.9% (long / short),
+UNG 48.1% / 19.8%. This is not related to which side has more patterns. Ruled out by testing:
+- run splitting across PAL instances (owner runs one instance per side with all four modes);
+- requiring a counted trade, rather than an occurrence, in the last 500 bars;
+- a profit-factor filter on actual fills (including gap-through exits);
+- duplicate trade sets (exported and unexported patterns do not share trade sets);
+- Index Date age, delay, template or mode (extras are spread evenly).
+
+Separately, 4–14% of delay choices differ from the Section 3.8 rule, and some of PAL's choices contradict
+every rule based on full-history statistics. Both point to search behaviour inside PAL that is not
+visible in the exports (for example, a search order with early termination or a secondary criterion).
+
+**Recommended stance:** treat the new engine as a **superset** of PAL. Acceptance requires that it
+recovers PAL's rankings with identical statistics (Section 6, test 7); the extra patterns are legitimate
+candidates that palvalidator's statistical validation will filter, and the engine reports the number
+of hypotheses tested (as diagnostics, Section 8.8). A controlled PAL run (one search mode, delay off, all settings recorded, loose
+filters) would be the best way to investigate further if exact reproduction ever becomes necessary.
+
+### 8.3 Anomalous short run
+1,288 short patterns use the **long** T/S (1.08202 / 1.394308) and have a minimum win rate of 60%,
+below any threshold in Section 3.7. They come from an export mistake (long-side settings applied to a
+short search). They still pass the simulator check and are valid evidence for the catalog, but must be
+excluded from filter and generator comparisons.
+
+### 8.4 Tie order
+PAL's order for equal prices on the Index Date is unknown (Section 3.5). Permute mode makes the
+generator a superset.
+
+### 8.5 Other pattern types
+Harris's earlier book describes matched, proportional, split, overlay and inter-market patterns. None
+appear in the exports. Out of scope unless current PAL is found to produce them.
+
+### 8.6 Delay-blocking rule and exit rules (decided)
+**Decision (owner, step 10).** The backtester is unchanged. `delayBlockingRule` is a search setting
+only: **`SignalBar`** in production (flat on the signal bar, `t >= exit bar`), which is what the
+backtester and the generated strategy code do (WealthLab 8; TradeStation with pyramiding off;
+TradeStation's template defaults, pyramiding 5 and reversal on, follow neither rule), and
+`PalFormationBar` for `--pal-compatible`, used only against PAL's exports and the reference. Under
+SignalBar a trade still open at the end of the data blocks later signals, as in the backtester (a
+backtester cannot apply PAL's rule 5, which needs to know the trade never closes). Test 10 also
+found that the backtester rounds every target and stop to the security's execution tick (DIA: 1/16
+before 2001, then cents), which alone changed the win % of about 2% of DIA patterns; the owner chose
+to make the production search **round exactly as the backtester does** (`ExitPriceRounding`, the
+backtester's own target/stop classes and tick policies), since real orders fill at real ticks.
+`--pal-compatible` keeps PAL's unrounded prices. With both, test 10 agrees exactly: 21,619 patterns
+(DIA and UNG, both sides), none differ.
+
+**Exit rules (owner decision, step 10b).** The search applies palvalidator's two other exit
+settings exactly as the backtester does (`ExitRules.h`): **same-day exits** (stop and target
+active on the entry bar) and a **maximum holding period** per side (a market exit at the open after
+N bars; Section 3.6). The profitability threshold counts time exits by their nominal profit
+(Section 3.7, option C). palsearch writes the exit settings it used to the settings file as a
+top-level `"exits"` section (`sameDayExits`, `maxHoldingBarsLong`, `maxHoldingBarsShort`; named
+apart from `holdingPeriod`, palsetup's ROC period).
+
+**Search and validation exit rules are chosen separately (owner decision, revised).** The palsearch
+command's defaults were first palvalidator's own, no same-day exits and 8 / 8 bars (how the
+generated WealthLab 8 code trades), and palvalidator took the file's exits with no prompt (Section
+9.2, decision 2). They are now **PAL's: same-day exits and no holding period**, with or without
+`--pal-compatible`, and palvalidator asks for the validation exit rules in settings mode as in the
+legacy mode, showing the search's rules from the file for reference. The owner's reason: patterns
+are searched with PAL's exit rules and the validation exit rules are chosen at validation time,
+deliberately. The search's statistics then describe the patterns under PAL's rules, not necessarily
+under the rules they are validated with; validation measures the patterns again with its own rules.
+Delay blocking (`SignalBar`), tick-rounded exits and the full-history window stay the production
+defaults; `--pal-compatible` is unchanged. Test 10 is a grid: same-day exits yes/no × holding period none, 8/8, 5/12, for
+DIA and UNG, long and short: all 24 agree exactly (from 3,022 to 8,954 patterns each, with up to
+22,529 time exits). The default unit-test run checks PAL's exit rules and the production defaults;
+the other four combinations are tagged `[test10grid]` and run with `"[test10]"` (about 4.5 minutes in
+all), which is required before committing any change to the search's exit or simulation code. `PalMetaStrategy` (several patterns in one strategy) is not covered.
+
+*History: the question as first posed (superseded by the decisions above).*
+
+PAL decides whether a delayed signal may be taken from the **formation bar** (`t − d ≥ previous exit
+bar`, Section 3.6 step 6). A conventional "skip signals while in a position" rule, which the existing
+backtester was expected to use (step 10 confirmed it: `SignalBar`), matched only 89% of DIA patterns, and the mismatch grows with the delay.
+Options considered:
+1. **Add PAL's rule to the backtester**, selected by a setting (`delayBlockingRule = PalFormationBar |
+   SignalBar`). In-sample backtests then agree exactly with the search, so a pattern selected for passing
+   the profitability threshold cannot fall below it in validation.
+2. **Keep the backtester's current rule** and accept small differences for delayed patterns; arguably
+   closer to how the pattern would be traded live.
+
+The recommendation was option 1, as a setting defaulting to `PalFormationBar`. The owner chose
+option 2 (above).
+
+### 8.7 Candidate-window study
+Run the search with the window as `bars: 500` and as `full` (and optionally an occurrence-probability
+setting) on many markets and time frames; validate with palvalidator; compare out-of-sample survival
+rate and out-of-sample profit factor of the validated patterns. If recently-occurring patterns do not
+hold up better, drop the window from production use. This was impractical with PAL (6–8 hours per run).
+
+---
+
+### 8.8 Decisions from the step 1 review (owner)
+
+- **Permutation testing and the hypothesis count.** Monte Carlo permutation testing runs on
+  out-of-sample data only, never in-sample, and the search is never rerun on permuted data. The search
+  selects candidates on in-sample data; validation tests the survivors on out-of-sample data the search
+  never saw. The number of hypotheses for any multiple-testing correction in validation is therefore the
+  number of strategies tested **out-of-sample** (the survivors), not the number the search evaluated
+  in-sample. The search still reports its in-sample counts (tested, eligible) for diagnostics.
+- **Comparison with the Python reference (steps 5–6).** Compare generated patterns **as sets** (same
+  rankings, delays and statistics); order is irrelevant to the comparison, though N1 still requires a
+  deterministic output order. A hypothesis whose shape is shared by two templates is counted **once**.
+  The reference generator has been corrected to do the same (it previously re-tested a shared shape
+  under its second Index when the first did not pass, which inflated `tested` and `eligible` but did not
+  change the patterns).
+- **UNG short threshold.** Use palsetup's value (69.94339072%), as for every other side and market. The
+  52 exported UNG short patterns below it are a known, unexplained PAL difference (Section 3, filters
+  table): list them separately in the comparison as expected mismatches; do not lower the threshold to
+  absorb them.
+- **Scope.** palsetup's IBS-indicator mode is **out of scope** for the search. **Intraday data is in
+  scope**: the search must work on intraday bars (timestamps, not just dates, in the loader, Index Date
+  and export writer), and the candidate window must be expressible for intraday data (Section 5.10).
+
+### 8.9 palvalidator results are not reproducible between runs
+Two palvalidator runs on the same inputs give different permutation survivors and p-values (for
+example 8 vs 10 survivors on QQQ, p-values differing in the second digit). The random generators are
+seeded from run-time entropy (`randutils` auto seeding, a permutation stream keyed on the thread id),
+and the work is split across a thread pool sized from the machine, so the draws also depend on
+thread count and scheduling. With a fixed seed and one thread the runs are byte-identical (used for
+the before/after evidence of the decimal-format fix and step 9e; that patch is not committed).
+
+One exception, seen in the step 9f-1 evidence runs: even with a fixed seed and one thread, Masters'
+step-down log prints its inherited-strategy list ("(Inherited)" lines) in an order that changes
+between runs. `StrategyDataPreparer` builds the strategies on the shared Boost runner pool, which the
+one-thread patch does not cover, and appends them in completion order; the step-down then ranks them
+with `std::sort` by baseline statistic, which leaves strategies with equal statistics in arbitrary
+order. The output files were identical in those runs. In the step 9f-3 runs (QQQ, 120 patterns,
+1,000 permutations) the same order also reached Masters' output files: two of four identical legacy
+runs wrote the same three survivors, and the same bootstrap results, in a different order in the
+survivors file and the bootstrap results file (identical once sorted). In principle the order of tied
+strategies can also matter beyond the order: if tied strategies have different exceedance counts, the step-down stops
+at whichever comes first.
+
+Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
+and Romano-Wolf, strategies with tied baseline statistics receive the **same step-down decision**:
+they are one step of the step-down, all passing or all failing together, not ordered among
+themselves. A deterministic order (for example by pattern hash) would make runs repeatable but would
+still decide tied strategies differently by an arbitrary key, so it is not the fix. It changes
+validation behavior and is not made without approval.
+
+Proposed future work (**not implemented**):
+- A recorded master seed (option, default random, written to the settings file and the report) and
+  per-strategy random streams derived from it and the strategy's identity, common-random-numbers
+  style, so every strategy sees the same permutations however many threads run and in any order.
+- Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
+  p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
+
+### 8.10 palvalidator ignores the exit answers outside the Unadjusted method (fixed in step 9f-1)
+The owner currently validates only with the Unadjusted method, which is unaffected. palvalidator
+asks for same-day exits and the maximum holding period (long, short), but only the Unadjusted method
+uses both answers throughout. **Masters, Romano-Wolf and Benjamini-Hochberg** build their permutation
+test strategies with `defaultStrategyOptions` and no same-day exits whatever was answered
+(`StrategyDataPreparer::prepare` calls `makePalStrategy` with its defaults; the Benjamini-Hochberg
+factory takes no options), and their bootstrap/meta-strategy stage takes the same-day answer but
+always 8 bars. In **Bootstrap-only mode** the survivors loaded from file (`OutputUtils.cpp`,
+both sides) always use `defaultStrategyOptions`, 8 bars; the detailed surviving-patterns report
+clones the survivors and inherits whatever they were built with (Section 9.2). Also: in "Permutation Testing Only" mode the questions are not asked
+(no same-day exits, 8/8). **Fixed in step 9f-1** (Section 9.2): every method, the Bootstrap-only
+loader and the meta-strategy use the answers, which are asked in every pipeline mode; settings mode
+(9f-3) takes them from the settings file's `"exits"` section.
+
+### 8.11 The generated EasyLanguage code does not reproduce validated statistics (low priority)
+The owner currently generates only WealthLab 8 code, which trades as the backtester does (no
+same-day exits; `idx − EntryBar ≥ N` exits at the next open, the backtester's bar). The
+EasyLanguage template (`EasyLanguageFromTemplateCodeGen.cpp`, `el_template.txt`) differs:
+- the holding-period exit is one bar early (`myBarsSinceEntry ≥ MaxHoldPeriod − 1`, so its M is the
+  backtester's M − 1), and `MaxHoldPeriod` is hard-coded to 10 (`MinHoldPeriod` 4);
+- an extra exit: after the minimum hold, a VChart overbought/oversold reading (`oscVChartHigh ≥ 10`,
+  `oscVChartLow ≤ −10`) exits at the next open;
+- pyramiding by default (`MaxPyramids` 5) and reversal on an opposite signal (`Reverse_Option` 2);
+- (an optional entry-bar-only stop, `TurnOnEntryBarStop`, off by default, at a different level).
+
+### 8.12 One source for the execution-tick rules (done)
+Before this change, `ExitPriceRounding` (libs/palsearch) repeated about 15 lines of
+`StrategyBroker::computeExecutionTick` / `roundToExecutionTick` (libs/backtesting): start from the base
+tick; for equities, apply the fractional-tick policy, then the sub-penny policy; use the attributes'
+half-tick if the tick is unchanged, otherwise tick / 2; round with `num::Round2Tick`. It also named
+the broker's policy choices itself (`NysePre2001Fractions`, `Rule612SubPenny`, split-adjusted =
+true). A change to `BacktesterStrategy<Decimal>::Broker` would therefore have made the search stop
+matching the backtester. Only `BacktesterAgreementTest` and the test-10 grid would have caught it, and
+only for the symbols and dates they cover.
+
+Decided (owner):
+- One header-only function in `PriceTickPolicies.h` combines the tick policies (policies as template
+  parameters; attributes, order date and reference price in; tick and half-tick out).
+- `StrategyBroker::computeExecutionTick` calls it, with no change in behavior.
+- `BacktesterStrategy` exposes its policy choices. `ExitPriceRounding` uses those exposed choices and
+  no longer names the policies itself.
+- `SecurityAttributesAwareRounding` (`RoundingPolicies.h`, data-file rounding) is left alone. Its
+  differences are deliberate: the 1% split-adjusted fallback, and always tick / 2.
+- Before committing: the backtester unit tests, `BacktesterAgreementTest` and the full test-10 grid
+  must all pass unchanged.
+
+Done:
+- `PriceTickPolicies.h` has `computeExecutionTick<Decimal, FractionPolicy, SubPennyPolicy,
+  PricesAreSplitAdjusted>(attrs, orderDate, refPrice)`, returning `ExecutionTick<Decimal>` (`tick`,
+  `tickDiv2`). `ExecutionTickRules<FractionPolicy, SubPennyPolicy, PricesAreSplitAdjusted>` bundles
+  the three choices.
+- `StrategyBroker` exposes its choices as `TickRules`. Its `TickPair` is now `ExecutionTick<Decimal>`,
+  and `computeExecutionTick` calls the shared function.
+- `BacktesterStrategy` exposes its broker's choices as `BrokerTickRules`. The `Broker` type itself is
+  unchanged: it is not re-declared through alias templates, which GCC can treat as different
+  templates.
+- `ExitPriceRounding::executionTick` returns the tick and half-tick from
+  `BacktesterStrategy<Num>::BrokerTickRules`; `round` takes that pair. Its own copy of the half-tick
+  rule is gone.
+- Pure refactor: the backtester unit tests, `BacktesterAgreementTest`, the full test-10 grid and all
+  other unit tests pass unchanged.
+
+### 8.13 Permutation-test policy selection (done; class renames pending)
+palvalidator's prompt for the permutation-test policy (the Monte Carlo statistic) was hard to use
+correctly. The owner's policy is `BootStrappedLogProfitFactorPolicy`, the file's `"default"`. Before
+this change:
+- Enter selected menu item 1, `AllHighResLogPFPolicy`. The prompt's default was hard-coded to 1, and
+  the file's `"default"` was used only with `interactive_mode` false.
+- The menu showed display names only. The numbers come from the enabled list sorted by class name
+  (`sort_by` is not parsed), so enabling a policy renumbers the others.
+- The default was written in several places: the file, `createDefault()`, two strings in
+  `main.cpp` (the bootstrap-only default and a fallback for an unusable configured default) and the
+  hard-coded "Recommended" hint.
+
+Decided and done (owner):
+- **A. Enter selects the configured default.** The prompt reads `Select a policy by number or class
+  name (default: 2 = Regularized Log Profit Factor [BootStrappedLogProfitFactorPolicy])`, and the
+  menu marks it `(default)`. The default must be given, registered and offered (enabled). Otherwise
+  palvalidator stops with an error before any prompt; there is no silent fallback. The
+  recommendation line shows the configured default.
+- **B. Class names shown and accepted.** Each menu line reads `Display Name [ClassName]`. The prompt
+  accepts a menu number, a class name, or a unique case-insensitive prefix of one. An invalid or
+  ambiguous entry is explained and asked again. The menu order is unchanged. The menu numbers set
+  their own alignment and fill: earlier output left `std::cout` with a '0' fill, so the menu read
+  `001.`, `002.`.
+- **C. `--permutation-policy NAME`.** It skips the prompt. It takes an exact class name, which must be
+  enabled in the policy file; a registered but disabled or unknown name is an error. The run summary
+  reads `Computation Policy: <display> [<class>] (<source>)`, where the source is
+  `--permutation-policy`, `prompt`, `prompt, the configured default` or `configured default`.
+- **D. One source for the default.** The policy file's `"default"`, or `createDefault()` when no
+  file is found, is used for Enter, for `interactive_mode` false and for the bootstrap-only mode.
+  `main.cpp` no longer names a policy.
+- **E. Display text only.** Two classes named `BootStrapped…` do not bootstrap; they compute their
+  statistic once per permutation. Their display names, descriptions, tags and requirements now say
+  what they do:
+  - `BootStrappedLogProfitFactorPolicy`: "Regularized Log Profit Factor". It computes the log
+    profit factor of the bar-by-bar returns with ruin clipping, a denominator floor and a weak prior
+    (strength 0.01), and needs 9 trades and 10 bars.
+  - `BootStrappedSharpeRatioPolicy`: "Sharpe Ratio of Log Returns". Its previous description, a
+    bootstrapped composite with bars in market, was wrong.
+
+  `BootStrappedProfitFactorPolicy`, `BootStrappedProfitabilityPFPolicy` and
+  `BootStrappedLogProfitabilityPFPolicy` do bootstrap, and keep their text.
+
+**Pending: renaming the two classes.** The class names are the policy names in
+`permutation_test_policies.json`, the registry, the `PolicyFactory` wrapper specializations, the
+`--permutation-policy` option and the tests. A rename (for example `RegularizedLogProfitFactorPolicy`,
+`LogReturnSharpeRatioPolicy`) would accept the old names, with a warning, for a transition period,
+like the policy-file rename (Section 9.3). It is not scheduled.
+
+### 8.14 `BootStrappedLogProfitabilityPFPolicy` is disabled until it is redesigned (pending)
+The policy is registered, but it is no longer in the enabled list of `permutation_test_policies.json`
+or of `createDefault()`. It is not on the menu, and `--permutation-policy` rejects it as registered but
+not enabled. The menu now has 9 policies. The default is still number 2; the policies after
+`BootStrappedLogProfitFactorPolicy` move up one. Its code, registry entry and `PolicyFactory`
+wrappers are unchanged; it is removed from the unused `groups` too.
+
+Already fixed: its target and stop were used as fractions but are in percent, so a stop of 1% or more
+took the log of 0 or of a negative number. Now both are divided by 100 first. On IEF (fixed seed, one
+thread, 200 permutations) its permutation survivors went from 21 to 13.
+
+Two problems remain:
+- **The target log profit factor is in the wrong units.** `getTargetLogProfitFactor()` is
+  `ln 2 = 0.693`; its comment says 0 is breakeven and 0.693 is a PF of 2. The `lpf` it is compared with,
+  from `StatUtils::getBootStrappedLogProfitability`, is a ratio: summed log wins over the absolute
+  summed log losses. Like an ordinary profit factor, its breakeven is 1. So the target behaves as a PF
+  of about 0.69, below breakeven. Both uses are affected:
+  - `lpfPerformanceRatio = lpf / 0.693`, clamped at 1.5, reaches the clamp at a ratio of about 1.04.
+    A PF-2 strategy gives about 2.9, always clamped.
+  - The expected log profitability `100 * targetLogPF / (targetLogPF + expectedLRWL)` mixes the ratio
+    scale with a log payoff ratio.
+- **It admits patterns that the bootstrap stage cannot test.** Its minimum is 3 closed trades
+  (`getMinStrategyTrades()`); trade-level bootstrapping needs 9 (`FilteringPipeline`). On IEF, every
+  one of its 13 survivors had 3 to 6 trades. The bootstrap stage filtered them all for
+  "Insufficient trades for trade-level bootstrapping", so the meta-strategy stage never ran.
+
+Fixing the target changes the policy's results again. A redesign decides:
+- the target's scale (for example a ratio target of 2.0, or a true log PF);
+- the clamp;
+- the expected-profitability formula;
+- a trade minimum consistent with the bootstrap stage.
+
+To re-enable it after the redesign:
+- add it back to both enabled lists;
+- update `PolicyConfigurationSyncTest` (it now requires the policy to be absent) and the
+  `PolicySelectorTest` menu.
+
+### 8.15 The meta-strategy's required return and participation (decided: no change)
+The meta-strategy stage passes a level only if its annualized lower bound clears the required return,
+`max(cost-based hurdle, risk-free rate + risk premium)`; with the defaults, 3% + 5% = 8%. The question
+was whether the hurdle should allow for a strategy that is invested only part of the time.
+
+On IEF (Unadjusted, `BootStrappedLogProfitFactorPolicy`), the meta-strategy was invested about 10% of
+the time, at about 10 trades a year. Its annualized lower bound was 2.77% (level 0) and 3.33% (levels
+1 to 3), so every level failed the 8% hurdle.
+
+Decided (owner): keep the current behavior. The 8% minimum applies to the strategy's total annualized
+return on its capital, whatever its participation: a system that returns less than 8% a year is not
+worth the risk. The IEF result stands as a correct failure.
+
+Revisit only if several systems ever share one pool of capital. Then a system's capital is committed
+only while it is invested, and the hurdle could apply to the pool's return or allow for participation.
+
+### 8.16 Idea: pooling out-of-sample evidence across related markets (open)
+For a market with few regimes in its history (for example, Treasury ETFs with one long rate cycle),
+one market's out-of-sample period gives little independent evidence. Related markets that trade the
+same factor (IEF, IEI, TLH, TLT, GOVT: Treasuries of different maturities) could be tested together:
+a pattern validated on one is tested out of sample on the others, or the evidence is pooled across
+them. The markets are strongly correlated, so pooled evidence is not independent; any test must
+allow for that (for example, by block or cluster resampling across markets on the same dates). Not
+designed or scheduled.
+
+## 9. Implementation plan
+
+1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
+   (consumption of the AST list), `libs/timeseries` (OHLC loading), `libs/concurrency`,
+   `libs/statistics` (first thought to be where the hypothesis count should go; Section 8.8 decided
+   it does not). Write down the AST types to target.
+2. **Simulator first.** Implement `OutcomeTable` + delay-aware simulator; pass acceptance test 2
+   (12,060/12,060) using patterns from the existing parser. This validates data loading and every
+   trade rule before any search code exists.
+3. **Writer + AstBuilder.** Pass tests 4 and 5.
+4. **Catalog loader + signature generator** for one search mode (Close), compared with
+   `reference/regen.py` output restricted to that mode.
+5. **All four modes, both sides, delay policy, filters.** Pass test 6 (exact match with the reference),
+   track test 7.
+6. **Parallelism and determinism** (Section 5.9; tests 8, 9).
+7. **CLI / palvalidator integration:** emit text export and/or hand the AST list directly to validation.
+   The in-sample hypothesis counts (tested, eligible, rankings; per mode and per delay) go to the run
+   summary only, as diagnostics; validation's multiple-testing corrections count the strategies tested
+   out-of-sample (Section 8.8), so nothing is passed to `libs/statistics`.
+8. **Catalog expansion** with all available exports (Section 8.1).
+9. **palsetup integration:** compute T/S and the profitability thresholds inside palvalidator with the
+   existing `libs/timeseries` code and feed them into the search configuration.
+10. **Backtester agreement** (Section 8.6 decision, then test 10).
+11. **Candidate-window options** (Section 5.10) and the out-of-sample study (Section 8.7).
+
+### 9.1 Step 9 design addendum (draft for review)
+
+**Structure.** palsetup's computing code (loading with symbol-aware rounding, the quantization-aware
+clean start, the split, the bootstrapped target/stop, the thresholds, the output files) moves into a
+library (`libs/palsetup`, namespace `mkc_palsetup`). The `palsetup` command becomes a thin wrapper
+around it and keeps its options and outputs; a golden test checks its files are byte-identical before
+and after the move. `palsearch --setup` calls the same library and writes the export,
+`<SYM>_config.csv`, `<SYM>_ALL.txt` and the settings file. *(Superseded: this paragraph first planned
+a palvalidator self-contained mode running data → setup → search (in memory) → `AstBuilder` →
+validation in one process. Step 9f (Section 9.2) instead has palvalidator read the settings file
+palsearch writes, and a thin driver runs the two; the in-process search remains a later option.)*
+
+**Target, stop and threshold: one value each, made once.**
+- Target and stop are `decimal<8>` values produced once by the library, at the precision palsetup
+  prints. Every consumer receives that same value: the search, the export (printed exactly), the AST,
+  the settings file. Nothing re-derives them from a double or from text at a different precision.
+- The pattern hash covers target and stop through `num::toString` of the value
+  (`ProfitTargetInPercentExpression::hashCode`, `StopLossInPercentExpression::hashCode`), so an in-memory
+  pattern and its parsed export hash identically. The step 7 test checks every pattern's target, stop,
+  their hashes and the whole-pattern hash, and the system's hash keys (12,838 DIA patterns).
+- The threshold is computed once, from those values, by one function: palsetup's
+  `100·Pf/(Pf + T/S)` in `decimal<8>` (T/S and each step rounded to 8 decimals, half up). This
+  reproduces all four fixture values exactly (an earlier note blaming unrounded T/S was wrong). The search takes that value as its minimum win %; `profitabilityThreshold()` (double)
+  remains only for comparison with the Python reference.
+- Target and stop are used beyond the exit rules and the hash:
+  the validation policies (`MonteCarloTestPolicy.h`: expected PAL profitability, log payoff ratio),
+  palvalidator's `calculateTheoreticalPALProfitability` and `PatternReporter`, `MetaStrategyAnalyzer`'s
+  slippage floor, the code generators, palholdinganalysis and palcodegen. With one value at the source,
+  all of them see the same numbers for in-memory and parsed patterns. **Open:** the policies and
+  palvalidator compute the threshold as `(Pf/(Pf + R))·100` in `decimal<8>`, which differs from
+  palsetup's by up to 4×10⁻⁷ (DIA long 72.04542100 vs 72.04542098). Making them call the shared
+  function changes validation output, so it needs the owner's approval.
+
+**Settings file.** Every run (palsetup, palsearch, self-contained palvalidator) writes
+`<SYM>_settings.json`: program and git version; data file, format, timeframe, symbol and a content hash;
+clean-start bar; the split method and its parameters; the **actual** first and last bar and bar count of
+each period (in-sample, out-of-sample, reserved); per side the target, stop and threshold (exact text)
+with Pf and the holding period; the bootstrap master seed actually used (`BootStrapIndicators`
+reports it); and, for a search, the catalog file and fingerprint and the search settings.
+
+**In-sample split.** Exactly one of:
+- a percent split (default, today's behaviour: 60/40/0 of the bars after the clean start). *(As
+  built, step 9c/9d: palsetup keeps its interactive percentages, with no `--is-percent` option;
+  `palsearch --setup` takes `--split IS,OOS,RES`.)*
+- `--is-end YYYYMMDD`: inclusive, snapped to the last bar on or before that date (for intraday, the
+  last bar of that day);
+- `--is-end YYYYMMDDTHHMMSS` (intraday): snapped to the last bar at or before that time.
+
+Optional `--is-start` (default: the clean start), snapped to the first bar on or after it. The
+out-of-sample period runs from the next bar. The reserve is the final held-back slice (as today: in-sample,
+then out-of-sample, then reserved): with an optional `--oos-end` date or date-time (inclusive, snapped
+the same way) everything after it is the reserve; without it the reserve percentage applies as today.
+Errors: a date outside the data (before the clean start or after the last bar), start after end, an
+empty period. Warnings only: a period shorter than a configurable minimum (defaults: in-sample 1,000
+bars, out-of-sample 250 bars). The dates used are printed and recorded in the settings file.
+
+**Intraday.** The search and validation read the in-memory series with real bar times. Nothing on the
+new path reads palsetup's bar-numbered `<SYM>_IS.txt`; that file is still written for PAL itself.
+
+**palvalidator's input stays the config CSV** (symbol, IR path, data path, format, IS start/end, OOS
+start/end, timeframe), unchanged. From step 9b `libs/palsetup` writes it from the same split dates it
+records in the settings JSON, so the dates are never typed by hand. *(Since approved: step 9f adds a
+settings-file mode to palvalidator, Section 9.2; the config CSV mode stays.)*
+
+**Decisions (owner).** `libs/palsetup`; JSON settings file; short periods only warn, with configurable
+minimums (1,000 / 250 bars); the reserve as above; threshold unification in validation approved in
+principle, as a separate commit after a before/after palvalidator run that lists every output that
+changes.
+
+**Commits, each stopping for review:**
+- 9a: pure extraction into `libs/palsetup` (namespace `mkc_palsetup`); palsetup's output files
+  byte-identical (golden test `palsetup_golden_test`).
+- 9b: the settings JSON, and the config CSV written from the same dates. Done: palsetup writes
+  `Validation_Files/<SYM>_settings.json` (fields in `libs/palsetup/README.md`); every file it wrote
+  before is byte-identical and its stdout unchanged. The data content hash is FNV-1a 64 (no new
+  dependency). The threshold is `profitabilityThreshold()`, which the details file now also uses
+  (same expression, same text). `BootStrapIndicators.h` gained `...StopAndTargetDetailed()` variants
+  returning the block length and seed; the existing functions call them and return the same values.
+- 9c: date-based split. Done (options in `libs/palsetup/README.md`). One `SplitPlan` drives the
+  split, the setup summary and the settings file. Percent-split output files are byte-identical; the
+  only changes are the short-period warning lines in stdout and four added settings fields. Choices
+  made: the percent split stays interactive (no `--is-percent`); `--oos-end` requires `--is-end`;
+  `--is-start` also works with a percent split; the warnings apply to both methods; empty periods are
+  errors in a date split only (a percent split behaves as before); the setup summary prints dates
+  without times, as before, also for intraday (the settings file and config CSV have the times).
+- 9d: `palsearch` uses the library. Done: `palsearch --setup` (options in `libs/palsearch/README.md`).
+  The split request (`SplitSpecification`) now carries the percentages too, so both methods are
+  complete without prompts; `prepareSetup()`/`computeTargetsAndStops()` are the non-interactive
+  pipeline that palsetup and palsearch both run (palsetup's golden outputs and stdout unchanged).
+  The search's minimum win % is the library's `decimal<8>` threshold converted to double. Choices
+  made: `--intraday-minutes` is required for intraday data (palsetup's prompt defaults to 90);
+  `--target-multiple 0.5|1.0|2.0` selects the `.TRS` variant (default 1.0); the settings file defaults
+  to `<SYM>_settings.json` in `Validation_Files`. Follow-up (owner): `--setup` also writes palsetup's
+  validation files through the same library writers (`writeValidationOutputs()`, which palsetup now
+  calls too) and the export as `<SYM>_IR.txt` in the target multiple's `Risk_Reward_*` directory, so
+  one palsearch run replaces palsetup + PAL for palvalidator's file-based workflow; the golden test
+  checks those files equal palsetup's byte for byte.
+- 9e: threshold unification in validation (with the before/after palvalidator comparison).
+  Status: the formula is `mkc_timeseries::palProfitabilityThreshold()` (header-only,
+  `libs/timeseries/PalProfitabilityThreshold.h`): 100·Pf/(Pf+T/S) in `decimal<8>`, palsetup's
+  order. palsetup's `profitabilityThreshold()`, the eight target/stop sites in
+  `MonteCarloTestPolicy.h` and palvalidator's two `calculateTheoreticalPALProfitability()` now call
+  it. Validation's old order, (Pf/(Pf+T/S))·100, differed by up to a few 1e-7 (corn long 70.48265300
+  vs 70.48265319). The log-space expectation in `MonteCarloTestPolicy.h` (LPF/(LPF+LRWL)) is a
+  different quantity and is unchanged.
+
+### 9.2 Step 9f design addendum: palvalidator's settings-file mode (decided)
+
+**Goal.** One file, `<SYM>_settings.json`, decides what palvalidator validates: the data, the
+split dates and each side's target and stop. palvalidator reads it instead of asking or re-typing
+those values, checks the patterns and data against it, and every validation method, stage and
+report uses the same exit rules (this also fixes Section 8.10). The exit rules themselves are asked,
+as in the legacy mode (decision 2, reversed). The legacy mode
+(config CSV, prompts) stays.
+
+**Scope (decided).** palvalidator reads the files `palsearch --setup` (or palsetup + PAL) already
+writes; the search does not run inside palvalidator. After 9f a **thin driver** is planned: one
+command that runs `palsearch --setup` and then `palvalidator --settings` on the settings file it
+wrote. Running data → setup → search → validation in one process (SURVEY.md §7 decision 3) remains a
+later option: it adds nothing to correctness once both programs read one settings file.
+
+#### Command line
+
+```
+palvalidator [--version] [--bcastats] <config.csv>                          legacy, unchanged
+palvalidator [--version] [--bcastats] --settings <SYM>_settings.json
+             [--target-multiple 0.5|1.0|2.0] [--ir FILE]                    settings mode
+```
+
+`--settings` and a config CSV are mutually exclusive (an error names both). In settings mode the
+config CSV is not read.
+
+#### What comes from where
+
+| Value | Legacy mode | Settings mode |
+|---|---|---|
+| Symbol, timeframe | config CSV | `data.symbol`, `data.timeFrame` |
+| Data file, format | config CSV (`./<SYM>_ALL.txt`, `PAL` or `INTRADAY::TRADESTATION`) | the same `<SYM>_ALL.txt`, located through the new `validationFiles` section (below); format from the timeframe exactly as palsetup writes it into the config CSV |
+| In-sample, out-of-sample dates | config CSV | `split.inSample`, `split.outOfSample` (`first`, `last`): the same text the config CSV is written from |
+| Pattern file | config CSV `IRPath` | `--ir FILE`, else the IR file of the chosen target multiple from `validationFiles`; error if neither exists |
+| Target, stop per side | each pattern's own values | each pattern's own values, **checked** against the settings (below) |
+| Pf for the threshold | 2 (built in) | `long/short.profitFactor`, checked to be 2 (below) |
+| Same-day exits, max hold long/short | prompts | prompts, exactly as legacy; the file's `exits` section (the search's rules) is shown in the prompt text for reference only |
+| Pipeline mode, permutations, p-value, bootstrap samples and type, method, FDR, partitioning, policy, risk parameters | prompts | prompts, unchanged |
+
+The target multiple is `search.targetMultiple` when the file has a search section; otherwise
+`--target-multiple` (default 1.0). Given both and different: error.
+
+#### Checks (errors unless stated)
+
+- `settingsVersion` is one palvalidator knows.
+- The data file's FNV-1a 64 hash equals the one recorded for it in `validationFiles` (the file
+  palvalidator loads is `<SYM>_ALL.txt`, not the original data file, so its own hash is recorded; see
+  below). A changed or replaced data file is an error, not a silently different validation.
+- The split dates fall inside the loaded series, out-of-sample after in-sample (the legacy checks).
+- **Target and stop.** Every long pattern's target and stop equal the settings' long values for the
+  target multiple, and every short pattern's the short values, as `decimal<8>` values (a PAL export
+  printing `1.08202` equals `1.08202000`). A mismatch lists the count and the first few patterns. This
+  catches validating a PAL export made with another multiple or another setup run.
+- **Pf.** palvalidator's threshold and the Monte Carlo policies use Pf = 2 throughout
+  (`calculateTheoreticalPALProfitability`, `MonteCarloTestPolicy.h`); a settings file with another Pf
+  is an error rather than a partial use of it. palsetup always writes 2 today.
+- Warning only: the settings' threshold differs from `palProfitabilityThreshold(target, stop, 2)`
+  (cannot happen since step 9e; reported if it ever does).
+
+#### Settings-file additions
+
+- **`validationFiles`** (new top-level section, written by `writeValidationOutputs()`, so by palsetup
+  and `palsearch --setup` alike): per target multiple, its directory relative to the settings file
+  (`Risk_Reward_1_1` …), and in it the config CSV, `<SYM>_ALL.txt` with its FNV-1a 64 hash, and the IR
+  file name (written only when palsearch wrote it). palvalidator then does not rebuild palsetup's
+  directory and file naming conventions, and paths do not depend on the directory either program was
+  run from (today the search section's `irFile` is relative to palsearch's working directory).
+- This changes palsetup's settings file (one added section; every other output byte-identical). The
+  golden test's settings text is regenerated after review.
+- As built (9f-2), after the `short` section:
+
+  ```
+  "validationFiles": {
+    "targetMultiples": [
+      { "multiple": "0.5", "directory": "Risk_Reward_0_5", "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt", "dataContentHashFnv1a64": "0f43364a13307a79" },
+      { "multiple": "1.0", "directory": "Risk_Reward_1_1", ..., "irFile": "QQQ_IR.txt" },
+      { "multiple": "2.0", "directory": "Risk_Reward_2_1", ... } ] }
+  ```
+
+  `directory` is relative to the settings file's directory, '/'-separated (absolute only if no
+  relative path exists); `irFile` appears only in the entry whose directory palsearch wrote the
+  export to, and an IR file outside the Risk_Reward directories is an error. The three `<SYM>_ALL.txt`
+  files are identical, so the three hashes are equal; each is computed from its own file.
+
+#### Exit rules everywhere (Section 8.10)
+
+One `StrategyRunOptions` value (same-day exits, max hold long, max hold short) is built once, from the
+settings file or the prompts, and passed to every place a strategy is made:
+
+| Where | Today | Change |
+|---|---|---|
+| Unadjusted (`PALMonteCarloValidation`) | options passed | none |
+| Benjamini-Hochberg (`PALMonteCarloValidation`, default-constructed) | `defaultStrategyOptions`, no same-day exits | the factory passes the options, as for Unadjusted |
+| Masters, Romano-Wolf (`StrategyDataPreparer::prepare` → `makePalStrategy` with its defaults) | 8/8, no same-day exits | `prepare()` and both validation classes take the options and same-day flag (defaulted to today's values, so other callers are unchanged) |
+| Bootstrap-only mode: survivors loaded from file (`loadPermutationTestSurvivors`, `OutputUtils.cpp`) | same-day answer, but always 8/8 | takes the options |
+| Meta-strategy and pyramid configurations (`runValidationWorker` → `MetaStrategyAnalyzer`) | options only for Unadjusted; 8/8 for the other methods | all methods forward the options |
+| Performance filter, robustness, L-sensitivity, detailed surviving-patterns report | clone the survivors (`clone2`, `cloneForBackTesting`), which keep the survivors' options | none needed: correct once the survivors are |
+
+Other strategy constructions in `libs/statistics` are not reached from palvalidator and are left
+alone: `PALMonteCarloValidation::makeStrategy` (unused), `PALMCPTValidation` (legacy class, not
+created by `PolicyFactory`) and `RobustnessTest.h` (not included by palvalidator).
+
+(Correction to Section 8.10: the detailed report itself clones the survivors and so inherits their
+options; the fixed 8 bars there came from the survivors built by Masters/Romano-Wolf/BH and from the
+bootstrap-only loader.)
+
+The four `runValidationFor…` orchestrators take the `StrategyRunOptions` bundle; the separate
+`sameDayExits` bool disappears from main.cpp. A unit test builds each method through
+`PolicyFactory` with non-default options and checks every strategy it backtests carries them
+(same-day flag and both holding periods); another does the same for the bootstrap-only loader.
+
+**Permutation-only mode.** Today it does not ask the exit questions and uses no same-day exits, 8/8,
+although the permutation tests depend on them. Both modes ask the three exit questions in all three
+pipeline modes (decided; one function, `askExitRules` in `ExitRulesPrompt.h`; settings mode first
+took the file's exits, decision 2, reversed). This changes the order of answers for anyone piping
+answers into a permutation-only run.
+
+#### Reports
+
+- The configuration summary prints where each value came from: `Settings file: <path>`, the target
+  multiple, IR file and data hash. It already prints the exit values (the answers); in settings mode
+  it adds `Search Exit Rules (settings file): ...`, the search's rules, for reference. (It first
+  printed `(settings file)` / `(prompt)` beside the exit values; with decision 2 reversed they are
+  always the answers.)
+- The bootstrap log and the detailed surviving-patterns report gain one header line each with the
+  exit rules (`Exit rules: same-day exits no, max hold long 8, short 8`), so a report records what it
+  was validated with (decided; this changes those files' text).
+- Output file names are unchanged (they already carry the same-day flag, not the holding periods).
+
+#### Verification
+
+1. **Legacy mode unchanged with default answers:** with the fixed-seed, single-thread patch used for
+   step 9e (Section 8.9; not committed), a before/after palvalidator run for each of the four
+   methods, Full pipeline, default exit answers: every output file byte-identical (apart from the
+   report header lines, listed).
+2. **Settings mode equals legacy mode:** on a `palsearch --setup` output, the settings-mode run and a
+   legacy run on that multiple's config CSV, with the same exit answers typed, give byte-identical
+   outputs for all four methods (apart from the summary's source annotations).
+3. **The exits reach every method:** Masters, Romano-Wolf and BH with same-day exits yes and 5/12
+   now differ from their 8/8 results (they did not before), and the unit tests above pass.
+4. Unit tests for the settings reader: missing or malformed sections, unknown version, hash mismatch,
+   target/stop mismatch (both sides, with a PAL-precision export), Pf ≠ 2, `--ir` and
+   `--target-multiple` handling, `--settings` together with a config CSV.
+
+#### Commits, each stopping for review
+
+- 9f-1: exit rules everywhere (the table above), legacy mode; verification 1 and 3. Done; unit tests
+  `src/palvalidator/test/ExitRulesPropagationTest.cpp`.
+- 9f-2: `validationFiles` in the settings file (palsetup and palsearch); golden settings text
+  regenerated. Done: the four palsetup golden settings files gain only this section (25 lines each;
+  every other output file and stdout unchanged); unit tests in `libs/palsetup/test/SettingsFileTest.cpp`
+  and `libs/palsearch/test/SetupModeTest.cpp`.
+- 9f-3: `--settings` mode, checks and report lines; verification 2 and 4. Done; unit tests
+  `src/palvalidator/test/SettingsModeTest.cpp`. As built:
+  - The nine config-CSV fields are built from the settings file (`SettingsMode.cpp`) and go through
+    the same `buildValidatorConfiguration` the config CSV reader now calls (split out of
+    `readConfigurationFile`, unchanged); the FileFormat field comes from palsetup's
+    `FileOperations::validatorFileFormat`, which also writes the config CSV. Paths are resolved from
+    the settings file's directory, so palvalidator can run from any directory; `--ir` is taken as
+    given (relative to the working directory).
+  - Errors (exit 1, `Settings file error: ...`): unreadable or invalid JSON, unknown
+    `settingsVersion`, no `validationFiles` section, no entry for the target multiple, a changed data
+    file (hash), no IR file recorded and no `--ir`, an empty in-sample or out-of-sample period,
+    Pf ≠ 2 on either side, any pattern whose target or stop differs from its side's value for the
+    target multiple (count, and the first five patterns), `--target-multiple` different from the
+    search's, `--settings` with a config file, `--ir` or `--target-multiple` without `--settings`.
+  - Warning only: a recorded threshold that differs from `profitabilityThreshold(target, stop, 2)`.
+  - stdout gains the settings lines at the start (settings file, target multiple and its source, IR
+    file and its source, data file and hash, the target/stop check) and in the configuration
+    summary, and `(settings file)` / `(prompt)` beside the exit values. The output files are those
+    of the legacy mode.
+  - Verification 2 (fixed-seed, single-thread build; QQQ `palsearch --setup --split 60,30,10`, IR cut
+    to 60 long and 60 short patterns; 1,000 permutations, 5,000 bootstrap samples; all four
+    methods; default exits and same-day exits with 5/12): every output file byte-identical between
+    settings mode and the legacy run with the same exit answers typed, except Masters' file order
+    (Section 8.9; it varies between legacy runs too, identical once sorted); stdout differs only by
+    the settings lines, the exit prompts it no longer asks, and the order noise of Section 8.9
+    (Masters' inherited list, BH's completion counter; identical once sorted, BH p-values identical
+    in order). The legacy mode is unchanged: the same 8 legacy runs with the 9f-1 build give
+    identical files and the same stdout up to that order noise.
+
+#### Decisions (owner)
+
+1. Scope: settings-file mode only; then the thin driver; the in-process search remains a later option.
+2. ~~Settings mode takes the file's exits with no prompt and no override (validating with other exits
+   than the search used would make the search's statistics disagree with validation). A file without
+   an `exits` section (palsetup alone) falls back to the prompts.~~ **Reversed (owner):** settings
+   mode asks the same-day-exits and holding-period questions exactly as the legacy mode, and shows
+   the search's exit rules from the file in the prompt text for reference. Reason: the owner searches
+   with PAL's exit rules (now palsearch's defaults, Section 8.6) and chooses the validation exit rules
+   at validation time, deliberately. The search's statistics are then the patterns' statistics under
+   the search's rules; validation does not rely on them.
+3. Legacy mode asks the exit questions in all three pipeline modes.
+4. The `validationFiles` section in the settings file (palsetup and palsearch).
+5. Both report header lines.
+6. A target/stop mismatch is an error.
+
+### 9.3 Step 9g design: the installed template catalog and policies.json (decided)
+
+**Goal.** The catalog is installed with palsearch and found without `--catalog`, so a run from any
+directory (for example one directory per symbol) needs only the data and the split. It is a small
+step of its own, before the driver (Section 9.4): it is useful for runs by hand, it can be tested on
+its own, and the driver then has nothing catalog-related to pass.
+
+**Renamed `pal_template_catalog.json` (owner, after step 9g).** The catalog was
+`template_catalog.json`; the file, the install, the build-tree copy and both looked-up names now use
+`pal_template_catalog.json`. Its contents did not change (fingerprint fb34fbc0421a3684). There is
+no transition for the old name: it was never installed. The lookup ignores a `template_catalog.json`
+left in the build tree or an install prefix. `--catalog` and `PALSEARCH_CATALOG` are unchanged.
+
+**Install and build tree.**
+- `install(TARGETS palsearch_cli DESTINATION bin)`: palsearch has no install rule today.
+- `install(FILES docs/pal-replacement/reference/pal_template_catalog.json DESTINATION share/palvalidator)`.
+- Build tree: a copy next to the binary (`build/src/palsearch/pal_template_catalog.json`), made with
+  `configure_file(... COPYONLY)` so it is refreshed whenever the source catalog changes.
+
+**Lookup** (a library function, `locateCatalog`, unit-tested; palsearch's `main` gives it its own
+location: `/proc/self/exe`, falling back to `argv[0]` made absolute):
+
+1. `--catalog FILE`.
+2. The environment variable `PALSEARCH_CATALOG`.
+3. `<executable dir>/../share/palvalidator/pal_template_catalog.json`: the installed file.
+4. `<executable dir>/pal_template_catalog.json`: the build-tree copy.
+
+(Installed before the build-tree copy: in an installed tree, a file left next to the executable by
+an older install, such as `bin/policies.json` before this step, must not win over the installed one.
+The build tree has no `../share/palvalidator`, so there the copy is found.)
+
+Decided rule: a source that is **given but missing** is an error and does not fall through to the
+next one. A mistyped `--catalog` or a stale `PALSEARCH_CATALOG` must not silently search with
+another catalog. If nothing is given and neither file exists, the error lists every place looked and
+why, for example `--catalog: not given; PALSEARCH_CATALOG: not set; /…/bin/pal_template_catalog.json:
+not found; /…/share/palvalidator/pal_template_catalog.json: not found`. `--catalog` stays accepted
+exactly as today, so existing commands and tests (`golden_test.sh`, the fixtures) are unchanged.
+
+**What is recorded.**
+- The run summary's catalog line gives the absolute path, where it came from and the fingerprint:
+  `catalog: /usr/local/share/palvalidator/pal_template_catalog.json (installed), FNV-1a 64
+  fb34fbc0421a3684, 521 templates (521 searched)`. This is the fingerprint already in
+  `fixtures/reference_output/catalog_fingerprint.txt`.
+- The settings file's `search.catalog` records the absolute path (today: the path as typed) and gains
+  `"source"`. The hash is already recorded.
+
+**As built.**
+- The shared lookup is `libs/palsetup/ResourceLocator` (`locateResource`, `executableDirectory`,
+  `installedDataDirectory`). palsearch uses it through `locateCatalog` (`SearchCommandLine`;
+  `SearchCommand::executableDir` is set by palsearch's `main`), and palvalidator through
+  `locatePolicyFile` (`src/palvalidator/PolicyFileLookup`).
+- `--catalog` is no longer required. The catalog is located first, before the setup.
+- The summary line reads, for example, `catalog: /…/share/palvalidator/pal_template_catalog.json
+  (installed), FNV-1a 64 fb34fbc0421a3684, 521 templates (58 searched)`.
+- `search.catalog` in the settings file records `file` (absolute), `source` and the hash.
+- palvalidator prints `Policy configuration: <path> (<source>)`, or the places looked before using
+  the defaults (`loadPolicyConfiguration`). A file that does not load stops it with exit status 1.
+- Build-tree copies: `build/src/palsearch/pal_template_catalog.json` and
+  `build/src/palvalidator/permutation_test_policies.json` (`configure_file`, refreshed when the
+  source changes).
+- Install: `bin/palsearch`, `share/palvalidator/pal_template_catalog.json` and
+  `share/palvalidator/permutation_test_policies.json` (moved from `bin/policies.json`).
+- Tests: `libs/palsetup/test/ResourceLocatorTest.cpp`, `libs/palsearch/test/CatalogLookupTest.cpp`,
+  `src/palvalidator/test/PolicyFileLookupTest.cpp` (including a found file that does not load: an
+  error, even with a valid file later in the order), and the ctest `palsearch_catalog_lookup_test`
+  (the built binary, no `--catalog`, `PALSEARCH_CATALOG` empty, another working directory).
+- Checked by hand: `cmake --install` to a scratch prefix, then palsearch and palvalidator run from a
+  per-symbol directory find the installed files. A local `./policies.json` takes precedence, and a
+  named but missing file is an error for both programs.
+
+**Tests (planned).** The lookup order with temporary directories and the environment variable; given but
+missing is an error for both explicit sources; the error text lists every place; the summary line;
+the build-tree copy is found by the built binary (a ctest run without `--catalog`).
+
+**policies.json (decided, part of this step).** Before this step `policies.json` was installed to
+`bin/`, but palvalidator read it only from its working directory, so the installed copy was normally
+not found. It gets the same kind of lookup, with the same shared code (`libs/palsetup/ResourceLocator`):
+
+1. `--policies FILE` (a new palvalidator option; renamed `--permutation-policies`, below).
+2. The environment variable `PALVALIDATOR_POLICIES` (renamed `PALVALIDATOR_PERMUTATION_POLICIES`, below).
+3. `./policies.json` in the working directory: the only place looked before, kept (owner) so that
+   a per-directory policy file still applies.
+4. `<executable dir>/../share/palvalidator/policies.json`: the installed file (the install rule
+   moves from `bin/` to `share/palvalidator`).
+5. `<executable dir>/policies.json`: the build-tree copy.
+
+A named but missing file (option or variable) is an error. If none is found, palvalidator uses the
+built-in defaults, as before (owner), and prints every place it looked. It always prints which file
+it used: `Policy configuration: <path> (<source>)`. A file that is found but does not load is an
+error naming the file, its source and the loader's message (owner). Before this step palvalidator
+fell back to the defaults; now the defaults apply only when no file is found anywhere.
+
+The driver (Section 9.4) therefore needs no `--policies` handling of its own beyond passing the
+option through.
+
+**Renamed: `permutation_test_policies.json` (owner, after step 9g).** An investigation found only one
+kind of `policies.json`: the permutation-test policies palvalidator's interactive selection offers
+(`computation_policies`: the enabled list, the default and groups; `policy_settings`), read by
+`PolicyConfiguration` and used by `PolicySelector::selectPolicy`. The repository's file, the test
+fixture, the old `/usr/local/bin/policies.json` and the built-in `createDefault()` all have this
+schema. They give the same selection menu, confirmed with the pre-9g binary with and without the
+file. The generic name is replaced:
+
+- The file is `permutation_test_policies.json` (in `src/palvalidator/`, moved there from the
+  repository root on 2026-12-07; a build-tree copy; installed to `share/palvalidator`). The option
+  is `--permutation-policies FILE` and the variable is `PALVALIDATOR_PERMUTATION_POLICIES`. They replace `--policies` and `PALVALIDATOR_POLICIES`, which
+  were renamed with no transition because they had just been added.
+- The lookup order above is unchanged. **Transition until the end of step 11:** at each of the three
+  places (working directory, installed, next to the executable), the old name `policies.json` is
+  read if `permutation_test_policies.json` is not there. palvalidator then prints a warning naming
+  the file and the new name. A local old-name file still wins over the installed new-name file,
+  because both names are tried place by place. After step 11 the old name is no longer looked for.
+- The report line is `Permutation-test policy configuration: <path> (<source>)`.
+- `--policies` is rejected with a message naming `--permutation-policies`. Any other unknown `--`
+  option is now an error naming it; before, palvalidator took it for the config file name and failed
+  later.
+- Left alone (owner): `createDefault()` repeats the file's enabled list. Of the file's contents,
+  palvalidator uses only the enabled list, the default and the settings. The groups are used only by
+  `PolicySelector` functions that `main` never calls, and `sort_by` is not parsed (the menu is sorted
+  by name). This is noted in `PolicyConfiguration.h`.
+- The test fixture `src/palvalidator/test/config/policies.json` was removed on 2026-12-07. It had
+  drifted from the shipped file (its groups differed), and `PolicyConfigurationSyncTest` compared it,
+  not the shipped file, with `createDefault()`. The test now reads the shipped file. The built-in
+  groups were made to match it (`BootStrappedSharpeRatioPolicy` in `advanced`, not `recommended`;
+  palvalidator does not use the groups).
+
+### 9.4 Step 9h design: the thin driver (proposed, for review)
+
+**Goal.** One command from a data file to validation results: `palsearch --setup`, then
+`palvalidator --settings` on the settings file it wrote (Section 9.2, scope). The driver adds no
+computation; every value reaches palvalidator through the settings file.
+
+#### Command
+
+```
+palpipeline [driver options] <palsearch --setup options>
+palpipeline --data QQQ.txt --split 60,30,10 --same-day-exits yes --max-hold-long 5
+```
+
+Name: **`palpipeline`** (a new program, `src/palpipeline`). Not `palsearch --validate`: palsearch
+would then launch palvalidator, and the option would mean nothing without `--setup`.
+
+Driver options (none collides with a palsearch option):
+
+| Option | Meaning |
+|---|---|
+| `--answers FILE` | palvalidator's standard input is FILE instead of the terminal (batch runs) |
+| `--bcastats` | passed to palvalidator |
+| `--permutation-policies FILE` | the permutation-test policies palvalidator offers (see "Working directory") |
+| `--palvalidator PATH` | the palvalidator executable (default: the one built with the driver, then `PalValidator` on PATH) |
+| `--search-only` | stop after the search and print the palvalidator command it would run |
+
+#### What goes where
+
+- **To palsearch:** every other argument, unchanged, with `--setup` added. These include the data,
+  split, target multiple, sides, search filters, exit rules (`--same-day-exits`, `--max-hold*`),
+  `--output-dir`, `--settings`, and `--catalog` only if the user gives one. Otherwise the in-process
+  search finds the installed catalog by the lookup of Section 9.3 (step 9g, done first), from the
+  driver's own executable location. palsearch's own checks, errors and `--help` apply.
+- **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--bcastats` and
+  `--permutation-policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
+  both (the `search` section and `validationFiles`). The validation exit rules are not passed on the
+  command line; palvalidator asks for them, showing the search's from the file (Section 9.2,
+  decision 2, reversed).
+- If the search exports no pattern, the driver stops before validation with a message and exit
+  status 0. palvalidator would have nothing to test.
+
+#### Working directory
+
+palvalidator writes its results under its working directory (`<Method>_SameDayExit_<bool>/...`,
+time-stamped). The driver runs it **in the target multiple's `Risk_Reward_*` directory**: the
+`validationFiles` entry that records the IR file, which sits one level below the settings file. That is
+where a legacy run is made today, next to the config CSV, `<SYM>_ALL.txt` and `<SYM>_IR.txt`.
+Running it in the settings file's own directory instead would put runs of different target
+multiples in the same result directories, because the output names record neither the multiple nor
+the holding periods.
+
+palvalidator finds `permutation_test_policies.json` by the lookup of Section 9.3 (step 9g, done),
+whose third place is its working directory. Because the driver changes that directory, it passes
+`--permutation-policies` itself: the user's if given, otherwise `./permutation_test_policies.json`
+(or, until the end of step 11, `./policies.json`) from the directory the driver was
+started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
+`Risk_Reward_*` directory, the installed file), and its `Policy configuration:` line shows which file
+was used.
+
+Before starting palvalidator, the driver prints the directory and the exact command, so that the
+validation can be rerun by hand. `--search-only` prints the same and stops.
+
+#### Validation prompts
+
+palvalidator stays interactive and the driver does not ask its questions. It runs palvalidator as a
+child process that inherits the terminal (standard input, output, error), so the prompts appear
+after the search finishes and are answered as today. The exit questions are not asked, because a
+palsearch settings file always has an `exits` section. With `--answers FILE`, standard input comes
+from the file, in the same order `palvalidator --settings` asks (documented with the command). Asking
+the questions up front in the driver would duplicate palvalidator's prompt logic, which is
+mode-dependent, and the two would drift apart. A palvalidator answers or configuration file remains
+a later option. The driver returns palvalidator's exit status, or palsearch's error status if the
+search fails.
+
+#### C++ or script
+
+**C++ (recommended).**
+- The search runs **in-process** through the library (`parseSearchCommandLine` on the passed-through
+  arguments plus `--setup`, then `runSearchCommand`), so no option parsing is duplicated. The
+  settings file's path comes back from the run (`SearchSummary` gains it), and the `validationFiles`
+  entry is read with the code palvalidator uses.
+- **palvalidator runs as a child process** (`posix_spawn` with the working directory set). Its `main` is
+  not a library and has global state; running it in-process would mean restructuring `main.cpp`,
+  which is out of scope.
+- It is built and versioned with the tree, has no jq or Python dependency, and can have a ctest
+  smoke test.
+
+A bash script would be about 30 lines. It would have to rebuild palsetup's directory naming, or
+require `--settings`, to find the settings file, and parse `validationFiles` with jq or Python. Those
+are the conventions the settings file exists to avoid duplicating, so the script is not proposed.
+
+**Platform.** The child-process call is POSIX (Linux and WSL, where the project is built). Windows
+would need a separate `CreateProcess` path, which is not planned.
+
+#### Verification
+
+1. A driver run and the same two steps run by hand (`palsearch --setup ...`, then
+   `palvalidator --settings ...` in the `Risk_Reward_*` directory) give identical outputs, using the
+   fixed-seed, single-thread build of Section 8.9.
+2. Unit tests for splitting the arguments (driver options versus palsearch's), the working directory
+   from `validationFiles`, `--search-only`, and the "no patterns" stop.
+3. A ctest smoke test: QQQ, Permutation Testing Only, a few permutations, `--answers`.
+
+#### Decisions for the owner
+
+0. Catalog: located by palsearch (Section 9.3, step 9g, before the driver), not passed by the driver.
+1. Name: `palpipeline`.
+2. palvalidator's working directory: the target multiple's `Risk_Reward_*` directory (proposed), or
+   the settings file's directory.
+3. The policy file: settled by step 9g (`--permutation-policies` and the lookup); the driver passes
+   the starting directory's file as above (proposed).
+4. `--answers FILE` for batch runs (proposed), or interactive only.
+5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.
+
+### 9.5 Where palsearch writes the run summary (done)
+With `--output-dir`, the run summary belongs with the run's other outputs:
+- A relative `--summary FILE` is resolved against `--output-dir`: `--output-dir sameday_no --summary
+  summary.txt` writes `sameday_no/summary.txt`. An absolute `--summary` is used as given. Without
+  `--output-dir` (which needs `--setup`), a relative `--summary` is relative to the working directory,
+  as before.
+- Without `--summary`, the summary is printed to standard output, as before. With `--setup
+  --output-dir`, it is also written to `<output-dir>/<SYM>_search_summary.txt`, so every output
+  directory carries its own summary.
+- The resolved path is recorded in the settings file (`search.outputs.summary`; empty when the summary
+  is only printed) and in the summary's header (`summary file: <path>`, only when a file is written).

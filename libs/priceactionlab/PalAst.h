@@ -1593,7 +1593,7 @@ public:
    * @param consecutiveLosses The maximum number of consecutive losses.
    */
   PatternDescription(const char *fileName, unsigned int patternIndex,
-      unsigned long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
+      unsigned long long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
       unsigned int numTrades, unsigned int consecutiveLosses);
 
   /**
@@ -1603,7 +1603,7 @@ public:
    * Delegates to the existing const char* constructor.
    */
   PatternDescription(const std::string &fileName, unsigned int patternIndex,
-      unsigned long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
+      unsigned long long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
       unsigned int numTrades, unsigned int consecutiveLosses)
     : PatternDescription(fileName.c_str(), patternIndex, indexDate, percentLong, percentShort, numTrades, consecutiveLosses)
   {}
@@ -1635,9 +1635,10 @@ public:
   unsigned int getpatternIndex() const;
   /**
    * @brief Gets the index date.
-   * @return The index date.
+   * @return The Index Date: YYYYMMDD for daily data, YYYYMMDDHHMMSS for intraday data
+   *         (written as YYYYMMDDTHHMMSS in a PAL export).
    */
-  unsigned int getIndexDate() const;
+  unsigned long long getIndexDate() const;
   /**
    * @brief Gets the percentage of long trades.
    * @return Pointer to the percentage of long trades.
@@ -1693,7 +1694,7 @@ private:
   /**
    * @brief The date associated with the pattern index.
    */
-  unsigned long mIndexDate;
+  unsigned long long mIndexDate;
   /**
    * @brief Shared pointer to the percentage of long trades.
    */
@@ -1892,9 +1893,10 @@ public:
   unsigned int getpatternIndex() const;
   /**
    * @brief Gets the index date from the pattern description.
-   * @return The index date.
+   * @return The Index Date: YYYYMMDD for daily data, YYYYMMDDHHMMSS for intraday data
+   *         (written as YYYYMMDDTHHMMSS in a PAL export).
    */
-  unsigned int getIndexDate() const;
+  unsigned long long getIndexDate() const;
 
   /**
    * @brief Gets the pattern expression.

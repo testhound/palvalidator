@@ -218,7 +218,8 @@ namespace palvalidator
     private:
       /**
      * @brief Auto-adjusts the slippage floor based on strategy characteristics.
-     * * If the strategy targets very small moves (Profit Target < 0.75%), it is likely 
+     * Targets and the threshold are in percent (MicroTargetSlippage.h).
+     * If the strategy targets very small moves (Profit Target < 0.75%), it is likely 
      * trading a Low Volatility instrument (Currency, Bonds). In this case, the 
      * default "Stress Test" slippage floor of 10 bps (0.10%) is artificially high.
      * * This method detects that condition and relaxes the floor to allow the 

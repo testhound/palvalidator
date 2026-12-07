@@ -175,6 +175,10 @@ namespace mkc_timeseries
       StrategyTransactionIterator;
     typedef typename ClosedPositionHistory<Decimal>::ConstPositionIterator ClosedPositionIterator;
 
+    /// This broker's tick policy choices (computeExecutionTick in PriceTickPolicies.h), for code
+    /// that must round as it does (the search's ExitPriceRounding, through BacktesterStrategy).
+    using TickRules = ExecutionTickRules<FractionPolicy, SubPennyPolicy, PricesAreSplitAdjusted>;
+
   public:
     /**
      * @brief Construct a StrategyBroker for the given portfolio.
@@ -1840,7 +1844,7 @@ namespace mkc_timeseries
     // ---------------------------
     // Execution tick computation
     // ---------------------------
-    struct TickPair { Decimal tick; Decimal tickDiv2; };
+    using TickPair = ExecutionTick<Decimal>;
 
     /**
      * @brief Retrieves the security attributes for a given symbol.
@@ -1885,35 +1889,8 @@ namespace mkc_timeseries
                                   const ptime& when,
                                   const Decimal& refPrice) const
     {
-      const auto attrs = lookupAttrs(symbol);
-      const Decimal baseTick = attrs->getTick();
-      Decimal execTick = baseTick;
-
-      // Policies for fractional pricing and sub-pennies only apply to equities.
-      if (attrs->isEquitySecurity())
-      {
-        // Apply fractional regime (equities only)
-        execTick = FractionPolicy<Decimal>::apply(when.date(), attrs, execTick);
-
-        // Apply Rule 612 (equities only); template bool selects split-adjusted semantics
-        execTick = SubPennyPolicy<Decimal, PricesAreSplitAdjusted>::apply(refPrice, attrs, execTick);
-      }
-
-      TickPair out;
-      out.tick = execTick;
-
-      // Optimization: if the tick was not modified by policies, use the pre-calculated value.
-      // Otherwise, compute it dynamically.
-      if (execTick == baseTick)
-      {
-          out.tickDiv2 = attrs->getTickDiv2();
-      }
-      else
-      {
-          out.tickDiv2 = execTick / DecimalConstants<Decimal>::DecimalTwo;
-      }
-
-      return out;
+      // The policies are combined in one place, PriceTickPolicies.h (DESIGN.md 8.12).
+      return TickRules::template compute<Decimal>(lookupAttrs(symbol), when.date(), refPrice);
     }
 
  /**

@@ -2202,7 +2202,7 @@ ShortMarketEntryOnOpen::hashCode()
  * @note Ownership of `percentLong` and `percentShort` pointers is managed by `AstFactory`.
  */
 PatternDescription::PatternDescription(const char *fileName, unsigned int patternIndex,
-		     unsigned long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
+		     unsigned long long indexDate, std::shared_ptr<decimal7> percentLong, std::shared_ptr<decimal7> percentShort,
 		     unsigned int numTrades, unsigned int consecutiveLosses)
   : mFileName (fileName),
     mPatternIndex (patternIndex),
@@ -2280,9 +2280,10 @@ PatternDescription::getpatternIndex() const
 
 /**
  * @brief Gets the index date of the pattern.
- * @return The index date.
+ * @return The Index Date: YYYYMMDD for daily data, YYYYMMDDHHMMSS for intraday data
+ *         (written as YYYYMMDDTHHMMSS in a PAL export).
  */
-unsigned int 
+unsigned long long
 PatternDescription::getIndexDate() const
 {
   return mIndexDate;
@@ -2647,9 +2648,10 @@ PriceActionLabPattern::getpatternIndex() const
 
 /**
  * @brief Gets the index date from the pattern's description.
- * @return The index date.
+ * @return The Index Date: YYYYMMDD for daily data, YYYYMMDDHHMMSS for intraday data
+ *         (written as YYYYMMDDTHHMMSS in a PAL export).
  */
-unsigned int 
+unsigned long long
 PriceActionLabPattern::getIndexDate() const
 {
   return mPatternDescription->getIndexDate();

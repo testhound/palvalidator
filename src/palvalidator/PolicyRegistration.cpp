@@ -194,14 +194,15 @@ namespace statistics
     
     registerPolicyWithMetadata<mkc_timeseries::BootStrappedLogProfitFactorPolicy>(
         "BootStrappedLogProfitFactorPolicy",
-        "Bootstrap Log Profit Factor",
-        "Bootstrap-based logarithmic profit factor analysis for enhanced statistical robustness",
+        // Display text only (DESIGN.md 8.13): the class does not bootstrap; renaming it is pending.
+        "Regularized Log Profit Factor",
+        "Log profit factor of the bar-by-bar returns, with ruin clipping, a denominator floor and a weak prior (strength 0.01); not bootstrapped despite the class name. Needs 9 trades and 10 bars",
         "recommended",
         false,
         "1.0.0",
         "MKC Associates",
-        {"bootstrap", "log-profit-factor", "statistical", "experimental"},
-        {"Sufficient sample size", "Bootstrap libraries"}
+        {"log-profit-factor", "regularized", "statistical"},
+        {"At least 9 trades and 10 bars"}
     );
     
     registerPolicyWithMetadata<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(
@@ -230,14 +231,15 @@ namespace statistics
     
     registerPolicyWithMetadata<mkc_timeseries::BootStrappedSharpeRatioPolicy>(
         "BootStrappedSharpeRatioPolicy",
-        "Bootstrap Sharpe Ratio",
-        "Computes a composite score that balances risk-adjusted return (Sharpe Ratio) with statistical confidence (Total Bars in Market). The final score is bootstrapped to generate a p-value.",
+        // Display text only (DESIGN.md 8.13): the class does not bootstrap; renaming it is pending.
+        "Sharpe Ratio of Log Returns",
+        "Sharpe ratio of the bar-by-bar log returns, log(1 + r); not bootstrapped despite the class name. Needs 9 trades and 20 bars",
         "recommended",
         false,
         "1.0.0",
         "MKC Associates",
-        {"bootstrap", "sharpe-ratio", "risk-adjusted", "confidence", "recommended"},
-        {"Sufficient sample size", "Bootstrap libraries"});
+        {"sharpe-ratio", "risk-adjusted", "log-returns"},
+        {"At least 9 trades and 20 bars"});
 
     registerPolicyWithMetadata<mkc_timeseries::GeoMeanPolicy>(
 							      "GeoMeanPolicy",

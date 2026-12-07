@@ -62,6 +62,7 @@
 
 %token TOK_EOF 0
 %token <int> TOK_INT_NUM
+%token <unsigned long long> TOK_DATETIME_NUM
 %token <std::string> TOK_IDENTIFIER
 %token <std::string> TOK_FLOAT_NUM;
 %token TOK_PLUS
@@ -126,7 +127,7 @@
 %type <std::shared_ptr<PatternDescription>> patterndescr;
 %type <std::string> filedesc;
 %type <int> indexdesc;
-%type <int> indexdatedesc;
+%type <unsigned long long> indexdatedesc;
 %type <std::shared_ptr<decimal7>> pldesc;
 %type <std::shared_ptr<decimal7>> psdesc;
 %type <int> tradesdesc;
@@ -220,6 +221,11 @@ indexdesc : TOK_INDEX TOK_COLON integernumber
 indexdatedesc : TOK_INDEX TOK_DATE TOK_COLON integernumber 
 	      { 
 	      	$$ =  $4; 
+	      }
+	      | TOK_INDEX TOK_DATE TOK_COLON TOK_DATETIME_NUM
+	      {
+		// Intraday Index Date YYYYMMDDTHHMMSS, stored as YYYYMMDDHHMMSS
+		$$ = $4;
 	      }
 ;
 

@@ -1,0 +1,142 @@
+{
+  "settingsVersion": 1,
+  "program": {
+    "name": "palsetup",
+    "version": "<VERSION>",
+    "git": "<GIT>"
+  },
+  "data": {
+    "file": "<DATASET>/QQQ.txt",
+    "contentHashFnv1a64": "6db2d4c9e14eff85",
+    "fileType": 5,
+    "format": "pal",
+    "timeFrame": "Daily",
+    "symbol": "QQQ",
+    "securityTick": "0.01000000",
+    "bars": 906,
+    "first": "20210820",
+    "last": "20250331"
+  },
+  "cleanStart": {
+    "index": 5,
+    "bar": "20210827",
+    "tick": 0.01,
+    "tickSource": "SecurityAttributes_or_CLI"
+  },
+  "split": {
+    "method": "date",
+    "inSampleEnd": "20231231",
+    "outOfSampleEnd": "20241231",
+    "inSampleStart": "20211001",
+    "minInSampleBars": 500,
+    "minOutOfSampleBars": 250,
+    "warnings": [],
+    "inSample": {
+      "bars": 565,
+      "first": "20211001",
+      "last": "20231229"
+    },
+    "outOfSample": {
+      "bars": 252,
+      "first": "20240102",
+      "last": "20241231"
+    },
+    "reserved": {
+      "bars": 60,
+      "first": "20250102",
+      "last": "20250331"
+    }
+  },
+  "holdingPeriod": 1,
+  "long": {
+    "target": "1.76998990",
+    "stop": "2.20385020",
+    "profitFactor": "2.00000000",
+    "threshold": "71.34867875",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "QQQ_0_5_LONG.TRS",
+        "target": "0.88499495",
+        "stop": "2.20385020",
+        "threshold": "83.27893657"
+      },
+      {
+        "multiple": "1.0",
+        "file": "QQQ_1_0_LONG.TRS",
+        "target": "1.76998990",
+        "stop": "2.20385020",
+        "threshold": "71.34867875"
+      },
+      {
+        "multiple": "2.0",
+        "file": "QQQ_2_0_LONG.TRS",
+        "target": "3.53997980",
+        "stop": "2.20385020",
+        "threshold": "55.45895514"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 4,
+      "masterSeed": "8111362334140584068"
+    }
+  },
+  "short": {
+    "target": "1.76617100",
+    "stop": "2.19193500",
+    "profitFactor": "2.00000000",
+    "threshold": "71.28196378",
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "file": "QQQ_0_5_SHORT.TRS",
+        "target": "0.88308550",
+        "stop": "2.19193500",
+        "threshold": "83.23347328"
+      },
+      {
+        "multiple": "1.0",
+        "file": "QQQ_1_0_SHORT.TRS",
+        "target": "1.76617100",
+        "stop": "2.19193500",
+        "threshold": "71.28196378"
+      },
+      {
+        "multiple": "2.0",
+        "file": "QQQ_2_0_SHORT.TRS",
+        "target": "3.53234200",
+        "stop": "2.19193500",
+        "threshold": "55.37838043"
+      }
+    ],
+    "bootstrap": {
+      "blockLength": 4,
+      "masterSeed": "8111362334140584068"
+    }
+  },
+  "validationFiles": {
+    "targetMultiples": [
+      {
+        "multiple": "0.5",
+        "directory": "Risk_Reward_0_5",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      },
+      {
+        "multiple": "1.0",
+        "directory": "Risk_Reward_1_1",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      },
+      {
+        "multiple": "2.0",
+        "directory": "Risk_Reward_2_1",
+        "configFile": "QQQ_config.csv",
+        "dataFile": "QQQ_ALL.txt",
+        "dataContentHashFnv1a64": "0f43364a13307a79"
+      }
+    ]
+  }
+}

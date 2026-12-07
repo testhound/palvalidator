@@ -6,7 +6,9 @@
 #include "TimeSeriesProcessor.h"
 #include "BidAskAnalyzer.h"
 #include "SecurityAttributesFactory.h"
+#include "SetupPipeline.h"
 #include <iostream>
+#include <tuple>
 #include <filesystem>
 #include <cctype>
 #include <stdexcept>
@@ -15,6 +17,9 @@
 #include <limits>
 #include <cmath>
 #include <boost/date_time/gregorian/gregorian.hpp>
+
+namespace mkc_palsetup
+{
 
 namespace fs = std::filesystem;
 
@@ -147,18 +152,67 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     positionalArgs_.clear();
     indicatorMode_ = false;
     statsOnlyMode_ = false;
-    
-    // Separate flags from positional arguments
+    splitSpecification_ = SplitSpecification();
+
+    auto usageError = [this](const std::string& message) {
+        displayUsage();
+        throw std::invalid_argument(message);
+    };
+
+    // Separate flags from positional arguments. Options with a value take "--opt value" or "--opt=value".
     for (int i = 1; i < argc; ++i) {
         std::string arg = std::string(argv[i]);
+        std::string name = arg, value;
+        bool hasValue = false;
+        if (arg.rfind("--", 0) == 0 && arg.find('=') != std::string::npos) {
+            name = arg.substr(0, arg.find('='));
+            value = arg.substr(arg.find('=') + 1);
+            hasValue = true;
+        }
+        auto takeValue = [&]() {
+            if (hasValue) return value;
+            if (i + 1 >= argc) usageError(name + " needs a value");
+            return std::string(argv[++i]);
+        };
+        auto takeCount = [&]() -> std::size_t {
+            const std::string v = takeValue();
+            if (v.empty() || v.find_first_not_of("0123456789") != std::string::npos)
+                usageError(name + " " + v + ": expected a whole number of bars");
+            return static_cast<std::size_t>(std::stoull(v));
+        };
+        auto takeBound = [&]() {
+            const std::string v = takeValue();
+            try {
+                return parseSplitBound(v, name);
+            } catch (const std::invalid_argument& e) {
+                usageError(e.what());
+            }
+            return SplitBound();
+        };
+
         if (arg == "-indicator" || arg == "--indicator") {
             indicatorMode_ = true;
         } else if (arg == "-stats-only" || arg == "--stats-only") {
             statsOnlyMode_ = true;
+        } else if (name == "--is-start") {
+            splitSpecification_.inSampleStart = takeBound();
+        } else if (name == "--is-end") {
+            splitSpecification_.inSampleEnd = takeBound();
+        } else if (name == "--oos-end") {
+            splitSpecification_.outOfSampleEnd = takeBound();
+        } else if (name == "--min-is-bars") {
+            splitSpecification_.minInSampleBars = takeCount();
+        } else if (name == "--min-oos-bars") {
+            splitSpecification_.minOutOfSampleBars = takeCount();
+        } else if (arg.rfind("--", 0) == 0) {
+            usageError("Unknown option " + arg);
         } else {
             positionalArgs_.push_back(arg);
         }
     }
+
+    if (splitSpecification_.outOfSampleEnd && !splitSpecification_.inSampleEnd)
+        usageError("--oos-end needs --is-end (a percentage split sets the out-of-sample size)");
     
     if (positionalArgs_.size() != 2) {
         displayUsage();
@@ -170,7 +224,7 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     int fileType = std::stoi(positionalArgs_[1]);
     
     // Extract default ticker symbol from filename
-    std::string defaultTicker = extractDefaultTicker(historicDataFileName);
+    std::string defaultTicker = defaultTickerForFile(historicDataFileName);
     
     // Look up security tick from SecurityAttributesFactory
     Num securityTick(mkc_timeseries::DecimalConstants<Num>::EquityTick);
@@ -224,10 +278,21 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     }
     
     auto [indicatorModeSelected, selectedIndicator] = getIndicatorSelection();
-    auto [insamplePercent, outOfSamplePercent, reservedPercent] = getDataSplitInput();
+    // A date split asks only for the reserve, and only when --oos-end does not set it. The
+    // in-sample and out-of-sample shares are filled in from the dates once the data is split.
+    double insamplePercent = 0.0, outOfSamplePercent = 0.0, reservedPercent = 0.0;
+    if (!splitSpecification_.byDate()) {
+        std::tie(insamplePercent, outOfSamplePercent, reservedPercent) = getDataSplitInput();
+        splitSpecification_.inSamplePercent = insamplePercent;
+        splitSpecification_.outOfSamplePercent = outOfSamplePercent;
+        splitSpecification_.reservedPercent = reservedPercent;
+    } else if (!splitSpecification_.outOfSampleEnd) {
+        splitSpecification_.reservedPercent = getValidatedDoubleInput(
+            "Enter percent of data to reserve (0-100, default 0%): ", 0.0, 0.0, 100.0);
+    }
     int holdingPeriod = getHoldingPeriodInput();
     
-    return SetupConfiguration(
+    SetupConfiguration config(
         tickerSymbol,
         timeFrameStr,
         timeFrame,
@@ -243,6 +308,8 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
         holdingPeriod,
         statsOnlyMode_
     );
+    config.setSplitSpecification(splitSpecification_);
+    return config;
 }
 
 void UserInterface::displayResults(const StatisticsResults& stats, const CleanStartResult& cleanStart) {
@@ -274,7 +341,7 @@ void UserInterface::displaySetupSummary(const SetupConfiguration& config) {
 
 void UserInterface::displaySetupSummary(const SetupConfiguration& config,
                                        const mkc_timeseries::OHLCTimeSeries<Num>& timeSeries,
-                                       size_t cleanStartIndex) {
+                                       const SplitPlan& plan) {
     std::cout << "\n=== Setup Configuration ===" << std::endl;
     std::cout << "Ticker: " << config.getTickerSymbol() << std::endl;
     std::cout << "Time Frame: " << config.getTimeFrameStr();
@@ -284,79 +351,24 @@ void UserInterface::displaySetupSummary(const SetupConfiguration& config,
     std::cout << std::endl;
     std::cout << "File Type: " << config.getFileType() << std::endl;
     std::cout << "Indicator Mode: " << (config.isIndicatorMode() ? "Yes (" + config.getSelectedIndicator() + ")" : "No") << std::endl;
-    
-    // Calculate date ranges for data splits
-    if (timeSeries.getNumEntries() > 0) {
-        auto entries = timeSeries.getEntriesCopy();
-        size_t totalEntries = entries.size();
+    std::cout << "Data Split: " << describeSplitMethod(config) << std::endl;
 
-        // Compute usable entries after any quantization-aware trim (cleanStartIndex)
-        size_t usableEntries = (cleanStartIndex < totalEntries) ? (totalEntries - cleanStartIndex) : 0;
+    // Date ranges of the periods, from the same plan the split uses.
+    auto entries = timeSeries.getEntriesCopy();
+    auto showPeriod = [&](const char* label, size_t first, size_t end) {
+        if (end <= first) return;
+        auto start = entries[first].getDateTime().date();
+        auto last = entries[end - 1].getDateTime().date();
+        std::cout << label << boost::gregorian::to_iso_extended_string(start)
+                  << " to " << boost::gregorian::to_iso_extended_string(last)
+                  << " (" << (end - first) << " entries)" << std::endl;
+    };
+    showPeriod("  In-Sample:     ", plan.inSampleFirst, plan.inSampleEnd);
+    showPeriod("  Out-of-Sample: ", plan.inSampleEnd, plan.outOfSampleEnd);
+    showPeriod("  Reserved:      ", plan.outOfSampleEnd, plan.reservedEnd);
 
-        // Use the same split logic as TimeSeriesProcessor::splitTimeSeries which
-        // computes in-sample and out-of-sample sizes by flooring the percentage
-        // of the usable bars; whatever remains is reserved.
-
-	size_t inSampleSize = static_cast<size_t>((config.getInsamplePercent() / 100.0) * usableEntries);
-        size_t reservedSize = static_cast<size_t>((config.getReservedPercent() / 100.0) * usableEntries);
-        size_t outOfSampleSize = (usableEntries > (inSampleSize + reservedSize)) ?
-            (usableEntries - inSampleSize - reservedSize) : 0;
-	
-        std::cout << "Data Split: " << config.getInsamplePercent() << "% / "
-                  << config.getOutOfSamplePercent() << "% / "
-                  << config.getReservedPercent() << "%" << std::endl;
-        
-        // Display date ranges for each split
-        if (inSampleSize > 0 && cleanStartIndex < totalEntries) {
-            auto inSampleStart = entries[cleanStartIndex].getDateTime().date();
-            auto inSampleEnd = entries[cleanStartIndex + inSampleSize - 1].getDateTime().date();
-            std::cout << "  In-Sample:     " << boost::gregorian::to_iso_extended_string(inSampleStart)
-                      << " to " << boost::gregorian::to_iso_extended_string(inSampleEnd)
-                      << " (" << inSampleSize << " entries)" << std::endl;
-        }
-        
-        if (outOfSampleSize > 0 && (cleanStartIndex + inSampleSize) < totalEntries) {
-            auto outOfSampleStart = entries[cleanStartIndex + inSampleSize].getDateTime().date();
-            auto outOfSampleEnd = entries[cleanStartIndex + inSampleSize + outOfSampleSize - 1].getDateTime().date();
-            std::cout << "  Out-of-Sample: " << boost::gregorian::to_iso_extended_string(outOfSampleStart)
-                      << " to " << boost::gregorian::to_iso_extended_string(outOfSampleEnd)
-                      << " (" << outOfSampleSize << " entries)" << std::endl;
-        }
-        
-        if (reservedSize > 0 && (cleanStartIndex + inSampleSize + outOfSampleSize) < totalEntries) {
-            auto reservedStart = entries[cleanStartIndex + inSampleSize + outOfSampleSize].getDateTime().date();
-            auto reservedEnd = entries[cleanStartIndex + inSampleSize + outOfSampleSize + reservedSize - 1].getDateTime().date();
-            std::cout << "  Reserved:      " << boost::gregorian::to_iso_extended_string(reservedStart)
-                      << " to " << boost::gregorian::to_iso_extended_string(reservedEnd)
-                      << " (" << reservedSize << " entries)" << std::endl;
-        }
-    } else {
-        std::cout << "Data Split: " << config.getInsamplePercent() << "% / "
-                  << config.getOutOfSamplePercent() << "% / "
-                  << config.getReservedPercent() << "% (no data available)" << std::endl;
-    }
-    
     std::cout << "Holding Period: " << config.getHoldingPeriod() << std::endl;
     std::cout << "=========================" << std::endl;
-}
-
-std::string UserInterface::extractDefaultTicker(const std::string& filename) {
-    fs::path filePath(filename);
-    std::string baseName = filePath.stem().string(); // Gets filename without extension
-    
-    // Extract only alphabetic characters from the beginning until first non-alphabetic character
-    std::string ticker;
-    for (char c : baseName) {
-        if (std::isalpha(c)) {
-            ticker += c;
-        } else {
-            // Stop at first non-alphabetic character
-            break;
-        }
-    }
-    
-    // If we found alphabetic characters, return them; otherwise return the whole base name
-    return ticker.empty() ? baseName : ticker;
 }
 
 std::string UserInterface::getTickerSymbol(const std::string& defaultTicker) {
@@ -543,10 +555,18 @@ bool UserInterface::validatePercentages(double inSample, double outOfSample, dou
 }
 
 void UserInterface::displayUsage() {
-    std::cout << "Usage: PalSetup [options] datafile file-type" << std::endl;
+    std::cout << "Usage: palsetup [options] datafile file-type" << std::endl;
     std::cout << "Options:" << std::endl;
     std::cout << "  -indicator|--indicator: Use indicator values (e.g., IBS) instead of close prices" << std::endl;
     std::cout << "  -stats-only|--stats-only: Print statistics only, do not write files" << std::endl;
+    std::cout << "Split (default: the percentages asked for, of the bars after the clean start):" << std::endl;
+    std::cout << "  --is-end D       split by date: in-sample ends at the last bar on or before D" << std::endl;
+    std::cout << "  --oos-end D      out-of-sample ends at the last bar on or before D; the rest is reserved" << std::endl;
+    std::cout << "                   (without it, the reserve percentage is asked for)" << std::endl;
+    std::cout << "  --is-start D     in-sample starts at the first bar on or after D (default: the clean start)" << std::endl;
+    std::cout << "  --min-is-bars N  warn if the in-sample period is shorter (default 1000)" << std::endl;
+    std::cout << "  --min-oos-bars N warn if the out-of-sample period is shorter (default 250)" << std::endl;
+    std::cout << "  D is YYYYMMDD (a whole day) or, for intraday data, YYYYMMDDTHHMMSS" << std::endl;
     std::cout << "File types: 1=CSI, 2=CSI Ext, 3=TradeStation, 4=Pinnacle, 5=PAL, 6=WealthLab" << std::endl;
 }
 
@@ -710,3 +730,5 @@ void UserInterface::displaySeparateResults(const CombinedStatisticsResults& stat
     std::cout << "\n=================================" << std::endl;
     std::cout << "Note: All values are percentage widths from median/center point." << std::endl;
 }
+
+} // namespace mkc_palsetup

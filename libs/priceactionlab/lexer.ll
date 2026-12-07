@@ -36,6 +36,11 @@
 %option noyywrap
 %option prefix="MkcPalAst_"
 
+  /* After "File": expect the colon, then the file name. A file name is any run of
+     non-whitespace characters (e.g. BRK-B_IS.txt, ^GSPC_IS.txt, 1QQQ_IS.txt). */
+%x AFTER_FILE_KEYWORD
+%x FILE_NAME
+
 
 %% /*** Regular Expressions Part ***/
 
@@ -61,8 +66,17 @@
 ":"                { return mkc_palast::PalParser::make_TOK_COLON(mkc_palast::location()); }
 
 ">"                { return mkc_palast::PalParser::make_TOK_GREATER_THAN(mkc_palast::location()); }
-"File"             { return mkc_palast::PalParser::make_TOK_FILE(mkc_palast::location()); }
-"FILE"             { return mkc_palast::PalParser::make_TOK_FILE(mkc_palast::location()); }
+"File"             { BEGIN(AFTER_FILE_KEYWORD); return mkc_palast::PalParser::make_TOK_FILE(mkc_palast::location()); }
+"FILE"             { BEGIN(AFTER_FILE_KEYWORD); return mkc_palast::PalParser::make_TOK_FILE(mkc_palast::location()); }
+
+<AFTER_FILE_KEYWORD>[ \t]*":"[ \t]*  { BEGIN(FILE_NAME); return mkc_palast::PalParser::make_TOK_COLON(mkc_palast::location()); }
+<AFTER_FILE_KEYWORD>.|\n              { yyless(0); BEGIN(INITIAL); /* no colon: let the parser report it */ }
+
+<FILE_NAME>[^ \t\r\n]+  {
+                     BEGIN(INITIAL);
+                     return mkc_palast::PalParser::make_TOK_IDENTIFIER(yytext, mkc_palast::location());
+                   }
+<FILE_NAME>.|\n   { yyless(0); BEGIN(INITIAL); /* no file name: let the parser report it */ }
 "Index"            { return mkc_palast::PalParser::make_TOK_INDEX(mkc_palast::location()); }
 "INDEX"            { return mkc_palast::PalParser::make_TOK_INDEX(mkc_palast::location()); }
 "Date"             { return mkc_palast::PalParser::make_TOK_DATE(mkc_palast::location()); }
@@ -113,6 +127,13 @@
 "MOMERSION_FILTER" { return mkc_palast::PalParser::make_TOK_MOMERSION_FILTER(mkc_palast::location()); }
 "Volatility"       { return mkc_palast::PalParser::make_TOK_VOLATILITY(mkc_palast::location()); }
 "Portfolio"        { return mkc_palast::PalParser::make_TOK_PORTFOLIO(mkc_palast::location()); }
+[0-9]{8}"T"[0-9]{6} {
+                     /* Intraday Index Date YYYYMMDDTHHMMSS -> YYYYMMDDHHMMSS */
+                     std::string digits(yytext, 8);
+                     digits.append(yytext + 9, 6);
+                     return mkc_palast::PalParser::make_TOK_DATETIME_NUM(std::stoull(digits),
+                                                                         mkc_palast::location());
+                   }
 [0-9]+             {
                      return mkc_palast::PalParser::make_TOK_INT_NUM(std::atoi((const char *) yytext), 
                                                                     mkc_palast::location());

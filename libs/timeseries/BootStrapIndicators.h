@@ -455,6 +455,63 @@ namespace mkc_timeseries
   } // namespace detail
 
   /**
+   * @brief A bootstrapped profit-target and stop width, with the bootstrap settings actually used
+   *        (for recording a run, e.g. palsetup's settings file).
+   */
+  template <typename Decimal>
+  struct BootStrappedStopAndTarget
+  {
+    Decimal profitWidth;
+    Decimal stopWidth;
+    std::size_t   blockLength = 0;   // stationary bootstrap mean block length used
+    std::uint64_t masterSeed  = 0;   // CRN master seed used
+  };
+
+  /// As ComputeBootStrappedLongStopAndTarget(), also returning the block length and seed used.
+  template <typename Decimal>
+  BootStrappedStopAndTarget<Decimal>
+  ComputeBootStrappedLongStopAndTargetDetailed(const OHLCTimeSeries<Decimal>& series,
+                                               uint32_t period,
+                                               std::optional<std::uint64_t> seed = std::nullopt,
+                                               std::ostream* diag = nullptr)
+  {
+    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
+                                                       "ComputeBootStrappedLongStopAndTarget");
+
+    const Decimal profitWidth = bounds.upside_lower_bound;
+    const Decimal stopWidth   = bounds.downside_upper_bound;
+
+    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
+        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
+      throw std::runtime_error("ComputeBootStrappedLongStopAndTarget: "
+                               "non-positive width (degenerate return distribution)");
+
+    return {profitWidth, stopWidth, bounds.block_length, bounds.master_seed};
+  }
+
+  /// As ComputeBootStrappedShortStopAndTarget(), also returning the block length and seed used.
+  template <typename Decimal>
+  BootStrappedStopAndTarget<Decimal>
+  ComputeBootStrappedShortStopAndTargetDetailed(const OHLCTimeSeries<Decimal>& series,
+                                                uint32_t period,
+                                                std::optional<std::uint64_t> seed = std::nullopt,
+                                                std::ostream* diag = nullptr)
+  {
+    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
+                                                       "ComputeBootStrappedShortStopAndTarget");
+
+    const Decimal profitWidth = bounds.downside_lower_bound;
+    const Decimal stopWidth   = bounds.upside_upper_bound;
+
+    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
+        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
+      throw std::runtime_error("ComputeBootStrappedShortStopAndTarget: "
+                               "non-positive width (degenerate return distribution)");
+
+    return {profitWidth, stopWidth, bounds.block_length, bounds.master_seed};
+  }
+
+  /**
    * @brief Computes LONG-side profit target and stop widths using a BCa
    *        stationary block bootstrap of ROC width statistics.
    *
@@ -495,18 +552,8 @@ namespace mkc_timeseries
                                        std::optional<std::uint64_t> seed = std::nullopt,
                                        std::ostream* diag = nullptr)
   {
-    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
-                                                       "ComputeBootStrappedLongStopAndTarget");
-
-    const Decimal profitWidth = bounds.upside_lower_bound;
-    const Decimal stopWidth   = bounds.downside_upper_bound;
-
-    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
-        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
-      throw std::runtime_error("ComputeBootStrappedLongStopAndTarget: "
-                               "non-positive width (degenerate return distribution)");
-
-    return {profitWidth, stopWidth};
+    const auto r = ComputeBootStrappedLongStopAndTargetDetailed(series, period, seed, diag);
+    return {r.profitWidth, r.stopWidth};
   }
 
   /**
@@ -536,18 +583,8 @@ namespace mkc_timeseries
                                         std::optional<std::uint64_t> seed = std::nullopt,
                                         std::ostream* diag = nullptr)
   {
-    const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
-                                                       "ComputeBootStrappedShortStopAndTarget");
-
-    const Decimal profitWidth = bounds.downside_lower_bound;
-    const Decimal stopWidth   = bounds.upside_upper_bound;
-
-    if (!(profitWidth > DecimalConstants<Decimal>::DecimalZero)
-        || !(stopWidth > DecimalConstants<Decimal>::DecimalZero))
-      throw std::runtime_error("ComputeBootStrappedShortStopAndTarget: "
-                               "non-positive width (degenerate return distribution)");
-
-    return {profitWidth, stopWidth};
+    const auto r = ComputeBootStrappedShortStopAndTargetDetailed(series, period, seed, diag);
+    return {r.profitWidth, r.stopWidth};
   }
 
 } // namespace mkc_timeseries

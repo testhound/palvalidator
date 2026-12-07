@@ -181,6 +181,24 @@ namespace mkc_timeseries
        historicDataFormatStr, inSampleStartDate, inSampleEndDate,
        oosStartDate, oosEndDate, timeFrameStr);
 
+    return buildValidatorConfiguration(ValidatorConfigurationFields{
+      tickerSymbol, palIRFilePathStr, historicDataFilePathStr, historicDataFormatStr,
+      inSampleStartDate, inSampleEndDate, oosStartDate, oosEndDate, timeFrameStr});
+  }
+
+  std::shared_ptr<ValidatorConfiguration<Decimal>>
+  buildValidatorConfiguration(const ValidatorConfigurationFields& fields)
+  {
+    const std::string& tickerSymbol = fields.tickerSymbol;
+    const std::string& palIRFilePathStr = fields.irFilePath;
+    const std::string& historicDataFilePathStr = fields.historicDataFilePath;
+    const std::string& historicDataFormatStr = fields.historicDataFormat;
+    const std::string& inSampleStartDate = fields.inSampleStartDate;
+    const std::string& inSampleEndDate = fields.inSampleEndDate;
+    const std::string& oosStartDate = fields.oosStartDate;
+    const std::string& oosEndDate = fields.oosEndDate;
+    const std::string& timeFrameStr = fields.timeFrame;
+
 
     // Parse dates - handle both YYYYMMDD (gregorian) and YYYYMMDDTHHMMSS (ptime) formats
     // Enforce format consistency - all dates must use the same format

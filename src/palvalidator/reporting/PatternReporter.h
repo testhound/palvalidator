@@ -55,6 +55,8 @@ public:
      * @param timeFrame Time frame used for analysis
      * @param policyName Name of the computation policy used
      * @param params Validation parameters used
+     * @param sameDayExits Whether same-day exits were used (part of the file name)
+     * @param exitRules The exit rules, for an "Exit rules:" line in the summary (none if empty)
      */
     static void writeDetailedSurvivingPatterns(
         std::shared_ptr<Security<Num>> baseSecurity,
@@ -64,7 +66,8 @@ public:
         TimeFrame::Duration timeFrame,
         const std::string& policyName,
         const ValidationParameters& params,
-        bool sameDayExits = false
+        bool sameDayExits = false,
+        const std::string& exitRules = ""
     );
 
     /**
@@ -108,7 +111,8 @@ private:
         const std::string& policyName,
         const DateRange& backtestingDates,
         const ValidationParameters& params,
-        size_t numStrategies
+        size_t numStrategies,
+        const std::string& exitRules = ""
     );
 
     /**
@@ -168,4 +172,4 @@ private:
 };
 
 } // namespace reporting
-} // namespace palvalidator
+} // namespace palvalidator

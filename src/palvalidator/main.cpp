@@ -17,6 +17,9 @@
 #include <streambuf>
 #include <optional>
 #include "ValidatorConfiguration.h"
+#include "ExitRulesPrompt.h"
+#include "SettingsMode.h"
+#include "PolicyFileLookup.h"
 #include "SecurityAttributesFactory.h"
 #include "PALMastersMonteCarloValidation.h"
 #include "PALRomanoWolfMonteCarloValidation.h"
@@ -26,6 +29,7 @@
 #include "PermutationTestComputationPolicy.h"
 #include "PermutationTestResultPolicy.h"
 #include "MonteCarloTestPolicy.h"
+#include "PalProfitabilityThreshold.h"
 #include "PermutationStatisticsCollector.h"
 #include "LogPalPattern.h"
 #include "PalParseDriver.h"
@@ -104,13 +108,8 @@ Num calculateTheoreticalPALProfitability(std::shared_ptr<PalStrategy<Num>> strat
         return DecimalConstants<Num>::DecimalZero;
     }
     
-    Num payoffRatio = target / stop;
-    Num oneHundred = DecimalConstants<Num>::DecimalOneHundred;
-    
-    // Formula from BootStrappedProfitabilityPFPolicy::getPermutationTestStatistic
-    Num expectedPALProfitability = (targetProfitFactor / (targetProfitFactor + payoffRatio)) * oneHundred;
-    
-    return expectedPALProfitability;
+    // The threshold formula shared with palsetup and MonteCarloTestPolicy.
+    return palProfitabilityThreshold(target, stop, targetProfitFactor);
 }
 
 
@@ -283,10 +282,12 @@ void writeDetailedSurvivingPatternsFile(std::shared_ptr<Security<Num>> baseSecur
                                          TimeFrame::Duration theTimeFrame,
                                          const std::string& policyName,
                                          const ValidationParameters& params,
-                                         bool sameDayExits = false)
+                                         const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     PatternReporter reporter;
-    reporter.writeDetailedSurvivingPatterns(baseSecurity, method, strategies, backtestingDates, theTimeFrame, policyName, params, sameDayExits);
+    reporter.writeDetailedSurvivingPatterns(baseSecurity, method, strategies, backtestingDates, theTimeFrame,
+                                            policyName, params, runOptions.getSameDayExits(),
+                                            runOptions.describeExitRules());
 }
 
 // Legacy function - now delegated to PatternReporter
@@ -385,11 +386,12 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                           const ValidationParameters& params,
                           unsigned int numBootstrapSamples,
                           ValidationInterface* validation,
-                          bool tradeLevelBootstrapping = false,
-                          bool sameDayExits = false,
-                          const mkc_timeseries::StrategyOptions& metaStrategyOptions =
-                              mkc_timeseries::defaultStrategyOptions)
+                          bool tradeLevelBootstrapping,
+                          const palvalidator::utils::StrategyRunOptions& runOptions)
 {
+    const bool sameDayExits = runOptions.getSameDayExits();
+    const mkc_timeseries::StrategyOptions metaStrategyOptions = runOptions.toStrategyOptions();
+
     // CRITICAL VALIDATION: Ensure OOS dates occur after in-sample dates
     const auto& inSampleRange = config->getInsampleDateRange();
     const auto& oosRange = config->getOosDateRange();
@@ -415,6 +417,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
     bootlog << "Date Range Validation: OOS period (" << oosRange.getFirstDateTime() << " to "
             << oosRange.getLastDateTime() << ") occurs after in-sample period ("
             << inSampleRange.getFirstDateTime() << " to " << inSampleRange.getLastDateTime() << ")" << std::endl;
+    bootlog << "Exit rules: " << runOptions.describeExitRules() << std::endl;
  
     // Perform bid/ask spread analysis on out-of-sample data
     [[maybe_unused]] auto [spreadMedian, spreadQn] = computeBidAskSpreadAnalysis<Num>(config, numBootstrapSamples, bootlog);
@@ -459,7 +462,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 config->getInsampleDateRange(),
                                 tradeLevelBootstrapping,
                                 sameDayExits,
-                                metaStrategyOptions);   // NEW: forwarded
+                                metaStrategyOptions);
     }
  
     bootlog << "Performance filtering results: " << filteredStrategies.size() << " passed, "
@@ -483,7 +486,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
         std::cout << "Writing detailed surviving patterns report for " << filteredStrategies.size()
                   << " performance-filtered strategies..." << std::endl;
         writeDetailedSurvivingPatternsFile(config->getSecurity(), validationMethod, filteredStrategies,
-                                           config->getOosDateRange(), timeFrame, policyName, params, sameDayExits);
+                                           config->getOosDateRange(), timeFrame, policyName, params, runOptions);
     } else {
         std::cout << "No strategies passed performance filtering criteria. Skipping detailed report." << std::endl;
     }
@@ -508,12 +511,11 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
                          ValidationMethod validationMethod,
                          const std::string& policyName,
                          unsigned int numBootstrapSamples,
-                         bool partitionByFamily = false,
-                         bool tradeLevelBootstrapping = false,
-                         bool sameDayExits = false,
-                         const mkc_timeseries::StrategyOptions& metaStrategyOptions =
-                             mkc_timeseries::defaultStrategyOptions)
+                         bool partitionByFamily,
+                         bool tradeLevelBootstrapping,
+                         const palvalidator::utils::StrategyRunOptions& runOptions)
 {
+    const bool sameDayExits = runOptions.getSameDayExits();
     std::vector<std::shared_ptr<PalStrategy<Num>>> survivingStrategies;
     std::string survivorFileName;
  
@@ -564,7 +566,8 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
         }
  
         std::cout << "Loading Monte Carlo permutation survivors from: " << params.survivorInputFile << std::endl;
-        survivingStrategies = loadPermutationTestSurvivors<Num>(params.survivorInputFile, config->getSecurity(), sameDayExits);
+        survivingStrategies = loadPermutationTestSurvivors<Num>(params.survivorInputFile, config->getSecurity(),
+                                                                sameDayExits, runOptions.toStrategyOptions());
         std::cout << "Loaded " << survivingStrategies.size() << " Monte Carlo surviving strategies" << std::endl;
     }
  
@@ -576,8 +579,7 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
         {
             runBootstrapAnalysis(survivingStrategies, config, validationMethod,
                                  policyName, params, numBootstrapSamples, validation.get(),
-                                 tradeLevelBootstrapping, sameDayExits,
-                                 metaStrategyOptions);   // NEW: forwarded
+                                 tradeLevelBootstrapping, runOptions);
         }
         else
         {
@@ -592,14 +594,31 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
 }
 // ---- Validation Method Specific Orchestrators ----
 
+// Prints the exit rules a run uses: every method builds its strategies with them (DESIGN.md 9.2).
+void printStrategyRunOptions(const palvalidator::utils::StrategyRunOptions& runOptions)
+{
+    std::cout << "Same day exits: "
+              << (runOptions.getSameDayExits() ? "enabled" : "disabled") << std::endl;
+    if (runOptions.isHoldingPeriodSymmetric()) {
+        std::cout << "Max holding period: "
+                  << runOptions.getMaxHoldingPeriodLong() << " bars (symmetric)" << std::endl;
+    } else {
+        std::cout << "Max holding period: long="
+                  << runOptions.getMaxHoldingPeriodLong()
+                  << " bars, short="
+                  << runOptions.getMaxHoldingPeriodShort()
+                  << " bars (asymmetric)" << std::endl;
+    }
+}
+
 // Orchestrator for Masters Validation
 void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config,
                              const ValidationParameters& params,
                              const std::string& policyName,
                              unsigned int numBootstrapSamples,
-                             bool partitionByFamily = false,
-                             bool tradeLevelBootstrapping = false,
-                             bool sameDayExits = false)
+                             bool partitionByFamily,
+                             bool tradeLevelBootstrapping,
+                             const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     std::cout << "\nUsing Masters validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
@@ -609,10 +628,13 @@ void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config
     } else {
         std::cout << "Pattern partitioning: By direction only (Long vs Short)" << std::endl;
     }
+    printStrategyRunOptions(runOptions);
     
     try {
-        auto validation = statistics::PolicyFactory::createMastersValidation(policyName, params.permutations);
-        runValidationWorker(std::move(validation), config, params, ValidationMethod::Masters, policyName, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+        auto validation = statistics::PolicyFactory::createMastersValidation(
+            policyName, params.permutations, runOptions.getSameDayExits(), runOptions.toStrategyOptions());
+        runValidationWorker(std::move(validation), config, params, ValidationMethod::Masters, policyName,
+                            numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
         std::cerr << "Error creating Masters validation with policy '" << policyName << "': " << e.what() << std::endl;
         throw;
@@ -624,9 +646,9 @@ void runValidationForRomanoWolf(std::shared_ptr<ValidatorConfiguration<Num>> con
                                const ValidationParameters& params,
                                const std::string& policyName,
                                unsigned int numBootstrapSamples,
-                               bool partitionByFamily = false,
-                               bool tradeLevelBootstrapping = false,
-                               bool sameDayExits = false)
+                               bool partitionByFamily,
+                               bool tradeLevelBootstrapping,
+                               const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     std::cout << "\nUsing Romano-Wolf validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
@@ -636,10 +658,13 @@ void runValidationForRomanoWolf(std::shared_ptr<ValidatorConfiguration<Num>> con
     } else {
         std::cout << "Pattern partitioning: By direction only (Long vs Short)" << std::endl;
     }
+    printStrategyRunOptions(runOptions);
 
     try {
-        auto validation = statistics::PolicyFactory::createRomanoWolfValidation(policyName, params.permutations);
-        runValidationWorker(std::move(validation), config, params, ValidationMethod::RomanoWolf, policyName, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+        auto validation = statistics::PolicyFactory::createRomanoWolfValidation(
+            policyName, params.permutations, runOptions.getSameDayExits(), runOptions.toStrategyOptions());
+        runValidationWorker(std::move(validation), config, params, ValidationMethod::RomanoWolf, policyName,
+                            numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
         std::cerr << "Error creating Romano-Wolf validation with policy '" << policyName << "': " << e.what() << std::endl;
         throw;
@@ -651,9 +676,9 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
                                        const ValidationParameters& params,
                                        const std::string& policyName,
                                        unsigned int numBootstrapSamples,
-                                       bool partitionByFamily = false,
-                                       bool tradeLevelBootstrapping = false,
-                                       bool sameDayExits = false)
+                                       bool partitionByFamily,
+                                       bool tradeLevelBootstrapping,
+                                       const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     std::cout << "\nUsing Benjamini-Hochberg validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
@@ -665,11 +690,14 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
     } else {
         std::cout << "Pattern partitioning: None (all patterns tested together)" << std::endl;
     }
+    printStrategyRunOptions(runOptions);
 
     try {
         auto validation = statistics::PolicyFactory::createBenjaminiHochbergValidation(
-            policyName, params.permutations, params.falseDiscoveryRate.getAsDouble());
-        runValidationWorker(std::move(validation), config, params, ValidationMethod::BenjaminiHochberg, policyName, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+            policyName, params.permutations, params.falseDiscoveryRate.getAsDouble(),
+            runOptions.getSameDayExits(), runOptions.toStrategyOptions());
+        runValidationWorker(std::move(validation), config, params, ValidationMethod::BenjaminiHochberg, policyName,
+                            numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
         std::cerr << "Error creating Benjamini-Hochberg validation with policy '" << policyName << "': " << e.what() << std::endl;
         throw;
@@ -677,21 +705,13 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
 }
 
 // Orchestrator for Unadjusted Validation
-// Orchestrator for Unadjusted Validation
-//
-// Accepts a StrategyRunOptions bundle so the user-configured asymmetric
-// max-holding-period settings (and same-day exits) propagate down to the
-// PalStrategy construction site inside PALMonteCarloValidation. The default
-// argument reproduces the legacy symmetric 8-bar configuration so any caller
-// that doesn't pass a bundle continues to behave as before.
 void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> config,
                                 const ValidationParameters& params,
                                 const std::string& policyName,
                                 unsigned int numBootstrapSamples,
-                                bool partitionByFamily = false,
-                                bool tradeLevelBootstrapping = false,
-                                const palvalidator::utils::StrategyRunOptions& strategyRunOptions =
-                                    palvalidator::utils::StrategyRunOptions{})
+                                bool partitionByFamily,
+                                bool tradeLevelBootstrapping,
+                                const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     std::cout << "\nUsing Unadjusted validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
@@ -699,46 +719,16 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
     }
- 
-    // Echo the strategy-construction settings actually being used for this run,
-    // so the run log unambiguously records the holding-period configuration.
-    std::cout << "Same day exits: "
-              << (strategyRunOptions.getSameDayExits() ? "enabled" : "disabled") << std::endl;
-    if (strategyRunOptions.isHoldingPeriodSymmetric()) {
-        std::cout << "Max holding period: "
-                  << strategyRunOptions.getMaxHoldingPeriodLong() << " bars (symmetric)" << std::endl;
-    } else {
-        std::cout << "Max holding period: long="
-                  << strategyRunOptions.getMaxHoldingPeriodLong()
-                  << " bars, short="
-                  << strategyRunOptions.getMaxHoldingPeriodShort()
-                  << " bars (asymmetric)" << std::endl;
-    }
+    printStrategyRunOptions(runOptions);
  
     try {
-        // Convert once: the same StrategyOptions value is used both for
-        // individual-strategy permutation construction (createUnadjustedValidation)
-        // and for the meta-strategy construction downstream (runValidationWorker).
-        const mkc_timeseries::StrategyOptions strategyOpts = strategyRunOptions.toStrategyOptions();
- 
         auto validation = statistics::PolicyFactory::createUnadjustedValidation(
             policyName,
             params.permutations,
-            strategyRunOptions.getSameDayExits(),
-            strategyOpts);
- 
-        // runValidationWorker takes the legacy bool plus the new
-        // metaStrategyOptions parameter. Both come from the same bundle.
-        runValidationWorker(std::move(validation),
-                            config,
-                            params,
-                            ValidationMethod::Unadjusted,
-                            policyName,
-                            numBootstrapSamples,
-                            partitionByFamily,
-                            tradeLevelBootstrapping,
-                            strategyRunOptions.getSameDayExits(),
-                            strategyOpts);
+            runOptions.getSameDayExits(),
+            runOptions.toStrategyOptions());
+        runValidationWorker(std::move(validation), config, params, ValidationMethod::Unadjusted, policyName,
+                            numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
         std::cerr << "Error creating Unadjusted validation with policy '" << policyName
                   << "': " << e.what() << std::endl;
@@ -751,9 +741,24 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
 void usage()
 {
     printf("Usage: PalValidator [OPTIONS] <config file>\n");
+    printf("       PalValidator [OPTIONS] --settings <SYM>_settings.json [--target-multiple 0.5|1.0|2.0] [--ir FILE]\n");
     printf("Options:\n");
     printf("  --version   : Display version information and exit\n");
     printf("  --bcastats  : Enable writing BCa bootstrap statistics to CSV (default: disabled)\n");
+    printf("  --settings  : Settings-file mode: data, split dates, target/stop and exit rules from the\n");
+    printf("                settings file palsetup or palsearch --setup wrote (instead of a config file)\n");
+    printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
+    printf("                file records no search (default 1.0)\n");
+    printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
+    printf("  --permutation-policies FILE : The permutation-test policies offered for selection, and the\n");
+    printf("                default (default: PALVALIDATOR_PERMUTATION_POLICIES, else\n");
+    printf("                ./permutation_test_policies.json, else the installed\n");
+    printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
+    printf("                the executable; built-in defaults if none is found. The old name policies.json\n");
+    printf("                is still read, with a warning, until the end of step 11)\n");
+    printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
+    printf("                BootStrappedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
+    printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -764,6 +769,8 @@ int main(int argc, char **argv)
 
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
+    std::optional<palvalidator::SettingsModeRequest> settingsRequest;
+    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg, permutationPolicyArg;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -774,11 +781,59 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies" ||
+            a == "--permutation-policy") {
+            if (i + 1 >= argc) {
+                std::cout << "Error: " << a << " needs a value." << std::endl;
+                usage();
+                return 1;
+            }
+            const std::string value(argv[++i]);
+            if (a == "--settings")
+                settingsRequest = palvalidator::SettingsModeRequest{value, std::nullopt, std::nullopt};
+            else if (a == "--target-multiple")
+                targetMultipleArg = value;
+            else if (a == "--permutation-policies")
+                policiesArg = value;
+            else if (a == "--permutation-policy")
+                permutationPolicyArg = value;
+            else
+                irFileArg = value;
+            continue;
+        }
+        if (a == "--policies") {
+            std::cout << "Error: --policies was renamed --permutation-policies (DESIGN.md 9.3)." << std::endl;
+            return 1;
+        }
+        if (a.rfind("--", 0) == 0) {
+            std::cout << "Error: unknown option " << a << "." << std::endl;
+            usage();
+            return 1;
+        }
         // first non-flag argument is treated as the configuration file
         if (configurationFileName.empty()) configurationFileName = a;
     }
 
-    if (configurationFileName.empty()) {
+    if (settingsRequest && !configurationFileName.empty()) {
+        std::cout << "Error: give either a configuration file (" << configurationFileName
+                  << ") or --settings (" << settingsRequest->settingsFile << "), not both." << std::endl;
+        return 1;
+    }
+    if (!settingsRequest && (targetMultipleArg || irFileArg)) {
+        std::cout << "Error: --target-multiple and --ir are used only with --settings." << std::endl;
+        return 1;
+    }
+    if (targetMultipleArg && *targetMultipleArg != "0.5" && *targetMultipleArg != "1.0" &&
+        *targetMultipleArg != "2.0") {
+        std::cout << "Error: --target-multiple must be 0.5, 1.0 or 2.0 (got " << *targetMultipleArg << ")." << std::endl;
+        return 1;
+    }
+    if (settingsRequest) {
+        settingsRequest->targetMultiple = targetMultipleArg;
+        settingsRequest->irFile = irFileArg;
+    }
+
+    if (configurationFileName.empty() && !settingsRequest) {
         usage();
         return 1;
     }
@@ -787,37 +842,90 @@ int main(int argc, char **argv)
     std::cout << "Initializing policy registry..." << std::endl;
     statistics::initializePolicyRegistry();
 
-    // Load policy configuration (optional)
+    // The permutation-test policy configuration: --permutation-policies,
+    // PALVALIDATOR_PERMUTATION_POLICIES, the working directory, the installed file, the copy next to
+    // the executable (DESIGN.md 9.3); built-in defaults if none. The old name policies.json is read
+    // with a warning until the end of step 11.
+    // A named but missing file, or a file found that does not load, is an error.
     palvalidator::PolicyConfiguration policyConfig;
-    std::string configPath = "policies.json";
-    if (!policyConfig.loadFromFile(configPath)) {
-        std::cout << "No policy configuration file found, using defaults." << std::endl;
-        policyConfig = palvalidator::PolicyConfiguration::createDefault();
+    // The policies offered, the configured default (it must be offered) and --permutation-policy,
+    // all checked before any prompt (DESIGN.md 8.13).
+    std::vector<std::string> policyMenu;
+    std::string defaultPolicy;
+    std::optional<std::string> commandLinePolicy;
+    try {
+        policyConfig = palvalidator::loadPolicyConfiguration(
+            policiesArg, mkc_palsetup::executableDirectory(argv[0]), std::cout);
+        policyMenu = statistics::PolicySelector::menuPolicies(palvalidator::PolicyRegistry::getAvailablePolicies(),
+                                                              &policyConfig);
+        defaultPolicy = statistics::PolicySelector::defaultPolicy(policyConfig, policyMenu);
+        if (permutationPolicyArg)
+            commandLinePolicy = statistics::PolicySelector::resolvePolicyName(*permutationPolicyArg, policyMenu);
+    }
+    catch (const std::exception& e) {
+        std::cout << "Error: " << e.what() << std::endl;
+        return 1;
     }
 
     // -- Configuration File Reading with existence check --
     // configurationFileName was populated from argv parsing above
     std::shared_ptr<ValidatorConfiguration<Num>> config;
 
-    // Check if configuration file exists before asking for other inputs
-    if (!std::filesystem::exists(configurationFileName)) {
-        std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
-        std::cout << "Please enter the correct configuration file path: ";
-        std::getline(std::cin, configurationFileName);
+    // Settings-file mode (DESIGN.md 9.2): the nine config fields come from the settings file.
+    std::optional<palvalidator::SettingsModeSetup> settingsSetup;
+    if (settingsRequest) {
+        try {
+            settingsSetup = palvalidator::readSettingsModeSetup(*settingsRequest);
+            std::cout << "Settings file: " << settingsSetup->settingsFile << std::endl;
+            std::cout << "Target multiple: " << settingsSetup->targetMultiple << " ("
+                      << settingsSetup->targetMultipleSource << ")" << std::endl;
+            std::cout << "IR file: " << settingsSetup->fields.irFilePath << " (" << settingsSetup->irFileSource
+                      << ")" << std::endl;
+            std::cout << "Data file: " << settingsSetup->fields.historicDataFilePath << " (FNV-1a 64 "
+                      << settingsSetup->dataContentHash << ", as recorded)" << std::endl;
+            for (const auto& warning : settingsSetup->warnings)
+                std::cout << "Warning: " << warning << std::endl;
+            config = palvalidator::loadSettingsModeConfiguration(*settingsSetup);
+            std::cout << "Targets and stops: every pattern has the settings file's values (long "
+                      << settingsSetup->longSide.target << " / " << settingsSetup->longSide.stop << ", short "
+                      << settingsSetup->shortSide.target << " / " << settingsSetup->shortSide.stop << ")"
+                      << std::endl;
+        }
+        catch (const palvalidator::SettingsModeError& e) {
+            std::cout << "Settings file error: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const SecurityAttributesFactoryException& e) {
+            std::cout << "SecurityAttributesFactoryException: Error reading configuration: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const ValidatorConfigurationException& e) {
+            std::cout << "ValidatorConfigurationException thrown when reading the settings file's configuration: "
+                      << e.what() << std::endl;
+            return 1;
+        }
     }
+    else {
+        // Check if configuration file exists before asking for other inputs
+        if (!std::filesystem::exists(configurationFileName)) {
+            std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
+            std::cout << "Please enter the correct configuration file path: ";
+            std::getline(std::cin, configurationFileName);
+        }
 
-    // Try to read the configuration file
-    ValidatorConfigurationFileReader reader(configurationFileName);
-    try {
-        config = reader.readConfigurationFile();
-    }
-    catch (const SecurityAttributesFactoryException& e) {
-        std::cout << "SecurityAttributesFactoryException: Error reading configuration file: " << e.what() << std::endl;
-        return 1;
-    }
-    catch (const ValidatorConfigurationException& e) {
-        std::cout << "ValidatorConfigurationException thrown when reading configuration file: " << e.what() << std::endl;
-        return 1;
+        // Try to read the configuration file
+        ValidatorConfigurationFileReader reader(configurationFileName);
+        try {
+            config = reader.readConfigurationFile();
+        }
+        catch (const SecurityAttributesFactoryException& e) {
+            std::cout << "SecurityAttributesFactoryException: Error reading configuration file: " << e.what() << std::endl;
+            return 1;
+        }
+        catch (const ValidatorConfigurationException& e) {
+            std::cout << "ValidatorConfigurationException thrown when reading configuration file: " << e.what() << std::endl;
+            return 1;
+        }
     }
 
     // -- Get parameters interactively --
@@ -876,13 +984,8 @@ int main(int argc, char **argv)
     unsigned int numBootstrapSamples;
     bool tradeLevelBootstrapping = true;
 
-    // Bundle of strategy-construction options. Declared at this scope so it
-    // remains visible in the configuration-summary block and the dispatch
-    // switch later in main(). The default-constructed value reproduces the
-    // legacy symmetric 8-bar holding period with same-day exits disabled,
-    // which is the appropriate behavior when the prompt branch below is
-    // skipped (permutation-only mode). The if-branch reassigns this when
-    // the user has been prompted for asymmetric values.
+    // Exit rules (same-day exits, max holding periods), asked below in every pipeline mode and
+    // used by every validation method, stage and report.
     palvalidator::utils::StrategyRunOptions strategyRunOptions;
 
     if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
@@ -906,67 +1009,28 @@ int main(int argc, char **argv)
             tradeLevelBootstrapping = true;
             std::cout << "Selected: Trade Level Bootstrapping (default)" << std::endl;
         }
-
-        // Ask for same-day exits setting
-        std::cout << "\nEnable same day exits?" << std::endl;
-        std::cout << "  1. No (default)" << std::endl;
-        std::cout << "  2. Yes" << std::endl;
-        std::cout << "Enter choice (1 or 2): ";
-        std::getline(std::cin, input);
-
-        const bool sameDayExitsInput = (input == "2");
-        if (sameDayExitsInput) {
-            std::cout << "Selected: Same day exits enabled" << std::endl;
-        } else {
-            std::cout << "Selected: Same day exits disabled (default)" << std::endl;
-        }
-
-        // Ask for asymmetric maximum holding periods
-        std::cout << "\nEnter max holding period for LONG positions in bars (default: 8, 0 = unlimited): ";
-        std::getline(std::cin, input);
-        const unsigned int maxHoldLongInput =
-            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
-
-        std::cout << "Enter max holding period for SHORT positions in bars (default: 8, 0 = unlimited): ";
-        std::getline(std::cin, input);
-        const unsigned int maxHoldShortInput =
-            input.empty() ? 8u : static_cast<unsigned int>(std::stoul(input));
-
-        // Reassign the outer-scope bundle with the user's choices. We construct
-        // a fresh instance and copy-assign rather than mutating in place,
-        // matching the immutable-by-design intent of StrategyRunOptions.
-        strategyRunOptions = palvalidator::utils::StrategyRunOptions(sameDayExitsInput,
-                                                                      maxHoldLongInput,
-                                                                      maxHoldShortInput);
-
-        if (strategyRunOptions.isHoldingPeriodSymmetric()) {
-            std::cout << "Max holding period: " << strategyRunOptions.getMaxHoldingPeriodLong()
-                      << " bars (symmetric)" << std::endl;
-        } else {
-            std::cout << "Max holding period: long=" << strategyRunOptions.getMaxHoldingPeriodLong()
-                      << " bars, short=" << strategyRunOptions.getMaxHoldingPeriodShort()
-                      << " bars (asymmetric)" << std::endl;
-        }
     }
     else {
         // Permutation-only mode: bootstrap parameters won't be used downstream.
-        // strategyRunOptions retains its default-constructed value (no same-day
-        // exits, symmetric 8-bar holding period), which is the legacy behavior
-        // and is what the legacy strategy-construction sites expect.
         numBootstrapSamples = 15000;
         tradeLevelBootstrapping = true;
     }
 
-    // Legacy scalar — extracted from the bundle once, after the if/else has
-    // populated strategyRunOptions. Threaded into the orchestrators that
-    // haven't been updated to take the bundle (Masters, Romano-Wolf,
-    // Benjamini-Hochberg) and into runValidationWorker.
-    const bool sameDayExits = strategyRunOptions.getSameDayExits();
+    // Exit rules, asked in every pipeline mode and in both modes: the permutation tests, the
+    // bootstrap stages and the reports all build their strategies with them. In settings mode the
+    // search's exit rules (the file's exits section) are shown for reference only; the validation
+    // exit rules are chosen here (DESIGN.md 9.2, decision 2, reversed).
+    const std::optional<mkc_palsetup::TradeExitSettings> searchExits =
+        settingsSetup ? settingsSetup->exits : std::nullopt;
+    strategyRunOptions = palvalidator::askExitRules(std::cin, std::cout, searchExits);
 
     // Set validation method based on pipeline mode
     ValidationMethod validationMethod;
     bool partitionByFamily = false;
-    std::string selectedPolicy = "BootStrappedLogProfitFactorPolicy"; // Default for bootstrap-only
+    // The permutation-test policy: --permutation-policy, else the prompt (permutation modes, when
+    // interactive_mode), else the configured default (DESIGN.md 8.13).
+    std::string selectedPolicy = commandLinePolicy ? *commandLinePolicy : defaultPolicy;
+    std::string selectedPolicySource = commandLinePolicy ? "--permutation-policy" : "configured default";
 
     if (pipelineMode == PipelineMode::BootstrapOnly) {
         // Bootstrap-only mode: no multiple testing correction applied
@@ -1033,20 +1097,16 @@ int main(int argc, char **argv)
             }
         }
 
-        // Interactive policy selection using the new system
-        std::cout << "\n=== Policy Selection ===" << std::endl;
-        auto availablePolicies = palvalidator::PolicyRegistry::getAvailablePolicies();
-        std::cout << "Available policies: " << availablePolicies.size() << std::endl;
-
-        if (policyConfig.getPolicySettings().interactiveMode) {
-            selectedPolicy = statistics::PolicySelector::selectPolicy(availablePolicies, &policyConfig);
+        if (commandLinePolicy) {
+            std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
+                      << " (--permutation-policy)" << std::endl;
+        } else if (policyConfig.getPolicySettings().interactiveMode) {
+            selectedPolicy = statistics::PolicySelector::selectPolicy(
+                palvalidator::PolicyRegistry::getAvailablePolicies(), &policyConfig);
+            selectedPolicySource = selectedPolicy == defaultPolicy ? "prompt, the configured default" : "prompt";
         } else {
-            // Use default policy from configuration
-            selectedPolicy = policyConfig.getDefaultPolicy();
-            if (selectedPolicy.empty() || !palvalidator::PolicyRegistry::isPolicyAvailable(selectedPolicy)) {
-                selectedPolicy = "BootStrappedLogProfitFactorPolicy"; // Fallback default
-            }
-            std::cout << "Using configured default policy: " << selectedPolicy << std::endl;
+            std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
+                      << " (configured default; interactive_mode is off)" << std::endl;
         }
 
         // Display selected policy information
@@ -1072,6 +1132,14 @@ int main(int argc, char **argv)
 
     // -- Summary --
     std::cout << "\n=== Configuration Summary ===" << std::endl;
+    if (settingsSetup) {
+        std::cout << "Settings File: " << settingsSetup->settingsFile << std::endl;
+        std::cout << "Target Multiple: " << settingsSetup->targetMultiple << " ("
+                  << settingsSetup->targetMultipleSource << ")" << std::endl;
+        std::cout << "IR File: " << settingsSetup->fields.irFilePath << " (" << settingsSetup->irFileSource
+                  << ")" << std::endl;
+        std::cout << "Data File Hash (FNV-1a 64): " << settingsSetup->dataContentHash << std::endl;
+    }
     std::cout << "Security Ticker: " << config->getSecurity()->getSymbol() << std::endl;
     std::cout << "In-Sample Range: " << config->getInsampleDateRange().getFirstDateTime()
               << " to " << config->getInsampleDateRange().getLastDateTime() << std::endl;
@@ -1080,7 +1148,8 @@ int main(int argc, char **argv)
         std::cout << "Monte Carlo Survivor Input File: " << params.survivorInputFile << std::endl;
     }
     std::cout << "Validation Method: " << getValidationMethodString(validationMethod) << std::endl;
-    std::cout << "Computation Policy: " << selectedPolicy << std::endl;
+    std::cout << "Computation Policy: " << statistics::PolicySelector::describe(selectedPolicy) << " ("
+              << selectedPolicySource << ")" << std::endl;
     if (validationMethod == ValidationMethod::Masters ||
         validationMethod == ValidationMethod::RomanoWolf ||
         validationMethod == ValidationMethod::BenjaminiHochberg) {
@@ -1115,6 +1184,13 @@ int main(int argc, char **argv)
               << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << std::endl;
     std::cout << "Max Holding Period (Short): "
               << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << std::endl;
+    // In settings mode, the exit rules the search used, for reference.
+    if (searchExits)
+        std::cout << "Search Exit Rules (settings file): "
+                  << palvalidator::utils::StrategyRunOptions(searchExits->sameDayExits,
+                                                             searchExits->maxHoldingBarsLong,
+                                                             searchExits->maxHoldingBarsShort).describeExitRules()
+                  << std::endl;
     std::cout << "Risk-Free Rate: " << (g_riskParameters.riskFreeRate * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "Risk Premium: " << (g_riskParameters.riskPremium * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
     std::cout << "=============================" << std::endl;
@@ -1128,13 +1204,13 @@ int main(int argc, char **argv)
         switch (validationMethod)
         {
             case ValidationMethod::Masters:
-                runValidationForMasters(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+                runValidationForMasters(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, strategyRunOptions);
                 break;
             case ValidationMethod::RomanoWolf:
-                runValidationForRomanoWolf(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+                runValidationForRomanoWolf(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, strategyRunOptions);
                 break;
             case ValidationMethod::BenjaminiHochberg:
-                runValidationForBenjaminiHochberg(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, sameDayExits);
+                runValidationForBenjaminiHochberg(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, strategyRunOptions);
                 break;
             case ValidationMethod::Unadjusted:
                 runValidationForUnadjusted(config, params, selectedPolicy, numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, strategyRunOptions);

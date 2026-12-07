@@ -1742,8 +1742,11 @@ decimal<Prec, RoundPolicy> decimal_cast(const char (&arg)[N]) {
     /// '.' is locale-dependent decimal point character
     /// bbbb is stream of digits before decimal point
     /// aaaa is stream of digits after decimal point
+    namespace details {
+    /// Writes the digits of arg to output. Changes output's fill and adjustment, so it is only
+    /// used on a private stream (see toStream).
     template<class decimal_type, typename StreamType>
-    void toStream(const decimal_type &arg, const basic_decimal_format &format, StreamType &output, bool formatFromStream = false) {
+    void toStreamDigits(const decimal_type &arg, const basic_decimal_format &format, StreamType &output, bool formatFromStream) {
         using namespace std;
 
         int64 before, after;
@@ -1782,6 +1785,19 @@ decimal<Prec, RoundPolicy> decimal_cast(const char (&arg)[N]) {
                    << after;
             output.imbue(oldloc);
         }
+    }
+    } // namespace details
+
+    /// Writes arg as one formatted item: the caller's width, fill and adjustment apply to the
+    /// whole number, and the stream's fill and adjustment are left as they were. (Writing the
+    /// digits straight to the caller's stream used to leave it filling with '0', right-adjusted,
+    /// and applied a pending width to the integer part only.)
+    template<class decimal_type, typename StreamType>
+    void toStream(const decimal_type &arg, const basic_decimal_format &format, StreamType &output, bool formatFromStream = false) {
+        std::basic_ostringstream<typename StreamType::char_type, typename StreamType::traits_type> digits;
+        digits.imbue(output.getloc());
+        details::toStreamDigits(arg, format, digits, formatFromStream);
+        output << digits.str();
     }
 
     template<class decimal_type, typename StreamType>

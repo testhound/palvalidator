@@ -1,0 +1,31 @@
+In-sample% = 65%
+Out-of-sample% = 35%
+Reserved% = 0%
+
+=== Date Ranges ===
+In-sample: 20000110 to 20170215
+Out-of-sample: 20170216 to 20260506
+
+=== Long Position Statistics ===
+Long Profitability = 72.04542098%
+Long Profit Target = 1.08202000
+Long Stop = 1.39430800
+Long Pos Median = 0.51416600
+Long Pos Qn = 0.46350991
+Long Pos Skew = 0.33138993
+Long Neg Median = -0.55874800
+Long Neg Skew = -0.32573812
+Long Pos Count = 2276
+Long Neg Count = 2003
+
+=== Short Position Statistics ===
+Short Profitability = 66.91972159%
+Short Profit Target = 1.19742900
+Short Stop = 1.21116900
+Short Neg Median = -0.55874800
+Short Neg Qn = 0.51261620
+Short Neg Skew = -0.32573812
+Short Pos Median = 0.51416600
+Short Pos Skew = 0.33138993
+Short Neg Count = 2003
+Short Pos Count = 2276
