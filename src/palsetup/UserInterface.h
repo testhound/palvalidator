@@ -54,7 +54,6 @@ public:
 
 private:
     // Helper methods for building configuration
-    std::string extractDefaultTicker(const std::string& filename);
     std::string getTickerSymbol(const std::string& defaultTicker);
     std::pair<std::string, mkc_timeseries::TimeFrame::Duration> getTimeFrameInput();
     int getIntradayMinutes();

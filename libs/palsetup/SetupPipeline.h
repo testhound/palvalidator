@@ -84,8 +84,9 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
                                          const TradeExitSettings* exits = nullptr,
                                          const std::optional<std::filesystem::path>& irFile = std::nullopt);
 
-/// The conventional ticker for a data file: the leading letters of its name, upper-cased
-/// (QQQ_daily.txt -> QQQ). Callers use it as the default symbol.
+/// The conventional ticker for a data file: the letters at the start of its name, without the
+/// extension (QQQ_daily.txt -> QQQ, SSO.txt -> SSO); the whole name if it starts with no letter.
+/// Callers use it as the default symbol.
 std::string defaultTickerForFile(const std::string& fileName);
 
 /// The tick SecurityAttributes gives the symbol, if it knows it.

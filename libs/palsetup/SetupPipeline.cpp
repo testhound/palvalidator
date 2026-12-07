@@ -126,7 +126,6 @@ ValidationOutputs writeValidationOutputs(const PreparedSetup& setup, const Combi
 
 std::string defaultTickerForFile(const std::string& fileName)
 {
-    // Same rule as palsetup's UserInterface::extractDefaultTicker.
     const std::string baseName = std::filesystem::path(fileName).stem().string();
     std::string ticker;
     for (char c : baseName) {

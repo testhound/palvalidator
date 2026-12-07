@@ -6,6 +6,7 @@
 #include "TimeSeriesProcessor.h"
 #include "BidAskAnalyzer.h"
 #include "SecurityAttributesFactory.h"
+#include "SetupPipeline.h"
 #include <iostream>
 #include <tuple>
 #include <filesystem>
@@ -223,7 +224,7 @@ SetupConfiguration UserInterface::parseCommandLineArgs(int argc, char** argv) {
     int fileType = std::stoi(positionalArgs_[1]);
     
     // Extract default ticker symbol from filename
-    std::string defaultTicker = extractDefaultTicker(historicDataFileName);
+    std::string defaultTicker = defaultTickerForFile(historicDataFileName);
     
     // Look up security tick from SecurityAttributesFactory
     Num securityTick(mkc_timeseries::DecimalConstants<Num>::EquityTick);
@@ -368,25 +369,6 @@ void UserInterface::displaySetupSummary(const SetupConfiguration& config,
 
     std::cout << "Holding Period: " << config.getHoldingPeriod() << std::endl;
     std::cout << "=========================" << std::endl;
-}
-
-std::string UserInterface::extractDefaultTicker(const std::string& filename) {
-    fs::path filePath(filename);
-    std::string baseName = filePath.stem().string(); // Gets filename without extension
-    
-    // Extract only alphabetic characters from the beginning until first non-alphabetic character
-    std::string ticker;
-    for (char c : baseName) {
-        if (std::isalpha(c)) {
-            ticker += c;
-        } else {
-            // Stop at first non-alphabetic character
-            break;
-        }
-    }
-    
-    // If we found alphabetic characters, return them; otherwise return the whole base name
-    return ticker.empty() ? baseName : ticker;
 }
 
 std::string UserInterface::getTickerSymbol(const std::string& defaultTicker) {
