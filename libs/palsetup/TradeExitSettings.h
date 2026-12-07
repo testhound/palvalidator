@@ -1,16 +1,21 @@
 #pragma once
 
 // The "exits" section of the settings file (DESIGN.md 8.6, 9.1): how trades exit, beyond their
-// target and stop. The search (palsearch) writes the values it used; palvalidator is to read the
-// same section (step 9f), so the two cannot disagree. The values are palvalidator's "same day
-// exits" and "max holding period" answers (StrategyOptions):
+// target and stop. The search (palsearch --setup) writes the exit rules it searched with (by
+// default PAL's: same-day exits, no holding limit). palvalidator --settings reads the section only
+// to show it for reference: it asks for the validation exit rules itself, so validation may use
+// different rules from the search (ExitRulesPrompt.h; DESIGN.md 9.2, decision 2 reversed). The
+// fields mean the same as palvalidator's "same day exits" and "max holding period" answers
+// (StrategyOptions):
 //
 //   "exits": {
-//     "sameDayExits": false,        stop and target active on the entry bar
-//     "maxHoldingBarsLong": 8,      a long still open this many bars after its entry bar exits at
+//     "sameDayExits": true,         stop and target active on the entry bar
+//     "maxHoldingBarsLong": 0,      a long still open this many bars after its entry bar exits at
 //                                   the next open; 0 = no limit
-//     "maxHoldingBarsShort": 8      the same for shorts
+//     "maxHoldingBarsShort": 0      the same for shorts
 //   }
+//
+// The struct's defaults (no, 8, 8) are palvalidator's, as in ExitRules.h.
 //
 // The names differ on purpose from the settings file's "holdingPeriod", which is palsetup's ROC
 // period for the target/stop bootstrap, not a time limit on trades.
