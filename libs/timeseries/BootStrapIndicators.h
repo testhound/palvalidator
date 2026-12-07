@@ -195,7 +195,7 @@ namespace mkc_timeseries
     std::optional<BootstrappedWidthBounds<Decimal>>
     ComputeBootstrappedWidths(const std::vector<Decimal>& rocVec,
                               std::size_t minBlockLength = 1,
-                              std::optional<std::uint64_t> seed = std::nullopt,
+                              const std::optional<std::uint64_t>& seed = std::nullopt,
                               std::ostream* diag = nullptr)
     {
       // -----------------------------------------------------------------------
@@ -422,7 +422,7 @@ namespace mkc_timeseries
     BootstrappedWidthBounds<Decimal>
     computeWidthsForSeries(const OHLCTimeSeries<Decimal>& series,
                            uint32_t period,
-                           std::optional<std::uint64_t> seed,
+                           const std::optional<std::uint64_t>& seed,
                            std::ostream* diag,
                            const char* caller)
     {
@@ -472,7 +472,7 @@ namespace mkc_timeseries
   BootStrappedStopAndTarget<Decimal>
   ComputeBootStrappedLongStopAndTargetDetailed(const OHLCTimeSeries<Decimal>& series,
                                                uint32_t period,
-                                               std::optional<std::uint64_t> seed = std::nullopt,
+                                               const std::optional<std::uint64_t>& seed = std::nullopt,
                                                std::ostream* diag = nullptr)
   {
     const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
@@ -494,7 +494,7 @@ namespace mkc_timeseries
   BootStrappedStopAndTarget<Decimal>
   ComputeBootStrappedShortStopAndTargetDetailed(const OHLCTimeSeries<Decimal>& series,
                                                 uint32_t period,
-                                                std::optional<std::uint64_t> seed = std::nullopt,
+                                                const std::optional<std::uint64_t>& seed = std::nullopt,
                                                 std::ostream* diag = nullptr)
   {
     const auto bounds = detail::computeWidthsForSeries(series, period, seed, diag,
@@ -549,7 +549,7 @@ namespace mkc_timeseries
   std::pair<Decimal, Decimal>
   ComputeBootStrappedLongStopAndTarget(const OHLCTimeSeries<Decimal>& series,
                                        uint32_t period,
-                                       std::optional<std::uint64_t> seed = std::nullopt,
+                                       const std::optional<std::uint64_t>& seed = std::nullopt,
                                        std::ostream* diag = nullptr)
   {
     const auto r = ComputeBootStrappedLongStopAndTargetDetailed(series, period, seed, diag);
@@ -580,7 +580,7 @@ namespace mkc_timeseries
   std::pair<Decimal, Decimal>
   ComputeBootStrappedShortStopAndTarget(const OHLCTimeSeries<Decimal>& series,
                                         uint32_t period,
-                                        std::optional<std::uint64_t> seed = std::nullopt,
+                                        const std::optional<std::uint64_t>& seed = std::nullopt,
                                         std::ostream* diag = nullptr)
   {
     const auto r = ComputeBootStrappedShortStopAndTargetDetailed(series, period, seed, diag);
