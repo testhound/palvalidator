@@ -113,6 +113,13 @@ printf '1\n\n\n\n\n2\n\n\n4\n\n\n\n' | PalValidator --settings ../QQQ_settings.j
 Count the lines of a piped run against the question table above: the questions depend on the
 answers.
 
+**Prices.** The data file is read with its prices exactly as given, never rounded, as palsetup and
+palsearch read it (DESIGN.md §5.11); only order prices (targets, stops) are rounded to the
+security's tick, by the backtester's broker. A bar whose OHLC order is broken by less than a
+hundredth of the tick (adjustment residue in some WealthData files, e.g. EWZ) has its high and
+low widened; the `[Prices]` line gives the count. A larger violation is a data error. The symbol
+must be in SecurityAttributes, which give the tick and the volume units.
+
 ## Validation methods
 
 All four run the same permutation test per pattern; they differ in how they correct for testing

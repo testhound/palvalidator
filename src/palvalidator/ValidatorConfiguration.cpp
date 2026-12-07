@@ -12,6 +12,7 @@
 #include "PalParseDriver.h"
 #include "TimeFrameUtility.h"
 #include "TimeSeriesEntry.h"
+#include "CsvReaderFactory.h"
 #include "TimeSeriesCsvReader.h"
 #include "RoundingPolicies.h"
 #include "SecurityAttributes.h"
@@ -90,19 +91,15 @@ namespace mkc_timeseries
         "Historic data file format " + dataFileFormatStr + " not recognized");
     }
 
-    /// Symbol-aware historic-data load for the validator.
+    /// Historic-data load for the validator: prices exactly as given, never rounded, as palsetup
+    /// and palsearch load them (DESIGN.md 5.11). Only order prices are rounded to the tick, by the
+    /// backtester's broker. A bar whose OHLC order is broken by less than a hundredth of the
+    /// security's tick (adjustment residue) has its high and low widened; a larger violation is
+    /// a data error, reported as before.
     ///
-    /// Looks up SecurityAttributes for the ticker, selects the appropriate
-    /// rounding policy by asset class, constructs the format-specific
-    /// reader, runs readFile(), and returns the loaded OHLC series.
-    ///
-    /// Policy selection mirrors CsvReaderFactory::loadOhlcTimeSeriesForSymbol:
-    ///   - isEquitySecurity() == true  -> SplitAdjustedEquityRounding
-    ///   - isEquitySecurity() == false -> FuturesRounding
-    ///
-    /// There is no NoRounding fallback: the validator requires a registered
-    /// instrument, and getSecurityAttributes throws SecurityAttributesFactoryException
-    /// when the ticker is unknown. That exception propagates unchanged.
+    /// The security must be registered: getSecurityAttributes throws
+    /// SecurityAttributesFactoryException for an unknown ticker, and that exception propagates
+    /// unchanged. Its attributes give the tick (for the repair) and the volume units.
     std::shared_ptr<OHLCTimeSeries<Decimal>>
     loadHistoricDataFile(const std::string& tickerSymbol,
                          const std::string& historicDataFilePath,
@@ -110,30 +107,16 @@ namespace mkc_timeseries
                          TimeFrame::Duration timeFrame)
     {
       auto attrs = getSecurityAttributes<Decimal>(tickerSymbol);
+      const Decimal tolerance = ohlcRepairTolerance(attrs->getTick());
 
-      if (attrs->isEquitySecurity())
-      {
-        std::cout << "[Rounding] Using SplitAdjustedEquityRounding for symbol '"
-                  << tickerSymbol << "' (equity, tick from SecurityAttributes: "
-                  << attrs->getTick() << ")" << std::endl;
-
-        auto reader = createValidatorReader<SplitAdjustedEquityRounding>(
-          historicDataFilePath, dataFileFormatStr, timeFrame,
-          attrs->getVolumeUnits(), attrs->getTick(),
-          SplitAdjustedEquityRounding<Decimal>(attrs));
-        reader->readFile();
-        return reader->getTimeSeries();
-      }
-
-      std::cout << "[Rounding] Using FuturesRounding for symbol '"
-                << tickerSymbol << "' (non-equity, tick from SecurityAttributes: "
-                << attrs->getTick() << ")" << std::endl;
-
-      auto reader = createValidatorReader<FuturesRounding>(
+      auto reader = createValidatorReader<NoRounding>(
         historicDataFilePath, dataFileFormatStr, timeFrame,
-        attrs->getVolumeUnits(), attrs->getTick(),
-        FuturesRounding<Decimal>(attrs));
+        attrs->getVolumeUnits(), attrs->getTick(), NoRounding<Decimal>{});
+      reader->setOhlcRepairTolerance(tolerance);
       reader->readFile();
+      std::cout << "[Prices] as given (not rounded) for symbol '" << tickerSymbol
+                << "'; bars with OHLC order broken by less than " << tolerance
+                << " repaired: " << reader->getRepairedBarCount() << std::endl;
       return reader->getTimeSeries();
     }
 
