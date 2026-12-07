@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 #
-# palsearch_helper.sh - run palsearch --setup twice on one data file, once with
-# same-day exits disabled and once enabled, into two separate output directories:
+# palsearch_helper.sh - run palsearch --setup on one data file, with PAL's search
+# exit rules (palsearch's defaults), into one output directory:
 #
-#     <SYMBOL>_Validation_SameDay_False/
-#     <SYMBOL>_Validation_SameDay_True/
+#     <SYMBOL>_Validation/
 #
 # Usage:
 #     palsearch_helper.sh [--force] DATA_FILE [-- extra palsearch options...]
 #
 # The script asks for the symbol, the data format, the in-sample end date and the
-# out-of-sample end date. Anything after "--" is passed unchanged to both palsearch
-# runs (for example: -- --min-trades 20 --window 500).
+# out-of-sample end date. Anything after "--" is passed unchanged to palsearch
+# (for example: -- --min-trades 20 --window 500).
 #
-#   --force   replace existing output directories instead of stopping
+# The validation exit rules are chosen when PalValidator runs, which asks for them.
+#
+#   --force   replace an existing output directory instead of stopping
 #
 # Environment:
 #   PALSEARCH   the palsearch executable to run (default: palsearch on PATH)
@@ -103,7 +104,7 @@ while :; do
     fi
 done
 
-# ---------------------------------------------------------------- commands
+# ---------------------------------------------------------------- command
 split_opts=(--is-end "$is_end")
 if [[ -n "$oos_end" ]]; then
     split_opts+=(--oos-end "$oos_end")
@@ -111,61 +112,52 @@ else
     split_opts+=(--reserve 0)
 fi
 
-declare -A outdir
-outdir[no]="${symbol}_Validation_SameDay_False"
-outdir[yes]="${symbol}_Validation_SameDay_True"
+outdir="${symbol}_Validation"
 
-build_cmd() {   # build_cmd yes|no -> sets the array CMD
-    CMD=("$PALSEARCH_BIN" --setup --data "$data_file" --format "$format" --symbol "$symbol"
-         "${split_opts[@]}" --same-day-exits "$1" --output-dir "${outdir[$1]}"
-         ${extra[@]+"${extra[@]}"})
-}
+# No --same-day-exits or --max-hold: palsearch searches with PAL's exit rules by default.
+CMD=("$PALSEARCH_BIN" --setup --data "$data_file" --format "$format" --symbol "$symbol"
+     "${split_opts[@]}" --output-dir "$outdir"
+     ${extra[@]+"${extra[@]}"})
 
-for v in no yes; do
-    d="${outdir[$v]}"
-    if [[ -e "$d" ]]; then
-        if (( force )); then
-            echo "Replacing existing directory $d (--force)."
-        else
-            die "$d already exists; remove it, run elsewhere, or use --force"
-        fi
+if [[ -e "$outdir" ]]; then
+    if (( force )); then
+        echo "Replacing existing directory $outdir (--force)."
+    else
+        die "$outdir already exists; remove it, run elsewhere, or use --force"
     fi
-done
+fi
 
 echo
-echo "The two palsearch runs:"
-for v in no yes; do
-    build_cmd "$v"
-    printf '  '; printf '%q ' "${CMD[@]}"; echo
-done
+echo "The palsearch run:"
+printf '  '; printf '%q ' "${CMD[@]}"; echo
 echo
-read -r -p "Run them? [Y/n]: " go
+read -r -p "Run it? [Y/n]: " go
 [[ -z "$go" || "$go" =~ ^[Yy] ]] || { echo "Cancelled."; exit 0; }
 
 # ---------------------------------------------------------------- run
-for v in no yes; do
-    d="${outdir[$v]}"
-    (( force )) && rm -rf -- "$d"
-    build_cmd "$v"
-    echo
-    echo "=== same-day exits: $v -> $d ==="
-    if ! "${CMD[@]}"; then
-        die "palsearch failed for same-day exits '$v'; see the messages above"
-    fi
-done
+(( force )) && rm -rf -- "$outdir"
+echo
+echo "=== palsearch -> $outdir ==="
+if ! "${CMD[@]}"; then
+    die "palsearch failed; see the messages above"
+fi
 
 # ---------------------------------------------------------------- next steps
 echo
-echo "Done. To validate each run (settings mode reads its exit rules from the file):"
-for v in no yes; do
-    d="${outdir[$v]}"
-    settings=$(find "$d" -name "${symbol}_settings.json" -print -quit 2>/dev/null || true)
-    ir=$(find "$d" -name "${symbol}_IR.txt" -print -quit 2>/dev/null || true)
-    if [[ -n "$settings" && -n "$ir" ]]; then
-        # palvalidator runs in the directory holding the patterns (the target multiple's
-        # Risk_Reward_* directory), one level below the settings file.
-        echo "  cd $(printf '%q' "$(dirname "$ir")") && palvalidator --settings ../$(basename "$settings")"
-    else
-        echo "  ($d: settings or pattern file not found; see its search summary)"
-    fi
-done
+settings=$(find "$outdir" -name "${symbol}_settings.json" -print -quit 2>/dev/null || true)
+ir=$(find "$outdir" -name "${symbol}_IR.txt" -print -quit 2>/dev/null || true)
+if [[ -n "$settings" && -n "$ir" ]]; then
+    # PalValidator runs in the directory holding the patterns (the target multiple's
+    # Risk_Reward_* directory), one level below the settings file.
+    echo "Done. To validate, run:"
+    echo
+    echo "  cd $(printf '%q' "$(dirname "$ir")") && PalValidator --settings ../$(basename "$settings")"
+    echo
+    echo "PalValidator asks for the validation exit rules (and shows the search's, PAL's, for"
+    echo "reference). Run it twice, answering same-day exits \"no\" the first time and \"yes\" the"
+    echo "second: the results go to separate directories, <Method>_SameDayExit_False/ and"
+    echo "<Method>_SameDayExit_True/, so the second run does not overwrite the first."
+else
+    echo "Done, but the settings or pattern file was not found under $outdir; see the search summary"
+    echo "(${outdir}/${symbol}_search_summary.txt)."
+fi
