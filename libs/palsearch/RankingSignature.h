@@ -29,6 +29,27 @@ namespace mkc_palsearch
     std::vector<std::uint32_t> bars;   ///< formation bars, ascending
   };
 
+  /**
+   * @brief Every pattern one template produces on the data, with the bars it formed on, found in
+   *        one pass over the bars.
+   *
+   * This is the idea that makes the search fast. Take a template with k points. On each bar, sort
+   * the k prices from highest to lowest: the order (the *ranking*) is the one chain
+   * P1 > P2 > ... > Pk that holds on that bar. So instead of testing each of the k! possible
+   * patterns on every bar, the search computes each bar's ranking once and groups the bars by
+   * ranking. Each group is a pattern that occurred, with every bar on which it held (its
+   * *formation bars*); orderings that never occurred cost nothing.
+   *
+   * Example, template {C0, C1, C2}: on a bar where C1 = 101, C0 = 100 and C2 = 99 the ranking is
+   * (C1, C0, C2), the pattern C1 > C0 > C2.
+   *
+   * Skipped bars: those before the template's largest offset (not enough history), and those on
+   * which two of the k prices are equal (no strict ordering holds there).
+   *
+   * The groups are undelayed (the template's own offsets); the engine tries each at delays
+   * 0 .. maxDelay. Built by PatternSearchEngine, one per template inside that template's task.
+   * Keeps a reference to the template.
+   */
   class RankingSignatures
   {
   public:

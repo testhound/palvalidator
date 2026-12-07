@@ -34,6 +34,23 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief Rounds a trade's target and stop to prices the market could trade, exactly as the
+   *        backtester does.
+   *
+   * PAL computes target = entry * (1 + T/100) and treats it as an exact price. A real order, and
+   * palvalidator's backtester, uses the security's tick grid: cents today, 1/16 or 1/8 of a dollar
+   * for older equity data. Rounding moves a level by up to half a tick, which is enough to turn a
+   * trade PAL counts as a win into a loss (ExitPriceRoundingTest has a DIA example). With this
+   * class the search's trade outcomes equal the backtester's.
+   *
+   * It implements no rounding rule itself: it calls the backtester's own code (ProfitTarget and
+   * StopLoss, and computeExecutionTick with BacktesterStrategy's BrokerTickRules), so a change to
+   * the broker carries over to the search.
+   *
+   * Constructed from a symbol known to SecurityAttributesFactory
+   * (SearchConfiguration::exitTickSymbol); used only by OutcomeTable.
+   */
   class ExitPriceRounding
   {
   public:

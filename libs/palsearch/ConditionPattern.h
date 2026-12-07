@@ -19,6 +19,18 @@ class PriceActionLabPattern;
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief A pattern evaluated condition by condition: a test and verification aid, not part of
+   *        the search.
+   *
+   * The search never evaluates conditions bar by bar; it works from ranking groups. This class
+   * does it the direct way, so patterns from PAL's own exports (read with fromAst()) can be run
+   * through the search's simulator and compared with what PAL printed (acceptance tests 2 and 3),
+   * and so tests can cross-check the ranking groups. formationBars() gives what
+   * PalTradeSimulator takes.
+   *
+   * It is the only class that reads the priceactionlab AST. The search core must not depend on it.
+   */
   class ConditionPattern
   {
   public:

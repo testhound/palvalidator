@@ -19,7 +19,15 @@
 
 namespace mkc_palsearch
 {
-  /// The base target/stop and minimum profitability of one side.
+  /**
+   * @brief What one side (long or short) trades with: its target and stop in percent of the entry
+   *        price, and the win % a pattern needs (the profitability threshold, AcceptanceFilter).
+   *
+   * The search does not compute these. In production palsetup bootstraps the target and stop
+   * from the in-sample returns and computes the threshold (libs/palsetup), and `palsearch --setup`
+   * fills them in; in tests they are set directly. Target and stop are percentages: 1.08 means
+   * 1.08%.
+   */
   struct SideParameters
   {
     num::DefaultNumber targetPercent;   ///< profit target, percent of entry (printed exactly)
@@ -27,6 +35,19 @@ namespace mkc_palsearch
     double minProfitabilityPercent = 0; ///< palsetup: 100 * Pf / (Pf + T/S)
   };
 
+  /**
+   * @brief All the settings of one search; PatternSearchEngine takes a copy.
+   *
+   * A side is searched if it has SideParameters. The other fields have defaults:
+   * - candidateWindowBars, maxDelay, minTrades, maxConsecutiveLosers, minProfitFactor and
+   *   searchModes are PAL's search settings;
+   * - delayBlockingRule, exitTickSymbol and the exit rules decide how trades are simulated. Their
+   *   defaults are palvalidator's (SignalBar, no same-day exits, 8 bars) except exitTickSymbol,
+   *   which is unset (PAL's unrounded prices). The palsearch command sets exitTickSymbol and
+   *   PAL's exit rules; usePalTradingRules() sets everything as PAL trades, for comparisons with
+   *   PAL's exports.
+   * - sourceFile is only copied into each pattern's "File:" field and must not be empty.
+   */
   struct SearchConfiguration
   {
     /// The export's "File:" field: the in-sample data file name.

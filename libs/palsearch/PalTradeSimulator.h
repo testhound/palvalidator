@@ -27,7 +27,15 @@
 
 namespace mkc_palsearch
 {
-  /// Trade statistics as PAL reports them, plus the time exits (maximum holding period).
+  /**
+   * @brief A pattern's in-sample results at one delay: PAL's statistics plus the time exits.
+   *
+   * PAL reports three numbers per pattern: Trades (the resolved trades), the win % of the traded
+   * side (PL for a long pattern, PS for a short one; see PalPercent.h) and CL (the longest run of
+   * consecutive losing trades). `trades`, `wins` and `maxConsecutiveLosses` give them. The
+   * time-exit fields are non-zero only with a maximum holding period; nominalWinPercent() and
+   * profitFactor() then count each time exit by what it actually returned.
+   */
   struct TradeStatistics
   {
     std::uint32_t trades = 0;               ///< counted (resolved) trades
@@ -88,6 +96,23 @@ namespace mkc_palsearch
     }
   };
 
+  /**
+   * @brief Plays out one pattern's trades over the history, one position at a time.
+   *
+   * Input: the bars on which the pattern formed (a RankingGroup's bars), its delay, and the
+   * OutcomeTable of its side. The simulator walks the signals in time order. A signal is skipped
+   * while the previous trade is still open (DelayBlockingRule says what that means for a delayed
+   * pattern); otherwise the trade's outcome is read from the table. The result is a
+   * TradeStatistics.
+   *
+   * About delay: PAL can shift a pattern into the past. A pattern with delay d has every offset
+   * increased by d ("CLOSE OF 3 BARS AGO" instead of "CLOSE OF 0 BARS AGO"), so it fires on bar
+   * t = f + d when its undelayed ordering formed on bar f, and its trade enters at Open[t+1]. Each
+   * delay is a different pattern with different statistics: the engine simulates delays
+   * 0 .. maxDelay and the DelayPolicy picks one.
+   *
+   * Stateless: call the static simulate().
+   */
   class PalTradeSimulator
   {
   public:

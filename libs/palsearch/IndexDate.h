@@ -20,6 +20,14 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief A pattern's Index Date: the date (and time, for intraday data) of the last bar on which
+   *        the pattern formed.
+   *
+   * PAL shows it so the user can see that a pattern is recent; the candidate window makes sure it
+   * is. Create one with fromDate() or fromTimestamp() from a bar, or fromValue() from the integer
+   * the AST stores; toString() gives the export's text.
+   */
   class IndexDate
   {
   public:

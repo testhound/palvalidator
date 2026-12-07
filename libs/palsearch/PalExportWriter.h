@@ -31,6 +31,14 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief Writes patterns as PAL's "Code For Selected Patterns" export, the text file palvalidator
+   *        reads (<SYM>_IR.txt).
+   *
+   * The format is in the file comment above. Every value is printed through PalExportFormat.h, the
+   * conventions AstBuilder uses too. The patterns are written in the order given; sort them with
+   * palExportOrder() first (PatternSearchEngine already does). All functions are static.
+   */
   class PalExportWriter
   {
   public:

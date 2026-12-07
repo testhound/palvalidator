@@ -31,6 +31,18 @@ namespace mkc_palsearch
   /// palsearch command defaults to 0, as PAL).
   constexpr std::uint32_t kDefaultMaxHoldingPeriod = 8;
 
+  /**
+   * @brief The two exit settings besides the target and stop.
+   *
+   * - sameDayExits: may the stop or target fill on the entry bar itself? PAL: yes.
+   *   palvalidator's default and the generated WealthLab code: no.
+   * - maxHoldingPeriod: a trade still open after N bars exits at the next open; 0 = never.
+   *   PAL: 0. palvalidator's default: 8.
+   *
+   * A pattern's statistics depend on these, so the search and the backtest that validates its
+   * patterns agree only if they use the same rules (acceptance test 10). The defaults here are
+   * palvalidator's; pal() gives PAL's, which is also the palsearch command's default.
+   */
   struct ExitRules
   {
     /// Stop and target active on the entry bar.

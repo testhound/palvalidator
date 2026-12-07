@@ -25,6 +25,8 @@
 
 namespace mkc_palsearch
 {
+  /// When a delayed pattern's next signal may be taken after its previous trade exits; see the
+  /// comment at the top of this file.
   enum class DelayBlockingRule
   {
     SignalBar,

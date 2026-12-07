@@ -24,6 +24,21 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief The price data a search runs on: one market's bars as four contiguous arrays of
+   *        doubles (Open, High, Low, Close) plus their timestamps.
+   *
+   * Bars are numbered 0 .. size()-1 in time order, and every other class of the search refers to a
+   * bar by that number ("bar t"). The search reads prices millions of times, so they are kept as
+   * plain arrays rather than the project's time-series objects.
+   *
+   * In a search it holds the in-sample period only: the patterns are found on it, and the
+   * out-of-sample period is left for validation. Build it with fromTimeSeries() (or take a period
+   * of a larger matrix with between()).
+   *
+   * Immutable; it can be shared between threads. PatternSearchEngine keeps a reference to it, so it
+   * must outlive the engine.
+   */
   class PriceMatrix
   {
   public:

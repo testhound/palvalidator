@@ -29,7 +29,14 @@ namespace mkc_palsearch
   /// Number of PriceField values.
   constexpr std::size_t kNumPriceFields = 4;
 
-  /// A price point: one field of the bar `offset` bars before the evaluation bar (0 = that bar).
+  /**
+   * @brief One price in a pattern: a field of a bar, counted back from the bar being evaluated.
+   *
+   * PAL patterns compare the prices of recent bars, written like "CLOSE OF 3 BARS AGO". That price
+   * is PricePoint{PriceField::Close, 3}. Offset 0 is the bar the pattern is evaluated on, the
+   * signal bar: its close is the last price known before the trade enters at the next bar's open.
+   * On bar t the point's price is `PriceMatrix::value(field, t - offset)`.
+   */
   struct PricePoint
   {
     PriceField field;
@@ -46,7 +53,14 @@ namespace mkc_palsearch
     }
   };
 
-  /// The condition `lhs > rhs` (strict), as used in PAL patterns.
+  /**
+   * @brief One condition of a pattern: `lhs > rhs`, strictly.
+   *
+   * "CLOSE OF 3 BARS AGO > CLOSE OF 4 BARS AGO" is {{Close, 3}, {Close, 4}}. A PAL pattern is the
+   * AND of its conditions. The patterns this search produces are always *chains*, in which each
+   * condition's rhs is the next condition's lhs (P1 > P2, P2 > P3, ...), so a pattern is a strict
+   * ordering of its price points. Equal prices never satisfy a condition.
+   */
   struct GreaterThanCondition
   {
     PricePoint lhs;

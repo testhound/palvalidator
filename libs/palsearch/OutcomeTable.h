@@ -60,6 +60,29 @@ namespace mkc_palsearch
     Time = 2     ///< maximum holding period reached: exit at the next open
   };
 
+  /**
+   * @brief The outcome of a trade signalled on each bar, for one side, target and stop: computed
+   *        once, then looked up by every pattern.
+   *
+   * Every pattern of a side trades with the same entry, target and stop rules, so a trade's
+   * outcome depends only on the bar it is signalled on, not on the pattern that signalled it.
+   * Instead of simulating each pattern's trades price by price, the search builds this table once
+   * per side (one entry per bar), and simulating a candidate becomes a series of O(1) lookups.
+   * With hundreds of thousands of candidates, each at six delays, this is where most of the
+   * search's speed comes from.
+   *
+   * For a signal on bar t the table holds the outcome (Win, Loss or Unresolved), the exit bar, the
+   * exit kind (stop, target or time) and the profit in nominal units (used when a maximum holding
+   * period ends trades at neither level). See the file comment for the trade rules.
+   *
+   * The constructor chooses the price convention:
+   *   - double target and stop: PAL's unrounded prices (comparisons with PAL and the reference);
+   *   - decimal target and stop with an ExitPriceRounding: production, the levels rounded to the
+   *     tick as the backtester rounds them.
+   *
+   * Built by PatternSearchEngine, one per searched side. It does not keep the PriceMatrix.
+   * Immutable; it can be shared between threads.
+   */
   class OutcomeTable
   {
   public:

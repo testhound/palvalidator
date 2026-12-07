@@ -14,6 +14,17 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief Chooses which delay of a ranking to report.
+   *
+   * Each ranking is simulated at every delay 0 .. maxDelay, and several delays may pass the
+   * filter, but PAL reports at most one pattern per ranking and side. PAL does not document how it
+   * chooses; PalCompatibleDelayPolicy is the rule measured to match it best and is the default.
+   *
+   * To try another rule, implement choose() and pass the policy to PatternSearchEngine's
+   * constructor. choose() is called from every search task at once, so an implementation must be
+   * stateless (or otherwise thread-safe).
+   */
   class DelayPolicy
   {
   public:

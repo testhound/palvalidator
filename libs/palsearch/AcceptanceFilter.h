@@ -29,6 +29,19 @@ namespace mkc_palsearch
     return 100.0 * profitFactor / (profitFactor + targetPct / stopPct);
   }
 
+  /**
+   * @brief The test a pattern must pass to be reported, for one side: PAL's filters.
+   *
+   * - minWinPercent, the *profitability threshold*: palsetup's 100 * Pf / (Pf + T/S) with Pf = 2.
+   *   When wins pay T and losses cost S, the profit factor reaches Pf exactly at this win %;
+   *   with T = S it is 66.67%.
+   * - minTrades (default 9): enough trades for the statistics to mean something.
+   * - maxConsecutiveLosses (default 4): PAL's limit on CL.
+   * - minProfitFactor: optional, off by default.
+   *
+   * PatternSearchEngine builds one per side from the SearchConfiguration; the DelayPolicy applies
+   * it to each delay's TradeStatistics.
+   */
   struct AcceptanceFilter
   {
     /// Tolerance of the win % comparison with the threshold. It matches the reference generator

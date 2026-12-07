@@ -36,6 +36,13 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief The result of searching one side: the accepted patterns and the counts behind them.
+   *
+   * `patterns` is what the search found, in the order PAL exports them. The counts describe the
+   * search's in-sample work (how many hypotheses were tried) for the run summary; they are not
+   * used by validation.
+   */
   struct SideSearchResult
   {
     Side side = Side::Long;
@@ -69,7 +76,8 @@ namespace mkc_palsearch
     std::vector<Counts> perDelay;
   };
 
-  /// The result of searching every configured side.
+  /// The result of searching every configured side: one SideSearchResult per searched side, and
+  /// totals.
   struct SearchResult
   {
     std::optional<SideSearchResult> longResult;
@@ -90,6 +98,21 @@ namespace mkc_palsearch
    */
   bool palExportOrder(const DiscoveredPattern& a, const DiscoveredPattern& b);
 
+  /**
+   * @brief The pattern search: finds every pattern of the catalog's templates that passes PAL's
+   *        filters on the in-sample prices. The entry point of the library.
+   *
+   * Give it the in-sample prices, the template catalog and the settings, then call search() (or
+   * searchSide() for one side). For each template it groups the bars by ranking
+   * (RankingSignatures), keeps the rankings that occurred in the candidate window, simulates each
+   * at every delay with the side's OutcomeTable (PalTradeSimulator), lets the DelayPolicy pick a
+   * delay that passes the AcceptanceFilter, and records the pattern as a DiscoveredPattern. See the
+   * file comment for the merge and ordering rules, and libs/palsearch/README.md for an example.
+   *
+   * Pass an executor (libs/concurrency) to run the templates in parallel; the result is identical
+   * for any executor and thread count. The engine keeps references to the prices and the catalog,
+   * which must outlive it; search() is const and may be called repeatedly.
+   */
   class PatternSearchEngine
   {
   public:

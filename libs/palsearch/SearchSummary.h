@@ -20,6 +20,13 @@
 
 namespace mkc_palsearch
 {
+  /**
+   * @brief Everything the run summary prints: the settings, the inputs, the search result and the
+   *        runtime.
+   *
+   * Filled by runSearchCommand() (SearchCommandLine.h) and written by writeSearchSummary(). A
+   * client calling PatternSearchEngine directly can fill one to print the same report.
+   */
   struct SearchSummary
   {
     SearchConfiguration config;

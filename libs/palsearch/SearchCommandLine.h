@@ -75,6 +75,14 @@ namespace mkc_palsearch
     bool outputDirGiven = false;
   };
 
+  /**
+   * @brief A parsed palsearch command line: everything runSearchCommand() needs.
+   *
+   * Built by parseSearchCommandLine(). With `setup` set (--setup) the in-sample period, target,
+   * stop and threshold are computed from the data by libs/palsetup; otherwise `data` names the
+   * in-sample bars and `config` already holds the targets, stops and thresholds given on the
+   * command line.
+   */
   struct SearchCommand
   {
     DataSource data;

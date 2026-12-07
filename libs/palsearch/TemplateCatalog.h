@@ -19,8 +19,14 @@
 
 namespace mkc_palsearch
 {
-  /// PAL Deep search modes. The order is the order templates are searched in, which matches
-  /// the reference generator (it sorts by mode name).
+  /**
+   * @brief PAL's four families of templates, by the price fields they use (classifySearchMode()).
+   *
+   * Close: closes only. HighLow: the high and the low of each bar used. OpenClose: the open and
+   * the close of each bar used. Mixed: anything else. A "Deep" search in PAL runs all four. The
+   * enum's order is the order templates are searched in, which matches the reference generator
+   * (it sorts by mode name).
+   */
   enum class SearchMode : std::uint8_t
   {
     Close,
@@ -45,6 +51,19 @@ namespace mkc_palsearch
    */
   SearchMode classifySearchMode(const std::vector<PricePoint>& points);
 
+  /**
+   * @brief One of PAL's templates: a set of price points whose possible orderings PAL searches.
+   *
+   * PAL does not search arbitrary conditions. It has a fixed catalog of templates, each a set of
+   * 2-16 price points over recent bars, and a pattern is one strict ordering of a template's
+   * points. A template of the closes of the last three bars, {C0, C1, C2}, has 3! = 6 possible
+   * patterns; one is C0 > C1 > C2, three rising closes.
+   *
+   * A template is identified by its search mode and its Index within that mode ("Close 5"); the
+   * Index is what PAL prints as "Index:" in its export. The points are undelayed: the smallest
+   * offset is 0 (delays are added by the search). The order of `points` is the catalog's and
+   * means nothing for the patterns.
+   */
   struct Template
   {
     SearchMode mode;
@@ -53,6 +72,18 @@ namespace mkc_palsearch
     std::uint32_t maxOffset;
   };
 
+  /**
+   * @brief The templates a search tries, in (mode, Index) order.
+   *
+   * Loaded from pal_template_catalog.json (docs/pal-replacement/reference), the authoritative list
+   * of PAL's templates (521 of PAL's 545 are known). The catalog bounds what the search can find:
+   * a pattern whose template is missing can never be reported. The golden tests record the file's
+   * fingerprint, so a change to it is noticed.
+   *
+   * Load it with loadFromFile(); the palsearch command finds the installed copy with
+   * locateCatalog() (SearchCommandLine.h). Immutable; it can be shared between threads, and it must
+   * outlive the PatternSearchEngine that uses it.
+   */
   class TemplateCatalog
   {
   public:
