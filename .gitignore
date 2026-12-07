@@ -93,3 +93,6 @@ datetime_test/check_times.py
 src/palanalyzer/sample_ir/pal_analysis.db
 __pycache__/
 *.pyc
+
+# PR descriptions written for the owner to paste (CLAUDE.md); never committed
+docs/pr/
