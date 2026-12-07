@@ -27,14 +27,11 @@ public:
     explicit ResourceLocatorError(const std::string& msg) : std::runtime_error(msg) {}
 };
 
-/// One conventional place: where it is (for the report) and the file there. A file renamed in a
-/// transition can name its old path: it is looked at only if `file` is not there, and the result
-/// says so (LocatedResource::oldName).
+/// One conventional place: where it is (for the report) and the file there.
 struct ResourcePlace
 {
     std::string source;              ///< e.g. "installed", "next to the executable"
     std::filesystem::path file;
-    std::optional<std::filesystem::path> oldNameFile = std::nullopt;
 };
 
 /// What to look for and where: the option and environment variable that can name the file, then
@@ -53,7 +50,6 @@ struct LocatedResource
 {
     std::filesystem::path file;   ///< absolute, normalized
     std::string source;           ///< the option name, the variable name, or the place's source
-    bool oldName = false;         ///< found under a place's old file name
 };
 
 /// The result of locateResource(): the file, if any, and every place looked.

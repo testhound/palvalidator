@@ -61,14 +61,6 @@ ResourceSearch locateResource(const ResourceRequest& request)
             return search;
         }
         search.looked.push_back(file.string() + " (" + place.source + "): not found");
-        if (place.oldNameFile) {
-            const auto old = normalized(*place.oldNameFile);
-            if (isFile(old)) {
-                search.found = LocatedResource{old, place.source, true};
-                return search;
-            }
-            search.looked.push_back(old.string() + " (" + place.source + ", old name): not found");
-        }
     }
     return search;
 }

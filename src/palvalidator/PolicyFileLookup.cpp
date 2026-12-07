@@ -6,8 +6,7 @@ namespace palvalidator
                                                 const std::filesystem::path& executableDir)
   {
     auto place = [](const char* source, const std::filesystem::path& dir) {
-      return mkc_palsetup::ResourcePlace{source, dir / kPermutationPoliciesFileName,
-                                         dir / kOldPermutationPoliciesFileName};
+      return mkc_palsetup::ResourcePlace{source, dir / kPermutationPoliciesFileName};
     };
     mkc_palsetup::ResourceRequest request;
     request.what = "permutation-test policy configuration";
@@ -38,10 +37,6 @@ namespace palvalidator
     if (!config.loadFromFile(file))
       throw PolicyFileError("cannot load the permutation-test policy configuration " + file + " (" +
                             search.found->source + "): " + config.getLastError());
-    if (search.found->oldName)
-      log << "Warning: " << file << " uses the old name " << kOldPermutationPoliciesFileName
-          << "; rename it to " << kPermutationPoliciesFileName
-          << ". The old name is accepted only until the end of step 11." << std::endl;
     log << "Permutation-test policy configuration: " << file << " (" << search.found->source << ")"
         << std::endl;
     return config;

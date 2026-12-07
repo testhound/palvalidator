@@ -151,8 +151,7 @@ Only `enabled`, `default` and `policy_settings` are used. With `interactive_mode
 is used without a prompt. palvalidator finds the file in this order: `--permutation-policies`, the
 environment variable `PALVALIDATOR_PERMUTATION_POLICIES`, `./permutation_test_policies.json`, the
 installed copy in `<prefix>/share/palvalidator`, the copy next to the executable; built-in defaults
-if none is found. The old name `policies.json` is still read, with a warning, until the end of
-step 11. A named but missing file, or one that does not load, is an error.
+if none is found. The old name `policies.json` is no longer read. A named but missing file, or one that does not load, is an error.
 
 ## Bootstrap filtering
 

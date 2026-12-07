@@ -323,8 +323,7 @@ palsearch --data DIA_IS.txt --long 1.08202,1.394308 --short 1.197429,1.211169 \
   `PALSEARCH_CATALOG`, else the installed `<prefix>/share/palvalidator/pal_template_catalog.json`,
   else the copy next to the binary in the build tree. A named but missing catalog is an error, and
   the summary prints the file used, its source and its FNV-1a 64 fingerprint. palvalidator finds
-  `permutation_test_policies.json` (formerly `policies.json`, still read under that name with a
-  warning until the end of step 11) the same way, through `ResourceLocator` in `libs/palsetup`.
+  `permutation_test_policies.json` (formerly `policies.json`) the same way, through `ResourceLocator` in `libs/palsetup`.
 - **Thresholds**: in classic mode, without `--*-min-profitability` the threshold is computed from
   T and S, which differs from palsetup's printed value by up to 5e-8 (see the search rules below).
 - **Candidate window**: the whole in-sample history by default; `--pal-compatible` sets PAL's 500

@@ -137,8 +137,8 @@ Targets and stops are **percentages** (1.77 means 1.77%), as PAL reads them.
 * **`ResourceLocator` (`ResourceLocator.h`)**: Finds a data file in a fixed order: command-line
   option, environment variable, then a list of conventional places the caller gives (for example
   the working directory, the installed `<prefix>/share/palvalidator`, the build tree). `executableDirectory()` and
-  `installedDataDirectory()` give the places; the result records where the file came from, and
-  a file renamed in a transition can still be found under its old name. palsearch uses it for the
+  `installedDataDirectory()` give the places; and the result records where the file came from.
+  palsearch uses it for the
   template catalog, palvalidator for `permutation_test_policies.json` (DESIGN.md §9.3). It lives
   here because both programs already link this library.
 
