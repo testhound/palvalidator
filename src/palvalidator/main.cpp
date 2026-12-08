@@ -722,7 +722,6 @@ void usage()
     printf("Usage: PalValidator [OPTIONS] <config file>\n");
     printf("       PalValidator [OPTIONS] --settings <SYM>_settings.json [--target-multiple 0.5|1.0|2.0] [--ir FILE]\n");
     printf("Options:\n");
-    printf("  --help, -h  : Display this help and exit\n");
     printf("  --version   : Display version information and exit\n");
     printf("  --bcastats  : Enable writing BCa bootstrap statistics to CSV (default: disabled)\n");
     printf("  --settings  : Settings-file mode: data, split dates, target/stop and exit rules from the\n");
@@ -791,10 +790,6 @@ int main(int argc, char **argv)
     bool noPrompts = false;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
-        if (a == "--help" || a == "-h") {
-            usage();
-            return 0;
-        }
         if (a == "--version") {
             std::cout << palvalidator::Version::getAboutString() << std::endl;
             return 0;
@@ -1045,6 +1040,7 @@ int main(int argc, char **argv)
     params.falseDiscoveryRate = Num(settings.falseDiscoveryRate.value.value_or(0.10));
     const PipelineMode pipelineMode = params.pipelineMode;
     const bool permutationMode = palvalidator::isPermutationMode(pipelineMode);
+    const bool bootstrapMode = palvalidator::isBootstrapMode(pipelineMode);
     const unsigned int numBootstrapSamples = settings.bootstrapSamples.value.value_or(15000u);
     const bool tradeLevelBootstrapping = settings.tradeLevelBootstrapping.value.value_or(true);
     // Exit rules, used by every validation method, stage and report.
