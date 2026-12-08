@@ -33,26 +33,106 @@ namespace {
   // Unit-level: fake policies for determinism
   // --------------------------------------------------------------------------
 
-  // 1) UniformStatPolicy: i.i.d. U(0,1) statistics
-  struct UniformStatPolicy {
-    static std::mt19937_64 rng;
-    static std::uniform_real_distribution<double> dist;
+  /**
+   * @brief A reproducible sequence of uniform [0, 1) values that threads can draw from
+   *        without a data race.
+   *
+   * Each draw takes the next index from an atomic counter and maps it through
+   * splitmix64. The permutation test calls its statistic a fixed number of times per
+   * run and finishes a run before the next starts, so each run draws a fixed
+   * contiguous block of indices. Which thread draws which index varies, but a p-value
+   * depends only on the set of values drawn, so it is the same on every run.
+   *
+   * @param start The first index to draw.
+   */
+  class UniformSequence
+  {
+  public:
+    explicit UniformSequence(std::uint64_t start)
+      : mCounter(start)
+    {}
 
+    /**
+     * @brief Restarts the sequence.
+     * @param start The first index to draw.
+     */
+    void reset(std::uint64_t start)
+    {
+      mCounter.store(start, std::memory_order_relaxed);
+    }
+
+    /**
+     * @brief Draws the next value; safe to call from several threads.
+     * @return A value uniform on [0, 1).
+     */
+    double next()
+    {
+      const std::uint64_t k = mCounter.fetch_add(1, std::memory_order_relaxed);
+      return static_cast<double>(splitmix64(k) >> 11) * (1.0 / 9007199254740992.0);   // 53 bits / 2^53
+    }
+
+  private:
+    static std::uint64_t splitmix64(std::uint64_t x)
+    {
+      x += 0x9E3779B97F4A7C15ull;
+      x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+      x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+      return x ^ (x >> 31);
+    }
+
+    std::atomic<std::uint64_t> mCounter;
+  };
+
+  /**
+   * @brief i.i.d. U(0, 1) statistic for the unit-level uniformity test, drawn from a
+   *        UniformSequence so the permutation threads share no generator state.
+   *
+   * Call reset() at the start of a test.
+   */
+  class UniformStatPolicy
+  {
+  public:
+    /**
+     * @brief Restarts the value sequence.
+     * @param start The first index to draw.
+     */
+    static void reset(std::uint64_t start)
+    {
+      sequence().reset(start);
+    }
+
+    /**
+     * @brief Minimum trades required of a permuted strategy.
+     * @return 0.
+     */
     static unsigned getMinStrategyTrades() { return 0; }
+
+    /**
+     * @brief The next value of the sequence; the back tester is ignored.
+     * @return A value uniform on [0, 1).
+     */
     static DecimalType getPermutationTestStatistic(
       const std::shared_ptr<BackTester<DecimalType>>&)
     {
-      return DecimalType{ std::to_string(dist(rng)) };
+      return DecimalType{ std::to_string(sequence().next()) };
     }
 
+    /**
+     * @brief The statistic reported for a permutation with too few trades.
+     * @return 0.
+     */
     static DecimalType getMinTradeFailureTestStatistic()
     {
       return DecimalConstants<DecimalType>::DecimalZero;
     }
 
+  private:
+    static UniformSequence& sequence()
+    {
+      static UniformSequence kSequence(0);
+      return kSequence;
+    }
   };
-  std::mt19937_64 UniformStatPolicy::rng{12345};
-  std::uniform_real_distribution<double> UniformStatPolicy::dist{0.0,1.0};
 
   using UniformNullTester = DefaultPermuteMarketChangesPolicy<
     DecimalType,
@@ -110,17 +190,10 @@ namespace {
 
   /**
    * @brief Null-model statistic for the integration uniformity test: uniform on [0, 1),
-   *        and reproducible however the permutations are spread over threads.
+   *        drawn from its own UniformSequence, so the p-values are the same on every run.
    *
-   * Each call takes the next index from a shared atomic counter and maps it through
-   * splitmix64 to a uniform value. The permutation test calls the statistic a fixed
-   * number of times per run and finishes a run before the next starts, so each run
-   * draws a fixed contiguous block of indices. Which thread draws which index varies,
-   * but the p-value depends only on the set of values, so it is the same on every run.
-   * (A per-thread generator seeded from std::random_device made the test fail in
-   * about 0.5% of runs, on its 3-standard-error check.)
-   *
-   * Call reset() at the start of a test.
+   * (A per-thread generator seeded from std::random_device made the test fail in about
+   * 0.5% of runs, on its 3-standard-error check.) Call reset() at the start of a test.
    */
   class UniformIntegrationNullPolicy
   {
@@ -131,7 +204,7 @@ namespace {
      */
     static void reset(std::uint64_t start)
     {
-      counter().store(start, std::memory_order_relaxed);
+      sequence().reset(start);
     }
 
     /**
@@ -146,8 +219,7 @@ namespace {
      */
     static DecimalType getPermutationTestStatistic(const std::shared_ptr<BackTester<DecimalType>>&)
     {
-      const std::uint64_t k = counter().fetch_add(1, std::memory_order_relaxed);
-      return DecimalType{ std::to_string(toUnitInterval(splitmix64(k))) };
+      return DecimalType{ std::to_string(sequence().next()) };
     }
 
     /**
@@ -160,23 +232,10 @@ namespace {
     }
 
   private:
-    static std::atomic<std::uint64_t>& counter()
+    static UniformSequence& sequence()
     {
-      static std::atomic<std::uint64_t> kCounter{0};
-      return kCounter;
-    }
-
-    static std::uint64_t splitmix64(std::uint64_t x)
-    {
-      x += 0x9E3779B97F4A7C15ull;
-      x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-      x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-      return x ^ (x >> 31);
-    }
-
-    static double toUnitInterval(std::uint64_t x)
-    {
-      return static_cast<double>(x >> 11) * (1.0 / 9007199254740992.0);   // 53 bits / 2^53
+      static UniformSequence kSequence(0);
+      return kSequence;
     }
   };
   
@@ -326,6 +385,7 @@ TEST_CASE("P-values under null uniform policy are approx uniform", "[distributio
   bt->addStrategy(std::make_shared<DummyPalStrategy>(createDummyPortfolio()));
   constexpr uint32_t Nperm = 1000; constexpr int Nruns = 500;
   std::vector<double> pvals; pvals.reserve(Nruns);
+  UniformStatPolicy::reset(0);
   for(int i=0;i<Nruns;++i) {
     auto baseline = UniformStatPolicy::getPermutationTestStatistic(bt);
     UniformNullTester policy;
