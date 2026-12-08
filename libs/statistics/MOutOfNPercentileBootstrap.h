@@ -28,6 +28,7 @@
 #include "ParallelFor.h"
 #include "AdaptiveRatioInternal.h"
 #include "AdaptiveRatioPolicies.h"
+#include "AdaptiveRatioPolicyHolder.h"
 #include "BootstrapTypes.h"
 
 namespace palvalidator
@@ -147,8 +148,12 @@ namespace palvalidator
          */
         bool        insufficient_spread;
         /**
-         * True when computed_ratio is within RELIABILITY_BOUNDARY_FRACTION of
-         * either the lower (2/n) or upper ((n−1)/n) clamp limit.
+         * True when the subsample ratio was computed or adjusted internally
+         * (adaptive mode, clamping of m_sub to [2, n−1], or an m_sub override)
+         * and computed_ratio is below 3/n or above (n−2)/n: within about one
+         * observation of the clamp limits m_sub = 2 and m_sub = n−1. A fixed
+         * ratio chosen through the constructor is not flagged unless clamping
+         * changed m_sub.
          */
         bool        ratio_near_boundary;
 
@@ -440,7 +445,7 @@ namespace palvalidator
 
         instance.m_ratio      = -1.0;  // switch to adaptive mode
         instance.m_ratioPolicy =
-          std::static_pointer_cast<void>(policy);
+          std::make_shared<const AdaptiveRatioPolicyHolder<Decimal>>(std::move(policy));
 
         return instance;
       }
@@ -615,8 +620,9 @@ namespace palvalidator
         }
         else
         {
-          auto policy = std::static_pointer_cast<
-            IAdaptiveRatioPolicy<Decimal, BootstrapStatistic>>(m_ratioPolicy);
+          // Throws std::logic_error if the policy was installed for a
+          // different statistic type than BootstrapStatistic.
+          const auto policy = m_ratioPolicy->template get<BootstrapStatistic>();
           actual_ratio = policy->computeRatioWithRefinement(
             x, ctx, m_CL, m_B, probeMaker, diagnosticLog);
         }
@@ -657,7 +663,7 @@ namespace palvalidator
         if (!policy)
           throw std::invalid_argument("Policy cannot be null");
 
-        m_ratioPolicy = std::static_pointer_cast<void>(policy);
+        m_ratioPolicy = std::make_shared<const AdaptiveRatioPolicyHolder<Decimal>>(std::move(policy));
         m_ratio       = -1.0;  // switch to adaptive mode
       }
 
@@ -813,7 +819,9 @@ namespace palvalidator
       }
 
       /**
-       * Returns true if the computed ratio was clamped to a boundary.
+       * Returns Result::ratio_near_boundary from the most recent run: the
+       * ratio was computed or adjusted internally (adaptive mode, clamping or
+       * an m_sub override) and lies below 3/n or above (n−2)/n.
        * @throws std::logic_error If run() has not been called successfully.
        */
       bool isRatioNearBoundary() const
@@ -1283,8 +1291,9 @@ namespace palvalidator
         const bool insufficient_spread =
             (m > 1) && (cvBoot < RELIABILITY_MIN_CV_THRESHOLD);
 
-        // Flag 4: Ratio near boundary — computed_ratio very close to either
-        // the lower limit (2/n) or upper limit ((n-1)/n). This indicates that
+        // Flag 4: Ratio near boundary — computed_ratio below 3/n or above
+        // (n-2)/n, i.e. within about one observation of the clamp limits
+        // m_sub = 2 (ratio 2/n) and m_sub = n-1 (ratio (n-1)/n). This indicates that
         // clamping fired or the adaptive policy pushed the ratio into a
         // degenerate region where subsample behaviour is unreliable.
         //
@@ -1412,9 +1421,7 @@ namespace palvalidator
           return defaultPolicy.computeRatio(x, ctx, m_CL, m_B, diagnosticLog);
         }
 
-        auto policy = std::static_pointer_cast<
-          IAdaptiveRatioPolicy<Decimal, BootstrapStatistic>>(m_ratioPolicy);
-        return policy->computeRatio(x, ctx, m_CL, m_B, diagnosticLog);
+        return m_ratioPolicy->computeRatio(x, ctx, m_CL, m_B, diagnosticLog);
       }
 
     private:
@@ -1425,11 +1432,11 @@ namespace palvalidator
       bool         m_rescale_to_n; /**< If true, rescale CI from m to n. */
       mutable std::shared_ptr<Executor> m_exec;   /**< Parallel executor. */
       mutable uint32_t           m_chunkHint{0};  /**< Chunk size hint for parallel_for. */
-      // Type-erased adaptive ratio policy. Stored as shared_ptr<void> because
-      // IAdaptiveRatioPolicy is templated on BootstrapStatistic, but that parameter
-      // does not appear in any virtual method signature — the cast back via
-      // static_pointer_cast is safe regardless of the BootstrapStatistic used.
-      std::shared_ptr<void>      m_ratioPolicy;
+      // Adaptive ratio policy (null when none is installed). The holder keeps
+      // the policy's statistic type: run() uses its computeRatio(), which does
+      // not depend on that type, and runWithRefinement() asks for the typed
+      // policy, which throws if the type does not match.
+      std::shared_ptr<const AdaptiveRatioPolicyHolder<Decimal>> m_ratioPolicy;
 
       /** @name Diagnostics from most recent run (protected by m_diagMutex)
        *  @{ */

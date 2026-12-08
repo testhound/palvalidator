@@ -958,8 +958,11 @@ namespace palvalidator
 	//   is methodologically incorrect.
 	//
 	// M-OUT-OF-N BOOTSTRAP:
-	//   M-out-of-N is a second-order accurate method (like BCa and Percentile-T)
-	//   that uses subsampling with rescaling to improve finite-sample coverage.
+	//   M-out-of-N is NOT second-order accurate. For smooth statistics its
+	//   coverage error is larger than the ordinary bootstrap's: it trades
+	//   accuracy for consistency in cases where the ordinary bootstrap fails
+	//   (Bickel, Götze & van Zwet 1997). It is exempted here for a numerical
+	//   reason, not because of its accuracy.
 	//   With rescaling enabled, the method works in rescaled distribution space,
 	//   and checking discrete empirical coverage introduces systematic numerical
 	//   artifacts from:
@@ -972,8 +975,8 @@ namespace palvalidator
 	//   (which have ordering_penalty explicitly set to 0 in their respective
 	//   summarize functions). Empirical data shows 99.9% of M-out-of-N candidates
 	//   have orderingRaw > 0 (median ~10^-4), not due to poor coverage but due to
-	//   these numerical artifacts. Exempting M-out-of-N allows it to compete on
-	//   equal footing with other second-order accurate methods.
+	//   these numerical artifacts. Exempting M-out-of-N keeps those artifacts
+	//   from deciding the tournament against BCa and Percentile-T.
 	//
 	// Note: BCa and Percentile-T are also exempt from ordering checks, but this
 	// is handled by explicitly setting ordering_penalty = 0 in summarizeBCa() and
