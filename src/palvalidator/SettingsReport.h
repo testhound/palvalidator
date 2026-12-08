@@ -5,6 +5,7 @@
 // function writes them for the configuration summary, the detailed surviving-patterns report and
 // the bootstrap log, so the three cannot differ.
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -19,6 +20,8 @@ namespace palvalidator
     std::string policyLine;
     /// The search's exit rules from the settings file, shown for reference (settings mode).
     std::optional<mkc_palsetup::TradeExitSettings> searchExits;
+    /// The bootstraps' master seed, shown in bootstrap modes when set (DESIGN.md 8.9).
+    std::optional<std::uint64_t> bootstrapSeed;
   };
 
   /// "Profile: none\n", or the profile's summary lines.

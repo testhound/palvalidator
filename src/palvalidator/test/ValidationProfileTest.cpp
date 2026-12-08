@@ -408,3 +408,31 @@ TEST_CASE("The settings report: every setting used, its source, and the profile 
                  "Not used in this run (profile): nullModel\n");
   CHECK(palvalidator::profileReportLines("") == "Profile: none\n");
 }
+
+TEST_CASE("The settings report shows the bootstrap seed in bootstrap modes", "[ValidationProfile]")
+{
+  ValidationSettings s;
+  palvalidator::mergeSettings(s, parse("\"pipeline\": \"full\", \"permutations\": 2000, \"pValueThreshold\": 0.1, "
+                                       "\"bootstrapSamples\": 3000, \"bootstrapType\": \"trade\", "
+                                       "\"sameDayExits\": false, \"maxHoldingBarsLong\": 8, "
+                                       "\"maxHoldingBarsShort\": 8, \"method\": \"unadjusted\", "
+                                       "\"nullModel\": \"N1\", \"riskFreeRatePercent\": 3, "
+                                       "\"riskPremiumPercent\": 5"));
+  ask(s, "");
+  const std::string withSeed =
+    palvalidator::settingsReportLines(s, {"Some Policy (profile)", std::nullopt, 0xBEEFBEEFC0FFEE00ull});
+  CHECK_THAT(withSeed, ContainsSubstring("Bootstrap Type: Trade Level Bootstrapping (profile)\n"
+                                         "Bootstrap Seed: 0xbeefbeefc0ffee00 (default)\n"));
+  CHECK_THAT(palvalidator::settingsReportLines(s, {"Some Policy (profile)", std::nullopt}),
+             !ContainsSubstring("Bootstrap Seed"));
+
+  ValidationSettings permutationOnly;
+  palvalidator::mergeSettings(permutationOnly, parse("\"pipeline\": \"permutation-only\", \"permutations\": 2000, "
+                                                     "\"pValueThreshold\": 0.1, \"sameDayExits\": false, "
+                                                     "\"maxHoldingBarsLong\": 8, \"maxHoldingBarsShort\": 8, "
+                                                     "\"method\": \"unadjusted\", \"nullModel\": \"N1\""));
+  ask(permutationOnly, "");
+  CHECK_THAT(palvalidator::settingsReportLines(permutationOnly,
+                                               {"Some Policy (profile)", std::nullopt, 0xBEEFBEEFC0FFEE00ull}),
+             !ContainsSubstring("Bootstrap Seed"));
+}

@@ -128,12 +128,14 @@ namespace palvalidator
     MetaStrategyAnalyzer::MetaStrategyAnalyzer(const RiskParameters& riskParams,
 					       const Num& confidenceLevel,
 					       unsigned int numResamples,
-					       bool performTradeLevelBootstrapping)
+					       bool performTradeLevelBootstrapping,
+					       std::uint64_t masterSeed)
       : mHurdleCalculator(riskParams),
 	mConfidenceLevel(confidenceLevel),
 	mNumResamples(numResamples),
 	mMetaStrategyPassed(false),
-	mPerformTradeLevelBootstrapping(performTradeLevelBootstrapping)
+	mPerformTradeLevelBootstrapping(performTradeLevelBootstrapping),
+	mMasterSeed(masterSeed)
     {
       // Note: mAnnualizedLowerBound and mRequiredReturn are not initialized here
       // They will be set when analyzeMetaStrategy() is called
@@ -268,6 +270,16 @@ namespace palvalidator
  
       outputStream << "\n[Meta] Building unified PalMetaStrategy from "
 		   << survivingStrategies.size() << " survivors...\n";
+
+      // The bootstraps' random streams are keyed on the set of patterns, not their order
+      // (DESIGN.md 8.9).
+      {
+	std::vector<std::uint64_t> patternHashes;
+	patternHashes.reserve(survivingStrategies.size());
+	for (const auto& strategy : survivingStrategies)
+	  patternHashes.push_back(static_cast<std::uint64_t>(strategy->deterministicHashCode()));
+	mMetaIdentity = palvalidator::seeding::setIdentity(std::move(patternHashes));
+      }
  
       // We determine the policy for the entire session before running any levels.
       mEffectiveSlippageFloor = determineEffectiveSlippageFloor(survivingStrategies,
@@ -674,7 +686,7 @@ namespace palvalidator
 	  return meta;
 	};
 
-      Rng rng;
+      Rng rng = palvalidator::seeding::makeEngine(metaSeedKey(palvalidator::seeding::MetaSite::SELECTION));
       auto msbRes = msb.run(componentMatrix, builder_date_aligned, rng); // <— Matrix is std::vector<std::vector<Num>>
 
       // ─────────────────────────────────────────────────────────────────────────────
@@ -1026,13 +1038,15 @@ namespace palvalidator
 
       RunnerStationary runnerStat(cfg, blockLength, mNumResamples,
                                    mConfidenceLevel.getAsDouble(),
-                                   annualizationFactor, policy);
+                                   annualizationFactor, policy,
+                                   metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_STATIONARY));
 
       auto resStat = runnerStat.run(metaReturns, compactLabels, outputStream);
 
       RunnerFixed runnerFixed(cfg, blockLength, mNumResamples,
                               mConfidenceLevel.getAsDouble(),
-                              annualizationFactor, policy);
+                              annualizationFactor, policy,
+                              metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_FIXED));
 
       auto resFixed = runnerFixed.run(metaReturns, compactLabels, outputStream);
 
@@ -1720,7 +1734,8 @@ namespace palvalidator
       using RngT  = randutils::mt19937_rng;
 
       ExecT exec;   // thread pool executor
-      RngT  rng;    // high-quality auto-seeded
+      // Seeded (DESIGN.md 8.9); the bound draws one seed per replicate from it, in order.
+      RngT  rng = palvalidator::seeding::makeEngine(metaSeedKey(palvalidator::seeding::MetaSite::LOSING_STREAK));
 
       typename MetaLosingStreakBootstrapBound<Num,
     	      StationaryTradeBlockSampler<Num>,
@@ -1832,7 +1847,8 @@ namespace palvalidator
 				  pL, pU,                 // lower/upper quantiles
 				  B,                      // bootstrap resamples
 				  cl,
-				  IntervalType::ONE_SIDED_LOWER);                    
+				  IntervalType::ONE_SIDED_LOWER,
+				  metaSeedKey(palvalidator::seeding::MetaSite::FUTURE_RETURNS).with_tag(L));
 
 	  // 4) Operational lower bound (BCa lower endpoint at pL)
 	  const Num lb = bfr.getLowerBound();
@@ -2080,13 +2096,19 @@ namespace palvalidator
       ResamplerT metaSampler(blockLength);
       using ExecT = concurrency::ThreadPoolExecutor<>;
 
-      using BlockBCA = BCaBootStrap<Num, ResamplerT, randutils::mt19937_rng, void, Num, ExecT>;
+      namespace seeding = palvalidator::seeding;
+      using BlockBCA = BCaBootStrap<Num, ResamplerT, seeding::Engine, seeding::Provider, Num, ExecT>;
+      const seeding::Provider geoStream(metaSeedKey(seeding::MetaSite::BOOTSTRAP_GEO)
+                                          .with_tags({seeding::kBarLevel, blockLength}));
+      const seeding::Provider meanStream(metaSeedKey(seeding::MetaSite::BOOTSTRAP_MEAN)
+                                           .with_tags({seeding::kBarLevel, blockLength}));
 
       // Bootstrap portfolio series
       GeoMeanStat<Num> statGeo;
-      BlockBCA metaGeo(metaReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, metaSampler);
+      BlockBCA metaGeo(metaReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, metaSampler,
+                       geoStream);
       BlockBCA metaMean(metaReturns, mNumResamples, mConfidenceLevel.getAsDouble(),
-                        &mkc_timeseries::StatUtils<Num>::computeMean, metaSampler);
+                        &mkc_timeseries::StatUtils<Num>::computeMean, metaSampler, meanStream);
 
       const Num lbGeoPeriod = metaGeo.getLowerBound();
       const Num lbMeanPeriod = metaMean.getLowerBound();
@@ -2148,13 +2170,17 @@ namespace palvalidator
       };
 
       // Instantiate Trade-Level BCaBootStrap (5th template arg is TradeType)
-      using TradeBCA = mkc_timeseries::BCaBootStrap<Num, ResamplerT, randutils::mt19937_rng, void, TradeType, ExecT>;
+      namespace seeding = palvalidator::seeding;
+      using TradeBCA = mkc_timeseries::BCaBootStrap<Num, ResamplerT, seeding::Engine, seeding::Provider, TradeType, ExecT>;
+      const seeding::Provider geoStream(metaSeedKey(seeding::MetaSite::BOOTSTRAP_GEO).with_tag(seeding::kTradeLevel));
+      const seeding::Provider meanStream(metaSeedKey(seeding::MetaSite::BOOTSTRAP_MEAN).with_tag(seeding::kTradeLevel));
       
       ResamplerT iidSampler;
       GeoStat statGeo;
 
-      TradeBCA metaGeo(logTrades, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, iidSampler);
-      TradeBCA metaMean(tradeReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statMean, iidSampler);
+      TradeBCA metaGeo(logTrades, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, iidSampler, geoStream);
+      TradeBCA metaMean(tradeReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statMean, iidSampler,
+                        meanStream);
 
       const Num lbGeoPeriod = metaGeo.getLowerBound();
       const Num lbMeanPeriod = metaMean.getLowerBound();
@@ -2274,10 +2300,14 @@ namespace palvalidator
 
       out.reserve(slices.size());
 
+      std::uint64_t sliceIndex = 0;
       for (const auto &slice : slices)
 	{
 	  const auto start = slice.first;
 	  const auto end   = slice.second;
+	  const palvalidator::seeding::Provider sliceStream(
+	    metaSeedKey(palvalidator::seeding::MetaSite::SLICE_GEO)
+	      .with_tags({palvalidator::seeding::kBarLevel, K, blockLength, sliceIndex++}));
 
 	  // Extract slice
 	  std::vector<Num> xs(returns.begin() + static_cast<std::ptrdiff_t>(start),
@@ -2289,9 +2319,9 @@ namespace palvalidator
 	  using ResamplerT = palvalidator::resampling::StationaryMaskValueResamplerAdapter<Num>;
 	  ResamplerT sampler(blockLength);
 	  using TradeT = Num;
-	  using ProviderT = void;
+	  using ProviderT = palvalidator::seeding::Provider;
 	  using ExecT = concurrency::ThreadPoolExecutor<>;
-	  using RngT = randutils::mt19937_rng;
+	  using RngT = palvalidator::seeding::Engine;
 	  using BlockBCA = BCaBootStrap<Num, ResamplerT, RngT, ProviderT, TradeT, ExecT>;
 
 
@@ -2299,7 +2329,8 @@ namespace palvalidator
 		       numResamples,
 		       confidenceLevel,
 		       statGeo,
-		       sampler);
+		       sampler,
+		       sliceStream);
 
 	  // Annualize the BCa bounds (correct approach)
 	  BCaAnnualizer<Num> ann(bca, annualizationFactor);  // (1+r)^factor - 1
@@ -2323,7 +2354,8 @@ namespace palvalidator
       using ResamplerT = mkc_timeseries::IIDResampler<TradeType>;
       using GeoStat = mkc_timeseries::GeoMeanFromLogBarsStat<Num>;
       using ExecT = concurrency::ThreadPoolExecutor<>;
-      using TradeBCA = mkc_timeseries::BCaBootStrap<Num, ResamplerT, randutils::mt19937_rng, void, TradeType, ExecT>;
+      using TradeBCA = mkc_timeseries::BCaBootStrap<Num, ResamplerT, palvalidator::seeding::Engine,
+                                                    palvalidator::seeding::Provider, TradeType, ExecT>;
 
       std::vector<Num> out;
 
@@ -2340,12 +2372,17 @@ namespace palvalidator
 
       out.reserve(slices.size());
 
+      std::uint64_t sliceIndex = 0;
       for (const auto& slice : slices)
 	{
 	  const auto start = slice.first;
 	  const auto end   = slice.second;
 
 	  // Extract the specific trade slice
+	  const palvalidator::seeding::Provider sliceStream(
+	    metaSeedKey(palvalidator::seeding::MetaSite::SLICE_GEO)
+	      .with_tags({palvalidator::seeding::kTradeLevel, K, std::uint64_t{0}, sliceIndex++}));
+
 	  std::vector<TradeType> xs(trades.begin() + static_cast<std::ptrdiff_t>(start),
 				    trades.begin() + static_cast<std::ptrdiff_t>(end));
 
@@ -2363,7 +2400,7 @@ namespace palvalidator
 	  GeoStat statGeo;
 
 	  // Run IID BCa on the log-transformed slice
-	  TradeBCA bca(logTrades, numResamples, confidenceLevel, statGeo, sampler);
+	  TradeBCA bca(logTrades, numResamples, confidenceLevel, statGeo, sampler, sliceStream);
 
 	  // Annualize the BCa bound
 	  BCaAnnualizer<Num> ann(bca, annualizationFactor);
@@ -2700,7 +2737,8 @@ namespace palvalidator
               kDrawdownNReps,
               mConfidenceLevel.getAsDouble(),
               executor,
-              IntervalType::ONE_SIDED_UPPER
+              IntervalType::ONE_SIDED_UPPER,
+              metaSeedKey(palvalidator::seeding::MetaSite::DRAWDOWN).with_tag(palvalidator::seeding::kTradeLevel)
               );
 
           return DrawdownResults(true, drawdownResult.statistic, drawdownResult.lowerBound, drawdownResult.upperBound);
@@ -2750,7 +2788,9 @@ namespace palvalidator
               mConfidenceLevel.getAsDouble(),
               blockLength,
               executor,
-	      IntervalType::ONE_SIDED_UPPER
+	      IntervalType::ONE_SIDED_UPPER,
+	      metaSeedKey(palvalidator::seeding::MetaSite::DRAWDOWN)
+	        .with_tags({palvalidator::seeding::kBarLevel, blockLength})
               );
 
           return DrawdownResults(true, drawdownResult.statistic, drawdownResult.lowerBound, drawdownResult.upperBound);
@@ -2793,6 +2833,7 @@ namespace palvalidator
       // Write header
       performanceFile << "=== Unified Meta-Strategy Pyramiding Analysis ===" << std::endl;
       performanceFile << "Generated: " << palvalidator::utils::getCurrentTimestamp() << std::endl;
+      performanceFile << "Bootstrap Seed: " << palvalidator::config::seedText(mMasterSeed) << std::endl;
       if (!allResults.empty())
         {
           performanceFile << "Patterns: " << allResults.size() << " pyramid levels analyzed" << std::endl;

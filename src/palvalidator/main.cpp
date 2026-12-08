@@ -221,7 +221,8 @@ void filterMetaStrategy(
     // The MetaStrategyAnalyzer might need to be updated as well, but for now,
     // we will pass a default-constructed RiskParameters object.
     MetaStrategyAnalyzer analyzer(getRiskParameters(), confidenceLevel, numResamples,
-                                  performTradeLevelBootstrapping);
+                                  performTradeLevelBootstrapping,
+                                  palvalidator::config::kDefaultCrnMasterSeed);
     analyzer.analyzeMetaStrategy(survivingStrategies, baseSecurity,
                                  backtestingDates, theTimeFrame,
                                  os, validationMethod,
@@ -1115,7 +1116,7 @@ int main(int argc, char **argv)
     const std::string profileLines = palvalidator::profileReportLines(profile ? profile->summaryLines() : "");
     const std::string settingsLines = palvalidator::settingsReportLines(
         settings, {statistics::PolicySelector::describe(selectedPolicy) + " (" + selectedPolicySource + ")",
-                   searchExits});
+                   searchExits, palvalidator::config::kDefaultCrnMasterSeed});
     params.settingsReport = profileLines + settingsLines;
     std::cout << "\n=== Configuration Summary ===" << std::endl;
     std::cout << profileLines;
