@@ -1224,6 +1224,117 @@ Effect:
   regenerated; the other three golden cases are unchanged. **Setups made before this change differ
   slightly from new ones** made from the same data.
 
+### 8.19 AutoCI on small trade samples and one-sided runs (done)
+A review of `MOutOfNPercentileBootstrap.h` and of how AutoCI chooses among interval methods led to three
+changes, measured on two SPY validations (bootstrap-only, 10 rounds; a strategy is accepted when it
+passes all 10):
+- **SPY 2021–2025:** the 215 Unadjusted permutation survivors of the 2021-01-04 to 2025-12-05
+  out-of-sample period.
+- **SPY 2017–2026:** the owner's run `SPY_Search_Dec_06_2026_2334`, with out-of-sample period
+  2017-02-14 to 2026-05-01 (`Risk_Reward_1_1`, same-day exits off).
+
+Every production AutoCI run is one-sided lower. At trade level only m-out-of-n, Percentile-T and BCa
+compete, and Percentile-T is gated out below 20 trades. Almost every trade-level tournament is below
+20 trades (all on SPY 2021–2025; all but 3 of 558 strategies on SPY 2017–2026), so in practice they
+were m-out-of-n against BCa.
+
+**1. One-sided runs are scored on two-sided intervals (changed).** The tournament's center-shift,
+length and ordering measures are designed for two-sided intervals. In a one-sided run every candidate
+carried a stand-in upper bound: the largest replicate (Percentile, m-out-of-n), 2θ̂ minus the smallest
+(Basic), θ̂ + 10⁶·SE (Normal), or the α/1000 quantile (BCa). Those measures then compared artefacts of
+the stand-ins: BCa's center shift was fixed at 0, m-out-of-n's was driven by its single largest
+replicate, and the length penalty rewarded a higher lower bound once an interval was over its band.
+`StrategyAutoBootstrap::run()` now builds every candidate as a two-sided interval at the configured
+level and selects on those. It then runs the winning method again for the one-sided interval and
+reports that bound. The random streams are not keyed by interval type, so the reported bound comes from
+the same replicates. An m-out-of-n winner with excessive bias gets the usual haircut on the reported
+bound.
+
+**2. m-out-of-n is excluded below 20 trades (changed).** `kMOutOfNMinTradeSampleSize` is defined as
+Percentile-T's threshold of 20. Below it BCa alone decides, at trade level only. There is no fallback:
+when BCa fails its gates the strategy fails the bootstrap stage, and the failure reason names the check,
+for example `no reliable interval: BCa |skew| 3.59 > 3, n = 9`.
+
+The reasons:
+- The rescaled interval uses the percentile form, θ̂ + c·q, where the m-out-of-n theory justifies the
+  pivot form, θ̂ − c·q reflected (c = √(m/n)). For a right-skewed statistic the percentile form's lower
+  bound is the higher one.
+- Subsampling inflates skewness. The m-out-of-n replicates' skewness was a median 1.25 times the full
+  bootstrap's (quartiles 1.08–1.54), against √(n/m) ≈ 1.2 predicted. The rescaling keeps that skewness.
+- The asymptotics behind both forms (m → ∞, m/n → 0, a √n rate) don't hold at 9 trades with a fixed
+  ratio of 0.75.
+- In practice m-out-of-n supplied the bound wherever it beat BCa's by a wide margin. The four strategies
+  the exclusion rejects on SPY 2017–2026 (one-sided lower bounds over 10 rounds):
+
+| Strategy | Trades | GeoMean, BCa | GeoMean, m-out-of-n | log PF, BCa | log PF, m-out-of-n |
+|---|---|---|---|---|---|
+| PalLongStrategy_SPY_149_20150710 | 9 | +0.0001..+0.0002 | +0.0005 | −0.195..−0.165 | +0.254..+0.256 |
+| PalLongStrategy_SPY_37_20160908 | 9 | −0.0003..+0.0003 | +0.0007 | −0.115..−0.097 | +0.316..+0.321 |
+| PalLongStrategy_SPY_143_20151209 | 11 | +0.0006..+0.0007 | +0.0011 | −0.010..+0.009 | +0.381..+0.386 |
+| PalLongStrategy_SPY_68_20160629 | 10 | +0.0001..+0.0008 | +0.0015 | −0.015..+0.082 | +0.448..+0.456 |
+
+**3. The adaptive ratio policy's refinement runs (fixed).** `IAdaptiveRatioPolicy::
+computeRatioWithRefinement` was a non-virtual template, so an installed `TailVolatilityAdaptivePolicy`
+called through the interface fell back to its prior ratio. It is now virtual. Only the L-sensitivity
+and robustness stages use it (through `conservative_smallN_lower_bound`), and they are advisory and
+off by default. With them switched on for SPY 2021–2025, the refinement changed m in all 32 L-grid
+evaluations (up in 24); advisory L-sensitivity failures went from 3 to 4 and robustness failures
+from 9 to 8. Decisions are unchanged.
+
+**Effect.**
+
+| | SPY 2021–2025 | SPY 2017–2026 |
+|---|---|---|
+| Accepted before | 13 | 75 |
+| Accepted, change 1 alone | 14 (SPY_126 30% → 100%) | 77 (SPY_73_20160711 30% → 100%, SPY_128_20150710 90% → 100%) |
+| Accepted, changes 1 and 2 | **9** | **71** |
+| Rejected by change 2 | SPY_130, SPY_24, SPY_74 → 0%; SPY_66 → 40% | SPY_149, SPY_37 → 0%; SPY_143 → 40%; SPY_68 → 90% |
+| Newly accepted | none | none |
+
+- **SPY 2021–2025:** SPY_24 fails because BCa's bootstrap skew (3.04) is over the gate of 3, which
+  leaves no method; the other three fail on BCa's own bounds.
+- **SPY 2017–2026:** all four fail on BCa's own bounds. BCa was gated out, always on |skew| > 3 in the
+  PF tournament, for four other strategies: Short SPY_21_20150630 (10 of 10 rounds), Short
+  SPY_77_20170131 (5), SPY_76_20161215 (2) and Short SPY_56_20160830 (1). All four were already
+  rejected before the change.
+- **Change 1 at 20 trades or more** (SPY 2017–2026, 3 strategies): 7 GeoMean winners changed from
+  Percentile-T to BCa, with no decision changes.
+- **The meta-strategy** uses its own BCa, not AutoCI, so only its membership changed.
+  - **SPY 2017–2026** (71 strategies, 357 closed positions instead of 369): it still passes at every
+    pyramid level (table below).
+  - **SPY 2021–2025** (9 strategies instead of 13; 74 closed positions instead of 94 at level 0): it
+    now **fails at pyramid levels 0–2** and passes only at level 3; before, it passed at all four. Its
+    GeoMean lower bound is still above the required 8% at every level (level 0: 11.52% → 8.15%), but
+    the multi-split gate's median slice bound falls below it at levels 0–2 (10.59% → 6.22%,
+    14.65% → 7.38%, 14.99% → 7.88%; level 3: 14.16% → 8.10%). At level 0 the selection-aware bound
+    (7.7%) and the regime-mix stress test fail as well.
+
+SPY 2017–2026, before → after:
+
+| Pyramid level | GeoMean lower bound | Mean lower bound | Selection-aware bound | Drawdown bound |
+|---|---|---|---|---|
+| 0 | 29.95% → 28.80% | 32.64% → 31.34% | 26.0% → 25.3% | 7.73% → 8.09% |
+| 1 | 41.98% → 39.76% | 45.30% → 42.77% | 39.0% → 37.6% | 8.74% → 8.53% |
+| 2 | 47.14% → 43.04% | 50.28% → 46.67% | 44.6% → 42.8% | 8.29% → 8.47% |
+| 3 | 47.61% → 44.34% | 51.62% → 48.25% | 47.2% → 45.1% | 8.20% → 8.71% |
+
+**Rejected alternatives.**
+- **One-sided scoring formulas, (a).** This replaced center shift with the replicates' own bias
+  (|median θ* − θ̂|/SE, for every method), dropped length, and scored ordering on lower-tail coverage.
+  With length gone both methods scored about 1e-4 and the bias term differed only by Monte Carlo
+  noise: 542 tournaments on SPY 2021–2025 flipped from BCa to m-out-of-n by chance, and SPY_10 went
+  from 0% to 40%. A dead zone of 0.25 SE on the bias term, (a′), removed the noise and gave the same
+  decisions as change 1 (14 accepted). It was not adopted: it needs new scoring formulas and a dead-zone
+  constant chosen against noise, while change 1 reuses the tournament as designed, with no new
+  constants.
+- **The pivot form for m-out-of-n.** It is the form the theory justifies, but at 9 trades the PF
+  replicates have skewness 2–3, and reflecting that long upper tail drives the lower bound far down
+  (SPY_24: 0.77 → −1.66). On SPY 2021–2025 it accepted 9 with change 1 and 8 with (a′), rejecting
+  SPY_106, 24, 4, 66 and 74. It was stricter than BCa alone, which accepts SPY_106 (+0.66) and SPY_4
+  (+0.05). Neither form is well founded at these sizes, so m-out-of-n is excluded there instead.
+- **A fallback when BCa is gated out.** Below 20 trades it would mean falling back to the method the
+  exclusion removes. The strategy fails, with the reason stated.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
