@@ -323,7 +323,9 @@ palsearch --data DIA_IS.txt --long 1.08202,1.394308 --short 1.197429,1.211169 \
 
 `palsearch --help` lists every option. `scripts/palsearch_helper.sh` (installed next to
 `palsearch`) asks for the symbol, format and split dates, runs `palsearch --setup` into a new
-`<SYM>_Search_<Mon>_<DD>_<YYYY>_<HHMM>` directory and prints the `PalValidator --settings` command.
+`<SYM>_Search_<Mon>_<DD>_<YYYY>_<HHMM>` directory and prints the two `PalValidator --settings`
+commands (same-day exits no and yes), with the validation profile of its `--profile` option (default
+`standard`).
 
 - **Catalog** (DESIGN.md §9.3): `--catalog` is optional. Without it palsearch uses
   `PALSEARCH_CATALOG`, else the installed `<prefix>/share/palvalidator/pal_template_catalog.json`,

@@ -8,16 +8,27 @@
 #         <SYMBOL>_Validation/<timeframe>/Roc<N>/Validation_Files/...
 #
 # Usage:
-#     palsearch_helper.sh [--force] DATA_FILE [-- extra palsearch options...]
+#     palsearch_helper.sh [--force] [--profile NAME|FILE] DATA_FILE [-- extra palsearch options...]
 #
 # The script asks for the symbol, the data format, the in-sample end date and the
 # out-of-sample end date. Anything after "--" is passed unchanged to palsearch
 # (for example: -- --min-trades 20 --window 500).
 #
-# The validation exit rules are chosen when PalValidator runs, which asks for them.
+# At the end it prints the two PalValidator commands that validate the search, one
+# with same-day exits "no" and one with "yes", to run in the Risk_Reward_* directory
+# that holds the patterns. Their results go to separate <Method>_SameDayExit_False/
+# and <Method>_SameDayExit_True/ directories. The script does not run PalValidator.
 #
-#   --force   replace the output directory if it already exists (only when two
-#             runs start in the same minute) instead of stopping
+#   --force           replace the output directory if it already exists (only when
+#                     two runs start in the same minute) instead of stopping
+#   --profile NAME|FILE
+#                     the validation profile in the printed PalValidator commands
+#                     (default: standard). It answers every question except
+#                     same-day exits, which --same-day-exits sets. "none" prints the
+#                     commands without a profile, and PalValidator asks its
+#                     questions. A FILE (containing / or ending in .json) must exist
+#                     and is printed as an absolute path. A NAME (letters, digits,
+#                     . _ -) is looked up by PalValidator, not by this script.
 #
 # Environment:
 #   PALSEARCH   the palsearch executable to run (default: palsearch on PATH)
@@ -31,21 +42,44 @@ PALSEARCH_BIN="${PALSEARCH:-palsearch}"
 # The local time the script starts, in PalValidator's file-name format (%b_%d_%Y_%H%M, C locale).
 START_STAMP=$(LC_ALL=C date +%b_%d_%Y_%H%M)
 
+# Prints the comment block at the top of this file (after the #! line and any empty comment
+# lines that open it), up to the first line that is not a comment, so the help always matches
+# the header.
 usage() {
-    sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//'
+    awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, "") } started || $0 != "" { started = 1; print }' "$0"
     exit "${1:-0}"
 }
 
 die() { echo "$PROG: error: $*" >&2; exit 1; }
 
+# Prints its arguments as one shell-quoted command line (printf %q), without a trailing space.
+quote_words() {
+    local out="" word
+    for word in "$@"; do
+        out+=" $(printf '%q' "$word")"
+    done
+    echo "${out# }"
+}
+
 # ---------------------------------------------------------------- arguments
 force=0
+profile="standard"
+profile_given=0
 data_file=""
 extra=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help) usage 0 ;;
         --force)   force=1; shift ;;
+        --profile|--profile=*)
+                   (( ! profile_given )) || die "--profile given twice"
+                   profile_given=1
+                   if [[ "$1" == --profile=* ]]; then
+                       profile="${1#--profile=}"; shift
+                   else
+                       [[ $# -ge 2 ]] || die "--profile needs a NAME, a FILE or none"
+                       profile="$2"; shift 2
+                   fi ;;
         --)        shift; extra=("$@"); break ;;
         -*)        die "unknown option '$1' (palsearch options go after --)" ;;
         *)         [[ -z "$data_file" ]] || die "only one data file may be given"
@@ -54,6 +88,18 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$data_file" ]] || { echo "$PROG: error: no data file given" >&2; usage 2; }
 [[ -f "$data_file" ]] || die "data file not found: $data_file"
+
+# The profile is checked now, so a bad one stops the script before the search runs.
+if [[ "$profile" == "none" ]]; then
+    profile=""
+elif [[ "$profile" == */* || "$profile" == *.json ]]; then
+    # A file, as PalValidator decides it. The commands run in the Risk_Reward_* directory, so
+    # print it as an absolute path.
+    [[ -f "$profile" ]] || die "profile file not found: $profile"
+    profile="$(cd -- "$(dirname -- "$profile")" && pwd)/$(basename -- "$profile")"
+elif [[ ! "$profile" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    die "invalid profile name '$profile' (letters, digits and . _ - only; a file needs a / or .json)"
+fi
 command -v "$PALSEARCH_BIN" >/dev/null 2>&1 || die "palsearch not found ('$PALSEARCH_BIN'); install it or set PALSEARCH"
 
 # ---------------------------------------------------------------- questions
@@ -156,14 +202,20 @@ ir=$(find "$outdir" -name "${symbol}_IR.txt" -print -quit 2>/dev/null || true)
 if [[ -n "$settings" && -n "$ir" ]]; then
     # PalValidator runs in the directory holding the patterns (the target multiple's
     # Risk_Reward_* directory), one level below the settings file.
-    echo "Done. To validate, run:"
+    pv=(PalValidator --settings "../$(basename "$settings")")
+    [[ -z "$profile" ]] || pv+=(--profile "$profile")
+    echo "Done. To validate, run both (same-day exits no, then yes):"
     echo
-    echo "  cd $(printf '%q' "$(dirname "$ir")") && PalValidator --settings ../$(basename "$settings")"
+    echo "  cd $(printf '%q' "$(dirname "$ir")")"
+    for sde in no yes; do
+        echo "  $(quote_words "${pv[@]}" --same-day-exits "$sde")"
+    done
     echo
-    echo "PalValidator asks for the validation exit rules (and shows the search's, PAL's, for"
-    echo "reference). Run it twice, answering same-day exits \"no\" the first time and \"yes\" the"
-    echo "second: the results go to separate directories, <Method>_SameDayExit_False/ and"
-    echo "<Method>_SameDayExit_True/, so the second run does not overwrite the first."
+    if [[ -n "$profile" ]]; then
+        echo "The results go to separate <Method>_SameDayExit_False/ and <Method>_SameDayExit_True/ directories; the profile answers every other question, and --same-day-exits overrides its value."
+    else
+        echo "The results go to separate <Method>_SameDayExit_False/ and <Method>_SameDayExit_True/ directories; PalValidator will ask its other questions."
+    fi
 else
     echo "Done, but the settings or pattern file was not found under $outdir; see the search summary"
     echo "(${outdir}/${symbol}_search_summary.txt)."
