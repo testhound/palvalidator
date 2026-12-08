@@ -1134,14 +1134,193 @@ worth the risk. The IEF result stands as a correct failure.
 Revisit only if several systems ever share one pool of capital. Then a system's capital is committed
 only while it is invested, and the hurdle could apply to the pool's return or allow for participation.
 
-### 8.16 Idea: pooling out-of-sample evidence across related markets (open)
+### 8.16 Pooling out-of-sample evidence across related markets (decided: staged plan; stage 1 measured)
 For a market with few regimes in its history (for example, Treasury ETFs with one long rate cycle),
 one market's out-of-sample period gives little independent evidence. Related markets that trade the
-same factor (IEF, IEI, TLH, TLT, GOVT: Treasuries of different maturities) could be tested together:
-a pattern validated on one is tested out of sample on the others, or the evidence is pooled across
-them. The markets are strongly correlated, so pooled evidence is not independent; any test must
-allow for that (for example, by block or cluster resampling across markets on the same dates). Not
-designed or scheduled.
+same factor (IEF, IEI, TLH, TLT, GOVT, SHY: Treasuries of different maturities) could be tested
+together: a pattern validated on one is tested out of sample on the others, or the evidence is pooled
+across them. The markets are strongly correlated, so pooled evidence is not independent, and every
+pooled test must allow for that.
+
+**Goal (owner).** More independent out-of-sample trades for the permutation test and the bootstrap
+than one market gives.
+
+**Decisions (owner):**
+1. **Each market's own target and stop.** A pattern tested on another market uses that market's own
+   palsetup target and stop (volatility scaling), with its price comparisons unchanged. The
+   substitution is explicit: an option names the source market, so an IR file exported for a
+   different market is still an error without it. Target and stop are part of the pattern hash, and
+   so the bootstrap seeds, so the substituted pattern hashes differently from its source. Reports
+   must therefore show the source pattern next to the substituted one.
+2. **Pooled tests allow for correlation:**
+   - the bootstrap resamples whole dates (cluster resampling: all markets' trades on a date stay
+     together), with a matching delete-cluster jackknife for the BCa acceleration;
+   - the permutation test shuffles all markets in step: one shared day order, applied to every
+     market on aligned dates;
+   - trade-count minimums (the 9-trade minimum, the n ≥ 20 rule of Section 8.19) count distinct
+     dates, not trades.
+3. **One split for the family.** Every market uses the source market's split dates, and the reserve
+   is untouched in all of them.
+4. **Staged plan.** Each stage decides whether the next is worth building:
+   1. measure signal and outcome overlap across the markets;
+   2. cross-market replication: validate the source market's survivors on each other market with
+      substituted targets and stops, with palvalidator otherwise unchanged;
+   3. pooled bootstrap;
+   4. pooled permutation test.
+
+**Open question: unadjusted or total-return-adjusted prices for distribution-paying ETFs.** The data
+files are not adjusted for distributions. On each ex-dividend day the price drops by about one month's
+coupon, and the six Treasury ETFs go ex on the same day (the first trading day of the month). The drop
+is not a tradable edge: a short pays the distribution, and a long receives it. It can still make
+patterns look profitable on ex-dates, and it can create apparent cross-market agreement, because every
+market moves the same way that day. In the scratch measurement, the first trading day of the month
+underperformed the other days by about one month's coupon in every market, tracking the level of
+yields: near zero in 2021–2022, and about −0.3% in 2025 for IEF and SHY (3.5 daily standard
+deviations for SHY). Stage 1 reports its overlap figures separately for trades that span an ex-date
+and those that do not. Whether to move these ETFs to total-return-adjusted data depends on that
+split.
+
+**Data quality.** Before measuring, every bar of the six files up to the out-of-sample end was
+screened for bad prints: a high or low more than 3 times the 20-day average true range beyond both
+the previous and the next close.
+- **Out-of-sample:** one bad bar, GOVT 2024-12-31, a 2.25% rise reversed the next day while IEF and
+  TLH fell. The owner corrected it from 5-minute data (22.51, 22.52, 22.45, 22.463). The next bar,
+  2025-01-02, was checked the same way and is correct. Every other out-of-sample flag, at 2 times as
+  well as 3 times, fell on a date when all six markets moved together (2023-03-13 to 03-15,
+  2023-05-01, 2025-04-04), so they are real moves.
+- **Corrected earlier by the owner and now clean:** GOVT 2018-02-05 and 2019-05-01, IEI 2020-04-27,
+  TLH 2023-09-05.
+- **In-sample, still to correct (they do not affect the out-of-sample measurement):** IEI 2010-05-06
+  (high 168.96 with closes near 112), TLH 2015-08-24 (high 156.80 with closes near 137), GOVT
+  2013-09-05 (open and high 25.19 with closes near 24.0), SHY 2012-01-06 and 2014-10-13, IEI
+  2007-12-03, IEI and TLH 2008-06-02, and smaller ones (3 to 5 times the average true range) in GOVT
+  2012-05-25 and 2015 (04-02, 04-06, 04-29, 05-29).
+- Flags on dates shared by most markets (2013-06-19, 2014-10-15, 2020-03-09, 2021-02-25) are real
+  moves.
+
+GOVT is not in SecurityAttributes, so it uses the default 0.01 tick; that is fine for this purpose.
+The backtester's broker looks up the tick by symbol and throws for GOVT
+(`No SecurityAttributes for symbol: GOVT`), so palvalidator cannot backtest GOVT until it is added
+to SecurityAttributes. The stage 1 measurement ran GOVT's bars under IEF's attributes (an ETF with
+a 0.01 tick).
+
+**Stage 1 results (IEF source, December 2026).**
+- **Setup.**
+  - The source was the IEF search `IEF_Search_Dec_08_2026_1638`, `Risk_Reward_1_1`, with its two
+    Unadjusted validations: same-day exits no (65 permutation survivors, 2 final survivors) and yes
+    (67 and 1). Both used a maximum hold of 8 bars on each side.
+  - The out-of-sample period was 2023-01-03 to 2026-05-29: 854 bars, on the same dates in all six
+    markets.
+  - Every permutation survivor was backtested on every market, unchanged except for that market's
+    own palsetup target and stop (the 1.0 multiple, IEF's split dates), with the exit rules of its
+    validation. The backtester was the production one, as palvalidator's backtesting stage runs it:
+    one pattern on a one-security portfolio.
+  - The IEF trades reproduce the validation reports exactly (trades, wins and bars of all three
+    final survivors).
+
+  | Market | Long target / stop (%) | Short target / stop (%) |
+  |---|---|---|
+  | IEF | 0.4554 / 0.5500 | 0.5098 / 0.4937 |
+  | IEI | 0.2538 / 0.3029 | 0.2715 / 0.2894 |
+  | TLH | 0.6580 / 0.7882 | 0.7239 / 0.7192 |
+  | TLT | 0.9327 / 1.1447 | 1.0652 / 1.0213 |
+  | GOVT | 0.2791 / 0.3419 | 0.3026 / 0.3192 |
+  | SHY | 0.0951 / 0.1065 | 0.0946 / 0.1069 |
+
+- **Per market** (same-day exits no; the other validation is within a few hundredths). Medians
+  across the 65 patterns:
+
+  | Market | Trades | Signal dates shared with IEF | Same outcome on shared dates | Win rate | PF |
+  |---|---|---|---|---|---|
+  | IEF | 10 | | | 0.70 | 2.37 |
+  | IEI | 7 | 0.60 | 1.00 | 0.62 | 1.47 |
+  | TLH | 7 | 0.60 | 1.00 | 0.60 | 1.45 |
+  | TLT | 6 | 0.50 | 1.00 | 0.60 | 1.22 |
+  | GOVT | 7 | 0.86 | 1.00 | 0.60 | 1.30 |
+  | SHY | 5 | 0.29 | 1.00 | 0.60 | 1.36 |
+
+  Over all trades, the outcome on a date shared with IEF was the same 85–93% of the time, depending
+  on the market. The patterns replicate on the other markets, but more weakly (PF 1.3–1.6 over all
+  trades, against IEF's 2.2).
+- **Pooled evidence.** A pattern's trades on all six markets fall on about twice as many distinct
+  signal dates as it has IEF trades. The median is 41 pooled trades on 20 distinct dates, against
+  10 IEF trades. Without SHY, it is 37 trades on 18 dates (1.75 times IEF's trades). About two
+  trades share each date, and their outcomes mostly agree. So the gain in independent dates is
+  about 2 times, not 6 times, and the cluster resampling of decision 2 is needed.
+- **Final survivors** (all six markets):
+  - Index 35 long: IEF 12 trades, PF 10.7. Pooled, 51 trades on 23 dates. The outcome on a shared
+    date agreed every time (22 of 22). PF ranges from 0.96 (SHY) to 5.6 (GOVT).
+  - Index 44 short: IEF 12 trades, PF 7.1. Pooled, 41 trades on 23 dates. It fails on TLH (PF
+    0.67) and SHY (0 of 3 wins).
+- **Ex-dividend split.** About 10% of trades span an ex-date (first trading day of the month).
+  Across all permutation survivors:
+  - long trades that span one do much worse: PF 0.19 on IEI, 0.27 on GOVT, 0 wins in 9 on SHY,
+    and 1.48 on IEF against 2.23 for the rest;
+  - short trades that span one do better: PF 2.67 on IEF, and 18 on SHY.
+
+  This is the unadjusted distribution drop: a long loses it and a short gains it, though neither
+  happens in a real account. The figures without the spanning trades are close to the figures for
+  all trades, so the overlap results above do not depend on them. The open question above stays
+  open.
+
+**Survey for stages 2–4 (read from code).**
+- **Backtester.** A Portfolio can hold several securities, and the backtester runs them on one
+  timeline. But PalStrategy takes its target and stop from the pattern, so one strategy cannot
+  have per-market values. Also, PalMetaStrategy builds its filter from the first security only, and
+  no test runs a PAL strategy on several securities. So each market is backtested on its own, with
+  its own clone of the pattern (`PriceActionLabPattern::clone(profitTarget, stopLoss)` already
+  exists), and the trades are merged. Positions carry their symbol and dates.
+- **Substitution.** Settings mode checks that every pattern's target and stop equal the settings
+  file's (`checkPatternTargetsAndStops`, SettingsMode.cpp). That check is the "mismatched export"
+  error of decision 1. The substitution option has to apply after it, naming the source market.
+  Nothing compares the IR's `File:` name with the data.
+- **Identity and seeds.** `PalStrategy::deterministicHashCode()` is the pattern hash. The bootstrap
+  CRN key is built from it (`makeCRNKey`), and so are the Masters and Romano-Wolf maps. A
+  substituted pattern hashes differently. If two markets ever share a target and stop, they would
+  also share a key, so pooled code should add the market (or the market set) to the key.
+- **Bootstrap (stage 3).** The resampler is a template parameter, and every engine passes it one
+  flat vector of `SampleType`. Trade level is `IIDResampler<Trade<Decimal>>`, and BCa takes its
+  jackknife from the resampler. So a `DateCluster` element (one date's trades from every market),
+  resampled with the existing `IIDResampler`, gives cluster resampling. Its existing delete-one
+  jackknife is then the delete-one-date jackknife. Every n-based gate counts elements, so it would
+  count dates without change: `kBcaMinSampleSize`, `kPercentileTMinSampleSize`,
+  `kMOutOfNMinTradeSampleSize`, m-out-of-n's subsample size, and Percentile-T's outer size.
+  - Needed: a statistic overload over `DateCluster`, and `makeBCa` overloads for it in
+    `TradingBootstrapFactory` (the other engines are already generic over `SampleType`).
+  - Also needed: a strategy id for the pooled CRN key, and a pooled entry point outside the
+    one-market `StrategyAnalysisContext`.
+  - The 9-trade minimum (`FilteringPipeline.cpp`) counts `tradeLevelReturns.size()` and would have
+    to count distinct dates.
+  - `Trade<Decimal>` carries no dates today. `ClosedPositionHistory::getTradeLevelReturns` drops
+    them.
+- **Permutation test (stage 4).**
+  - Today's per-permutation RNG is a thread-local PCG32 seeded from entropy
+    (`PermutationTestComputationPolicy.h`, `RandomMersenne::withStream`). The permutation index is
+    ignored, and there is no CRN key, so runs are not reproducible (Section 8.9).
+  - The shuffle itself depends only on the bar count and the engine state, never on prices (N0,
+    N1; Lemire bounded draws). So one keyed engine per permutation, copied to every market, would
+    give the same day order on aligned dates. N2's block size comes from each market's data and
+    would have to be shared.
+  - `MonteCarloPermuteMarketChanges` rejects a strategy with more than one security, so an in-step
+    test needs a new driver: one `SyntheticCache` per market and one shared permutation.
+  - `RegularizedLogProfitFactorPolicy` computes a regularized log profit factor from the bar-level
+    returns of all trades (`getAllHighResReturns`). The formula does not depend on the security, so
+    pooled bars just make it the log PF of the pooled bar returns, weighted by each market's bars in
+    the market. Its 9-trade minimum would apply to the pooled count, so it would need to count
+    distinct dates.
+- **Where an orchestrator sits.** Above `runValidationWorker` (palvalidator `main.cpp`), as a
+  market-family driver. It would:
+  - load one configuration per market (the source IR and each market's data and palsetup values);
+  - clone the patterns with substituted targets and stops;
+  - check that the dates align;
+  - run the existing per-market pipeline unchanged for stage 2;
+  - pool trades and statistics for stages 3–4.
+
+  The backtester, the strategies, the validation methods and the filtering stages can be wrapped
+  unchanged for stage 2. Core changes start at stage 3, in the bootstrap factory and the trade
+  type, and at stage 4, with a multi-market permutation driver and keyed seeding. No existing class
+  handles several markets. palholdinganalysis's `MetastrategyComposer` joins dated returns and
+  could be reused for date alignment.
 
 ### 8.17 The Unadjusted method's synthetic null model (done)
 The permutation test's synthetic series are built from ratios (`SyntheticTimeSeries.h`). Each
