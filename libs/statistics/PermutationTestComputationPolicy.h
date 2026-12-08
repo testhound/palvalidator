@@ -369,11 +369,13 @@ namespace mkc_timeseries
    *
    * @tparam NullModel
    *   The synthetic null model used to generate permuted series.
-   *   Defaults to SyntheticNullModel::N0_PairedDay, which is appropriate for
-   *   price-action strategies that use only bar bodies (O and C) and fixed
-   *   percentage exits. Use N1_MaxDestruction or N2_BlockDays if your strategies
-   *   are sensitive to the gap/intraday-shape joint distribution or to
-   *   inter-day clustering respectively.
+   *   Defaults to SyntheticNullModel::N1_MaxDestruction (Masters' method):
+   *   the overnight gaps and the intraday shapes (H/L/C relative to the open)
+   *   are shuffled independently. N0_PairedDay shuffles whole days, keeping
+   *   each gap with its day's shape; N2_BlockDays shuffles blocks of whole days,
+   *   keeping local volatility regimes. palvalidator's Unadjusted method takes
+   *   the model from --null-model (default N1); Benjamini-Hochberg uses this
+   *   default. See SyntheticNullModel.h.
    *
    * @tparam EarlyStoppingPolicy
    *   Policy controlling whether the permutation loop may stop before

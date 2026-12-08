@@ -240,7 +240,8 @@ void filterMetaStrategy(
     bool performTradeLevelBootstrapping = false,
     bool sameDayExits = false,
     const mkc_timeseries::StrategyOptions& metaStrategyOptions =
-        mkc_timeseries::defaultStrategyOptions)
+        mkc_timeseries::defaultStrategyOptions,
+    mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction)
 {
     const Num confidenceLevel = Num("0.95");
  
@@ -258,7 +259,8 @@ void filterMetaStrategy(
                                  oosSpreadStats,
                                  inSampleDates,
                                  sameDayExits,
-                                 metaStrategyOptions);
+                                 metaStrategyOptions,
+                                 nullModel);
  
     os << std::string(80, '=') << std::endl;
 }
@@ -409,7 +411,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
  
     // Create bootstrap log file and tee to both cout and file
     const std::string bootstrapPath = createBootstrapFileName(
-        config->getSecurity()->getSymbol(), validationMethod, sameDayExits);
+        config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
     std::ofstream bootstrapFile(bootstrapPath);
     TeeStream bootlog(std::cout, bootstrapFile);
  
@@ -462,7 +464,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 config->getInsampleDateRange(),
                                 tradeLevelBootstrapping,
                                 sameDayExits,
-                                metaStrategyOptions);
+                                metaStrategyOptions,
+                                params.nullModel);
     }
  
     bootlog << "Performance filtering results: " << filteredStrategies.size() << " passed, "
@@ -471,7 +474,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
  
     // Write the performance-filtered surviving patterns to the basic file
     if (!filteredStrategies.empty()) {
-        std::string fn = createSurvivingPatternsFileName(config->getSecurity()->getSymbol(), validationMethod, sameDayExits);
+        std::string fn = createSurvivingPatternsFileName(config->getSecurity()->getSymbol(), validationMethod, sameDayExits,
+                                                     params.nullModel);
         std::ofstream survivingPatternsFile(fn);
         std::cout << "Writing surviving patterns to file: " << fn << std::endl;
  
@@ -541,7 +545,8 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
  
             // Write Monte Carlo permutation survivors to file for potential future use
             survivorFileName = createPermutationTestSurvivorsFileName(config->getSecurity()->getSymbol(),
-                                                                      validationMethod, sameDayExits);
+                                                                      validationMethod, sameDayExits,
+                                                                      params.nullModel);
             writePermutationTestSurvivors(survivingStrategies, survivorFileName);
             std::cout << "Monte Carlo permutation survivors written to: " << survivorFileName << std::endl;
             std::cout << "These can be used later for bootstrap-only analysis." << std::endl;
@@ -726,7 +731,8 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
             policyName,
             params.permutations,
             runOptions.getSameDayExits(),
-            runOptions.toStrategyOptions());
+            runOptions.toStrategyOptions(),
+            params.nullModel);
         runValidationWorker(std::move(validation), config, params, ValidationMethod::Unadjusted, policyName,
                             numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
@@ -758,6 +764,11 @@ void usage()
     printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
     printf("                RegularizedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
     printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
+    printf("  --null-model N1|N0|N2 : The Unadjusted method's synthetic null model (how the permuted\n");
+    printf("                series are shuffled): N1 (N1_MaxDestruction, the default; Masters' method, as\n");
+    printf("                the other methods use) shuffles gaps and day shapes independently; N0\n");
+    printf("                (N0_PairedDay) shuffles whole days; N2 (N2_BlockDays) shuffles blocks of days.\n");
+    printf("                N0 and N2 are for robustness checks. Only with the Unadjusted method.\n");
     printf("  All other parameters will be requested via interactive prompts.\n");
 }
 
@@ -770,6 +781,7 @@ int main(int argc, char **argv)
     std::string configurationFileName;
     std::optional<palvalidator::SettingsModeRequest> settingsRequest;
     std::optional<std::string> targetMultipleArg, irFileArg, policiesArg, permutationPolicyArg;
+    std::optional<mkc_timeseries::SyntheticNullModel> nullModelArg;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -781,7 +793,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies" ||
-            a == "--permutation-policy") {
+            a == "--permutation-policy" || a == "--null-model") {
             if (i + 1 >= argc) {
                 std::cout << "Error: " << a << " needs a value." << std::endl;
                 usage();
@@ -796,6 +808,14 @@ int main(int argc, char **argv)
                 policiesArg = value;
             else if (a == "--permutation-policy")
                 permutationPolicyArg = value;
+            else if (a == "--null-model") {
+                nullModelArg = mkc_timeseries::parseSyntheticNullModel(value);
+                if (!nullModelArg) {
+                    std::cout << "Error: --null-model must be N1 (N1_MaxDestruction), N0 (N0_PairedDay) or N2 "
+                                 "(N2_BlockDays); got " << value << "." << std::endl;
+                    return 1;
+                }
+            }
             else
                 irFileArg = value;
             continue;
@@ -1125,6 +1145,16 @@ int main(int argc, char **argv)
         // No policy needed for bootstrap-only mode
     }
 
+    // The Unadjusted method's synthetic null model (--null-model; default N1_MaxDestruction). The
+    // other methods always use N1_MaxDestruction, and bootstrap-only runs no permutations.
+    if (nullModelArg && (validationMethod != ValidationMethod::Unadjusted ||
+                         params.pipelineMode == PipelineMode::BootstrapOnly)) {
+        std::cout << "Error: --null-model applies only to the Unadjusted method's permutation test "
+                     "(the other methods always use N1_MaxDestruction)." << std::endl;
+        return 1;
+    }
+    params.nullModel = nullModelArg.value_or(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+
     // Get risk parameters from user and store globally
     g_riskParameters = getRiskParametersFromUser();
 
@@ -1164,6 +1194,9 @@ int main(int argc, char **argv)
     if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
         params.pipelineMode == PipelineMode::PermutationOnly) {
         std::cout << "Permutations: " << params.permutations << std::endl;
+        std::cout << "Synthetic Null Model: "
+                  << palvalidator::utils::describeNullModel(validationMethod, params.nullModel)
+                  << (nullModelArg ? " (--null-model)" : "") << std::endl;
         std::cout << "P-Value Threshold: " << params.pValueThreshold << std::endl;
         if (validationMethod == ValidationMethod::BenjaminiHochberg) {
             std::cout << "False Discovery Rate: " << params.falseDiscoveryRate << std::endl;

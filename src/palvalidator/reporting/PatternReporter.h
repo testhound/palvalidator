@@ -43,7 +43,8 @@ public:
         const std::vector<std::shared_ptr<PalStrategy<Num>>>& strategies,
         const std::string& securitySymbol,
         ValidationMethod method,
-        bool sameDayExits = false
+        bool sameDayExits = false,
+        mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction
     );
 
     /**
@@ -90,7 +91,8 @@ public:
         const Num& pValueThreshold,
         std::shared_ptr<Security<Num>> baseSecurity,
         const std::vector<std::shared_ptr<PalStrategy<Num>>>& performanceFilteredStrategies = {},
-        bool sameDayExits = false
+        bool sameDayExits = false,
+        mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction
     );
 
 private:

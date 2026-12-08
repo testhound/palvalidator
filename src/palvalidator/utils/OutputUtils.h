@@ -84,7 +84,9 @@ private:
  */
 std::string createBootstrapFileName(const std::string& securitySymbol,
                                    ValidationMethod method,
-                                   bool sameDayExits = false);
+                                   bool sameDayExits = false,
+                                   mkc_timeseries::SyntheticNullModel nullModel =
+                                       mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Create a surviving patterns filename for the given security and method
@@ -95,7 +97,9 @@ std::string createBootstrapFileName(const std::string& securitySymbol,
  */
 std::string createSurvivingPatternsFileName(const std::string& securitySymbol,
                                            ValidationMethod method,
-                                           bool sameDayExits = false);
+                                           bool sameDayExits = false,
+                                           mkc_timeseries::SyntheticNullModel nullModel =
+                                               mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Create a detailed surviving patterns filename for the given security and method
@@ -106,7 +110,9 @@ std::string createSurvivingPatternsFileName(const std::string& securitySymbol,
  */
 std::string createDetailedSurvivingPatternsFileName(const std::string& securitySymbol,
                                                    ValidationMethod method,
-                                                   bool sameDayExits = false);
+                                                   bool sameDayExits = false,
+                                                   mkc_timeseries::SyntheticNullModel nullModel =
+                                                       mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Create a detailed rejected patterns filename for the given security and method
@@ -117,7 +123,9 @@ std::string createDetailedSurvivingPatternsFileName(const std::string& securityS
  */
 std::string createDetailedRejectedPatternsFileName(const std::string& securitySymbol,
                                                    ValidationMethod method,
-                                                   bool sameDayExits = false);
+                                                   bool sameDayExits = false,
+                                                   mkc_timeseries::SyntheticNullModel nullModel =
+                                                       mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Create a permutation test survivors filename for intermediate storage
@@ -128,7 +136,9 @@ std::string createDetailedRejectedPatternsFileName(const std::string& securitySy
  */
 std::string createPermutationTestSurvivorsFileName(const std::string& securitySymbol,
                                                   ValidationMethod method,
-                                                  bool sameDayExits = false);
+                                                  bool sameDayExits = false,
+                                                  mkc_timeseries::SyntheticNullModel nullModel =
+                                                      mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Create a unified meta-strategy performance filename for the given security and method
@@ -139,7 +149,9 @@ std::string createPermutationTestSurvivorsFileName(const std::string& securitySy
  */
 std::string createUnifiedMetaStrategyPerformanceFileName(const std::string& securitySymbol,
                                                         ValidationMethod method,
-                                                        bool sameDayExits = false);
+                                                        bool sameDayExits = false,
+                                                        mkc_timeseries::SyntheticNullModel nullModel =
+                                                            mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
  * @brief Write Monte Carlo permutation test survivors to file using LogPalPattern

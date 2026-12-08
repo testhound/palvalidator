@@ -1040,6 +1040,45 @@ them. The markets are strongly correlated, so pooled evidence is not independent
 allow for that (for example, by block or cluster resampling across markets on the same dates). Not
 designed or scheduled.
 
+### 8.17 The Unadjusted method's synthetic null model (done)
+The permutation test's synthetic series are built from ratios (`SyntheticTimeSeries.h`). Each
+bar is split into a gap (open / previous close) and a day shape (high, low and close / open, always
+kept together). The first bar is fixed, and only the order changes, so every synthetic series has
+the source's total change (drift). The null model says how the factors are shuffled:
+- `N1_MaxDestruction`: gaps and day shapes are shuffled independently (Masters' method);
+- `N0_PairedDay`: whole days are shuffled, each gap staying with its day's shape;
+- `N2_BlockDays`: blocks of whole days are shuffled, keeping local volatility regimes.
+
+Masters, Romano-Wolf and Benjamini-Hochberg always used N1. The Unadjusted method was hard-wired to
+N0 (`PolicyFactory.cpp`). A comment in `PermutationTestComputationPolicy.h` said N0 was the default;
+the default there is N1.
+
+Decided and done (owner):
+- The Unadjusted method's model is a setting, `--null-model N1|N0|N2` (or the full name), default
+  **N1**, as the other methods use. N0 and N2 are for robustness checks. Giving it with another
+  method, or in bootstrap-only mode, is an error.
+- The configuration summary and the detailed surviving-patterns report show `Synthetic Null Model:`;
+  for the other methods it reads N1, "fixed for this method".
+- With N0 or N2 the output folder and the file names in it end in `_N0` or `_N2`
+  (`Unadjusted_SameDayExit_True_N0/SPY_Unadjusted_SameDayExit_True_N0_...`), so robustness runs
+  never mix with N1 runs. N1, the default, keeps the existing names.
+- The names and parsing are in `libs/timeseries/SyntheticNullModel.h`, where the enum now lives.
+- The misleading comment is corrected.
+
+SPY (22,228 patterns, Unadjusted, `RegularizedLogProfitFactorPolicy`, 10,000 permutations, same-day
+exits, 8/8 bars; fixed seed, one thread), N0 vs N1:
+
+| | N0 (before) | N1 (after) |
+|---|---|---|
+| Permutation survivors (long / short) | 201 (155 / 46) | 215 (166 / 49) |
+| Final survivors (long / short) | 13 (13 / 0) | 13 (13 / 0) |
+
+- 194 permutation survivors are common. The 21 found only with N1 have p-values 0.027 to 0.050
+  under N1; the 7 found only with N0 have 0.035 to 0.050 under N0. All are near the threshold.
+- For comparison, two N0 runs with different random numbers differ by 3 and 5 patterns (201 vs
+  203). N1 passes about 7% more patterns, all near the threshold.
+- The final survivors are the same 13 patterns, and the meta-strategy's report is identical.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`
