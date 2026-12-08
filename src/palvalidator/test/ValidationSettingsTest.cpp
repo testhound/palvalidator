@@ -230,7 +230,7 @@ TEST_CASE("Bootstrap Analysis Only: the survivor file; the method is Unadjusted"
   ValidationSettings given = withOptions({{"--pipeline", "bootstrap-only"}, {"--survivor-file", survivors.path.string()}});
   CHECK_THAT(ask(given, std::string(7, '\n')), !ContainsSubstring("survivor strategies file"));
   CHECK_THROWS_WITH(withOptions({{"--survivor-file", "/no/such/survivors.txt"}}),
-                    ContainsSubstring("Invalid or missing Monte Carlo survivor file"));
+                    "--survivor-file: invalid or missing Monte Carlo survivor file: /no/such/survivors.txt");
 }
 
 TEST_CASE("Bad option values are errors", "[ValidationSettings]")

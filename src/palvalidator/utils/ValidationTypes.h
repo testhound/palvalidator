@@ -43,6 +43,10 @@ struct ValidationParameters
     /// The Unadjusted method's synthetic null model (--null-model); the other methods always use
     /// N1_MaxDestruction.
     mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction;
+    /// The run's settings as reported (DESIGN.md 9.6): the profile line and every setting with its
+    /// source (SettingsReport). Written at the head of the detailed surviving-patterns report and the
+    /// bootstrap log; empty when the caller does not give it (the reports then keep their old lines).
+    std::string settingsReport;
 };
 
 /**

@@ -841,6 +841,15 @@ survivors file and the bootstrap results file (identical once sorted). In princi
 strategies can also matter beyond the order: if tied strategies have different exceedance counts, the step-down stops
 at whichever comes first.
 
+A second exception, seen in step P-2's SPY verification (Section 9.6): the **meta-strategy's
+bootstrap is not covered by the fixed-seed patch**. Two runs of the same fixed-seed, single-thread
+build (Bootstrap Analysis Only on the same 215 SPY survivors, same answers) gave the same 13 final
+survivors, a byte-identical detailed surviving-patterns report and surviving-patterns file, and the
+same required return (8%), but the meta-strategy's bootstrap bounds differed slightly (annualized
+GeoMean lower bound 11.50% vs 11.51%, and similar in the second decimal for the other levels), in
+the UnifiedMetaStrategy performance file and the bootstrap log. Comparisons of those two files between
+builds therefore need tolerance; the other output files compare byte for byte.
+
 Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
 and Romano-Wolf, strategies with tied baseline statistics receive the **same step-down decision**:
 they are one step of the step-down, all passing or all failing together, not ordered among
@@ -1682,7 +1691,7 @@ With `--output-dir`, the run summary belongs with the run's other outputs:
 - The resolved path is recorded in the settings file (`search.outputs.summary`; empty when the summary
   is only printed) and in the summary's header (`summary file: <path>`, only when a file is written).
 
-### 9.6 Validation profiles (decided)
+### 9.6 Validation profiles (decided; P-1 and P-2 built)
 
 **Goal.** palvalidator asks as many as 14 questions on a run (15 different questions in all), and
 most runs give the same answers. A
@@ -1958,7 +1967,56 @@ Not used in this run (profile): nullModel
     duplicates and `--max-hold`, options the run does not use); `ExitRulesPromptTest` unchanged and
     passing; `PolicyFileLookupTest` uses `--permutation-policy-file`.
 - P-2: profiles: the reader, the lookup, the checks, the standard profile and its install, the
-  summary's profile line, the report block, `--no-prompts`. Verification 2 and 3.
+  summary's profile line, the report block, `--no-prompts`. Verification 2 and 3. As built:
+  - `src/palvalidator/ValidationProfile.h/.cpp`: `locateProfile` (through `ResourceLocator`; the
+    places are reported as `working directory`, `user`, `installed`, `build tree`, and a file as
+    `--profile FILE`), `readValidationProfile` (rapidjson; the FNV-1a 64 hash is palsetup's
+    `fileContentHash`). Each value is checked by its option's code (`parseProfileSetting`), so a
+    profile and an option accept and reject the same values; messages name the file and the key
+    (`profile /…/p.json: settings.pValue: unknown key; did you mean pValueThreshold?`). A key is
+    suggested when it is within a small edit distance, or when the unknown key's letters appear in it
+    in order (`maxHoldLong` for `maxHoldingBarsLong`). A key given twice in the file is an error.
+  - `ValidationSettings`: one table of settings (key, which modes and methods use it) drives the
+    command-line errors, `dropUnusedProfileSettings` (the profile's unused settings are removed, so
+    they cannot reach the run, and their keys listed) and `missingSettings` (`--no-prompts`).
+    `mergeSettings` puts the profile under the command line.
+  - `src/palvalidator/SettingsReport.h/.cpp`: the settings lines, moved from `main()`'s summary, and
+    the profile lines (`Profile: none` without one). The summary prints the profile lines first, then
+    the settings-file lines, the ticker and the in-sample range, then the settings lines; the
+    surviving-patterns report and the bootstrap log get the profile and settings lines.
+  - Reports: `ValidationParameters::settingsReport` carries the block. The detailed
+    surviving-patterns report's summary is the ticker, the out-of-sample range, the block and the
+    survivor count. The bootstrap log file starts with `=== Validation Settings ===`, the block and a
+    rule; its stdout copy does not repeat it, and its `Exit rules:` line stays. The rejected-patterns
+    report has not been written since before this step (`generateReports` has it disabled), so it gets
+    nothing.
+  - `--no-prompts`: before any question, one error listing every missing key (only `pipeline` if the
+    mode is not given); a missing config file is an error instead of the question. The policy is the
+    policy file's default unless given (source `configured default; --no-prompts`).
+  - `src/palvalidator/profiles/standard.json`, installed to `share/palvalidator/profiles`, with a
+    build-tree copy in `build/src/palvalidator/profiles`.
+  - A profile's `permutationPolicy` is resolved with the policy file before any question, like the
+    option; its source reads `profile` or `profile: the configured default`.
+  - Verification (fixed-seed, single-thread builds of P-1 and P-2; the QQQ subset): typed answers
+    give byte-identical files on P-1 and P-2 (Full Unadjusted with survivors, Permutation Testing
+    Only, Bootstrap Analysis Only with same-day exits and 5/12), apart from the bootstrap log's new
+    head. A profile file with the same values, run with `--no-prompts` and no input, gives the same
+    files as P-1's typed run in each of those modes, and for Masters (2,000 permutations, p 0.2, bar
+    bootstrap, same-day exits, 5/12, family partitioning, risk 2.5/4) once the survivor order matched
+    (Section 8.9). `--profile standard --no-prompts` and Enter throughout give the same files and the
+    same summary values.
+  - The report block on real survivors (SPY, the 215 Unadjusted permutation survivors of Section
+    8.17, Bootstrap Analysis Only, `--profile standard --no-prompts --same-day-exits yes`): the
+    detailed surviving-patterns report starts with the block, then the same 13 survivors; after its
+    summary it is byte-identical to P-1's with the same answers typed, and so is the surviving-patterns
+    file. The meta-strategy's bootstrap bounds differ in the second decimal between any two runs,
+    also two runs of P-1's fixed-seed build (it is not covered by the fixed-seed patch); its required
+    return is the same (8%).
+  - Tests: `src/palvalidator/test/ValidationProfileTest.cpp` (values and types, every error,
+    precedence, unused settings dropped and listed, `--no-prompts`' missing keys per mode and method,
+    the standard profile against the prompts' defaults including the risk values, the lookup order
+    with temporary directories and `XDG_CONFIG_HOME`/`HOME`, the summary lines, the settings report's
+    exact text).
 - Then the driver (Section 9.4), which uses `--profile` and `--no-prompts`.
 
 #### Decisions (owner)

@@ -67,7 +67,33 @@ namespace palvalidator
     Setting<mkc_timeseries::SyntheticNullModel> nullModel;
     Setting<double> riskFreeRatePercent;
     Setting<double> riskPremiumPercent;
+
+    /// Profile keys whose settings this run does not use (dropUnusedProfileSettings), in the order
+    /// of the question table; listed in the summary and reports.
+    std::vector<std::string> notUsedProfileKeys;
   };
+
+  /// Every profile key, in the question table's order (DESIGN.md 9.6).
+  std::vector<std::string> settingKeys();
+
+  /// Parses one profile setting, given as text (a JSON string as is, a number in its shortest form,
+  /// true/false as yes/no), with the checks of its option; the source is "profile" and messages name
+  /// the key. Throws ValidationSettingsError.
+  void parseProfileSetting(const std::string& key, const std::string& value, ValidationSettings& settings);
+
+  /// Copies into `into` every setting `from` has and `into` has not (command line, then profile).
+  void mergeSettings(ValidationSettings& into, const ValidationSettings& from);
+
+  /// Removes the profile's settings that a run in this mode (and, once known, with this method) does
+  /// not use, recording their keys in notUsedProfileKeys (DESIGN.md 9.6, decision 3).
+  void dropUnusedProfileSettings(ValidationSettings& settings, utils::PipelineMode pipeline,
+                                 std::optional<utils::ValidationMethod> method);
+
+  /// For --no-prompts: the profile keys of the settings the run needs and nothing gives, in the
+  /// question table's order. Without a pipeline mode, only "pipeline" (the rest depends on it);
+  /// without a method in a permutation mode, "method" and the settings every method needs. The
+  /// policy and the null model are never missing: they have defaults that are not answers.
+  std::vector<std::string> missingSettings(const ValidationSettings& settings);
 
   /// Whether `option` is one of the validation-setting options (each takes a value).
   bool isValidationSettingOption(const std::string& option);

@@ -1,0 +1,21 @@
+{
+  "profileVersion": 1,
+  "description": "Every question answered with its default, as Enter answers it",
+  "settings": {
+    "pipeline": "full",
+    "permutations": 10000,
+    "pValueThreshold": 0.05,
+    "bootstrapSamples": 15000,
+    "bootstrapType": "trade",
+    "sameDayExits": false,
+    "maxHoldingBarsLong": 8,
+    "maxHoldingBarsShort": 8,
+    "method": "unadjusted",
+    "falseDiscoveryRate": 0.10,
+    "partitionByFamily": false,
+    "permutationPolicy": "default",
+    "nullModel": "N1",
+    "riskFreeRatePercent": 3,
+    "riskPremiumPercent": 5
+  }
+}

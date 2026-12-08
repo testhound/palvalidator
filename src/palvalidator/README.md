@@ -63,6 +63,8 @@ out-of-sample dates, timeframe), from different places:
 | `--permutation-policy-file FILE` | The policy file (below). The old spelling `--permutation-policies` is accepted with a warning until the end of step 11 of the implementation plan (DESIGN.md §9). |
 | `--permutation-policy NAME\|default` | The permutation-test policy, by class name, instead of the prompt; `default` takes the policy file's default without the prompt. It must be enabled in the policy file. The old names of the two renamed policies (`BootStrappedLogProfitFactorPolicy`, now `RegularizedLogProfitFactorPolicy`; `BootStrappedSharpeRatioPolicy`, now `LogReturnSharpeRatioPolicy`) are still accepted, here and in the policy file, with a warning, until the end of step 11 of the implementation plan (DESIGN.md §9). |
 | `--null-model N1\|N0\|N2` | The Unadjusted method's synthetic null model: how the permutation test shuffles the price series. Every model splits each bar into a gap (open / previous close) and a day shape (high, low and close / open), keeps the first bar and the total change. **N1** (`N1_MaxDestruction`, the default; Masters' method, as the other methods use) shuffles gaps and day shapes independently. **N0** (`N0_PairedDay`) shuffles whole days, keeping each gap with its day's shape; it was the Unadjusted method's model until December 2026. **N2** (`N2_BlockDays`) shuffles blocks of whole days, keeping volatility regimes. N0 and N2 are for robustness checks. Only with the Unadjusted method; shown in the configuration summary and the detailed surviving-patterns report (`Synthetic Null Model:`). With N0 or N2 the output folder and file names end in `_N0` or `_N2` (`Unadjusted_SameDayExit_True_N0/`); with N1 they are unchanged. |
+| `--profile NAME\|FILE` | A validation profile: the answers to the questions, in a file (below). |
+| `--no-prompts` | Ask nothing: a setting the run needs that no option or profile gives is an error, listed before the run starts. The policy is then the policy file's default unless given. |
 | `--bcastats` | Write BCa bootstrap diagnostics to CSV files. |
 | `--version` | Print the version and exit. |
 
@@ -94,9 +96,52 @@ with Masters or `--bootstrap-samples` in permutation-only mode. Words are matche
 The synthetic null model is never asked: `--null-model` (above), default N1.
 
 Then it prints a configuration summary and runs. The summary gives each setting's source in
-parentheses: the option (`--permutations`), `prompt`, or `prompt, default` (Enter). Bootstrap-only
+parentheses: the option (`--permutations`), `profile`, `prompt`, or `prompt, default` (Enter). Bootstrap-only
 mode always uses Unadjusted. The risk-free rate and premium, used only by the bootstrap stage's
 meta-strategy, are not asked in permutation-only mode (until December 2026 they were).
+
+### Validation profiles
+
+A profile is a JSON file of answers (DESIGN.md §9.6). For each setting the option comes first, then
+the profile, then the question: a partial profile leaves the rest to be asked.
+
+```json
+{
+  "profileVersion": 1,
+  "description": "Daily runs: same-day exits, Masters",
+  "settings": {
+    "pipeline": "full",
+    "method": "masters",
+    "partitionByFamily": false,
+    "sameDayExits": true,
+    "maxHoldingBarsLong": 8,
+    "maxHoldingBarsShort": 8,
+    "permutationPolicy": "default"
+  }
+}
+```
+
+The keys are `pipeline`, `survivorFile`, `permutations`, `pValueThreshold`, `bootstrapSamples`,
+`bootstrapType`, `sameDayExits`, `maxHoldingBarsLong`, `maxHoldingBarsShort`, `method`,
+`falseDiscoveryRate`, `partitionByFamily`, `permutationPolicy`, `nullModel`, `riskFreeRatePercent`
+and `riskPremiumPercent`. They take the options' values: words as strings, counts as whole numbers,
+`sameDayExits` and `partitionByFamily` as `true`/`false`, percentages as numbers (`3`, not `0.03`).
+Keys starting with `_` are comments. An unknown key, a wrong type (`"10000"` for a number) or an
+invalid value is an error before anything is asked, even for a setting the run does not use. A
+setting the run does not use (the FDR in an Unadjusted run) is otherwise ignored and listed in the
+summary; the same setting given as an option is an error.
+
+`--profile FILE` (a path with `/`, or ending in `.json`) uses the file. `--profile NAME` looks for
+`NAME.json` in the working directory, then `~/.config/palvalidator/profiles` (or
+`$XDG_CONFIG_HOME/palvalidator/profiles`), then the installed `<prefix>/share/palvalidator/profiles`,
+then `profiles/` next to the executable. The **`standard`** profile is installed: every question
+answered with its default, so `PalValidator --profile standard QQQ_config.csv` asks nothing (except
+the survivor file in bootstrap-only mode), and `--profile standard --method masters` runs Masters with
+every other default.
+
+The configuration summary, the detailed surviving-patterns report and the bootstrap log record the
+profile (`Profile: standard (/usr/local/share/palvalidator/profiles/standard.json, installed; FNV-1a 64
+…)`) and each setting with its source.
 
 **Exit rules.** The validation exit rules are chosen here, in both modes; every test, filter and
 report trades the patterns with them. palvalidator's defaults (no same-day exits, 8 bars) are how
@@ -118,6 +163,9 @@ PalValidator --settings ../QQQ_settings.json
 # the questions not given (permutations, p-value, bootstrap, holding periods, risk) are asked:
 PalValidator --settings ../QQQ_settings.json --pipeline full --same-day-exits yes \
     --method unadjusted --permutation-policy default
+
+# A profile, every question answered; batch runs add --no-prompts:
+PalValidator --profile standard --no-prompts --same-day-exits yes QQQ_config.csv
 
 # Answers can still be piped. Full pipeline, defaults, same-day exits yes, Unadjusted, default policy:
 printf '1\n\n\n\n\n2\n\n\n4\n\n\n\n' | PalValidator --settings ../QQQ_settings.json

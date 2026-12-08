@@ -164,3 +164,5 @@ install(TARGETS bcastats DESTINATION bin)
 # palvalidator finds it there through its policies lookup (DESIGN.md 9.3); before step 9g it was
 # installed to bin as policies.json, where palvalidator only found it when run from bin.
 install(FILES "${CMAKE_SOURCE_DIR}/src/palvalidator/permutation_test_policies.json" DESTINATION share/palvalidator)
+# The validation profiles palvalidator --profile NAME finds there (DESIGN.md 9.6).
+install(FILES "${CMAKE_SOURCE_DIR}/src/palvalidator/profiles/standard.json" DESTINATION share/palvalidator/profiles)

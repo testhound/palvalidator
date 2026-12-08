@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 
 #include "utils/OutputUtils.h"
 
@@ -28,26 +29,26 @@ namespace palvalidator
       return s;
     }
 
-    std::string badValue(const std::string& option, const std::string& value, const std::string& expected)
+    std::string badValue(const std::string& label, const std::string& value, const std::string& expected)
     {
-      return option + ": expected " + expected + ", got '" + value + "'";
+      return label + ": expected " + expected + ", got '" + value + "'";
     }
 
-    unsigned long parseCount(const std::string& option, const std::string& value, unsigned long minimum,
+    unsigned long parseCount(const std::string& label, const std::string& value, unsigned long minimum,
                              unsigned long maximum)
     {
       const std::string expected = "a whole number from " + std::to_string(minimum);
       if (value.empty() || value.size() > 18 ||
           !std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c); }))
-        throw ValidationSettingsError(badValue(option, value, expected));
+        throw ValidationSettingsError(badValue(label, value, expected));
       const unsigned long n = std::stoul(value);
       if (n < minimum || n > maximum)
-        throw ValidationSettingsError(badValue(option, value, expected));
+        throw ValidationSettingsError(badValue(label, value, expected));
       return n;
     }
 
     // A finite number strictly between `low` and `high`.
-    double parseNumber(const std::string& option, const std::string& value, double low, double high,
+    double parseNumber(const std::string& label, const std::string& value, double low, double high,
                        const std::string& expected)
     {
       std::size_t used = 0;
@@ -56,29 +57,31 @@ namespace palvalidator
         x = std::stod(value, &used);
       }
       catch (const std::exception&) {
-        throw ValidationSettingsError(badValue(option, value, expected));
+        throw ValidationSettingsError(badValue(label, value, expected));
       }
       if (used != value.size() || !std::isfinite(x) || !(x > low && x < high))
-        throw ValidationSettingsError(badValue(option, value, expected));
+        throw ValidationSettingsError(badValue(label, value, expected));
       return x;
     }
 
-    bool parseYesNo(const std::string& option, const std::string& value)
+    bool parseYesNo(const std::string& label, const std::string& value)
     {
       const std::string v = lower(value);
       if (v == "yes")
         return true;
       if (v == "no")
         return false;
-      throw ValidationSettingsError(badValue(option, value, "yes or no"));
+      throw ValidationSettingsError(badValue(label, value, "yes or no"));
     }
 
-    template <typename T> void setOnce(Setting<T>& setting, T value, const std::string& option)
+    // `label` names the setting in messages (the option, or the profile key); `source` is recorded.
+    template <typename T>
+    void setOnce(Setting<T>& setting, T value, const std::string& label, const std::string& source)
     {
       if (setting.isSet())
-        throw ValidationSettingsError(option + ": given twice" +
-                                      (setting.source != option ? " (also as " + setting.source + ")" : ""));
-      setting.set(std::move(value), option);
+        throw ValidationSettingsError(label + ": given twice" +
+                                      (setting.source != source ? " (also as " + setting.source + ")" : ""));
+      setting.set(std::move(value), source);
     }
 
     std::string answer(std::istream& in)
@@ -90,10 +93,196 @@ namespace palvalidator
 
     const char* sourceOf(const std::string& input) { return input.empty() ? "prompt, default" : "prompt"; }
 
-    void checkApplies(bool given, bool used, const std::string& option, const std::string& where)
+    // Which runs use a setting: in which pipeline modes, and (if it depends on it) with which
+    // methods. `where` completes "it applies only ...".
+    struct Use
     {
-      if (given && !used)
-        throw ValidationSettingsError(option + " is not used by this run: it applies only " + where + ".");
+      bool permutationModes;
+      bool bootstrapModes;
+      bool bootstrapOnlyMode;   // Bootstrap Analysis Only and no other
+      bool (*method)(ValidationMethod);   // nullptr: any method
+      std::string where;
+    };
+
+    bool isBH(ValidationMethod m) { return m == ValidationMethod::BenjaminiHochberg; }
+    bool isUnadjusted(ValidationMethod m) { return m == ValidationMethod::Unadjusted; }
+    bool isCorrected(ValidationMethod m) { return m != ValidationMethod::Unadjusted; }
+
+    // Calls f(setting, key, use) for every setting, in the question table's order (DESIGN.md 9.6).
+    template <typename S, typename F> void forEachSetting(S& s, F f)
+    {
+      const Use always{true, true, false, nullptr, ""};
+      const Use permutation{true, false, false, nullptr, kPermutationModes};
+      const Use bootstrap{false, true, false, nullptr, kBootstrapModes};
+      f(s.pipeline, "pipeline", always);
+      f(s.survivorFile, "survivorFile", Use{false, false, true, nullptr, "in Bootstrap Analysis Only mode"});
+      f(s.permutations, "permutations", permutation);
+      f(s.pValueThreshold, "pValueThreshold", permutation);
+      f(s.bootstrapSamples, "bootstrapSamples", bootstrap);
+      f(s.tradeLevelBootstrapping, "bootstrapType", bootstrap);
+      f(s.sameDayExits, "sameDayExits", always);
+      f(s.maxHoldingBarsLong, "maxHoldingBarsLong", always);
+      f(s.maxHoldingBarsShort, "maxHoldingBarsShort", always);
+      f(s.method, "method",
+        Use{true, false, false, nullptr,
+            std::string(kPermutationModes) + " (Bootstrap Analysis Only always uses the Unadjusted method)"});
+      f(s.falseDiscoveryRate, "falseDiscoveryRate",
+        Use{true, false, false, isBH, "with the Benjamini-Hochberg method, " + std::string(kPermutationModes)});
+      f(s.partitionByFamily, "partitionByFamily",
+        Use{true, false, false, isCorrected,
+            "with the Masters, Romano-Wolf and Benjamini-Hochberg methods, " + std::string(kPermutationModes)});
+      f(s.permutationPolicy, "permutationPolicy", permutation);
+      f(s.nullModel, "nullModel",
+        Use{true, false, false, isUnadjusted,
+            "to the Unadjusted method's permutation test (the other methods always use N1_MaxDestruction)"});
+      f(s.riskFreeRatePercent, "riskFreeRatePercent", bootstrap);
+      f(s.riskPremiumPercent, "riskPremiumPercent", bootstrap);
+    }
+
+    // Whether a run uses the setting; nothing if that depends on a method not known yet.
+    std::optional<bool> used(const Use& use, PipelineMode pipeline, std::optional<ValidationMethod> method)
+    {
+      bool inMode = pipeline == PipelineMode::BootstrapOnly ? (use.bootstrapModes || use.bootstrapOnlyMode)
+                    : pipeline == PipelineMode::PermutationOnly ? use.permutationModes
+                    : (use.permutationModes || use.bootstrapModes);
+      if (use.bootstrapOnlyMode)
+        inMode = pipeline == PipelineMode::BootstrapOnly;
+      if (!inMode)
+        return false;
+      if (!use.method)
+        return true;
+      if (!method)
+        return std::nullopt;
+      return use.method(*method);
+    }
+
+    const char* const kSettingKeys[] = {
+      "pipeline", "survivorFile", "permutations", "pValueThreshold", "bootstrapSamples", "bootstrapType",
+      "sameDayExits", "maxHoldingBarsLong", "maxHoldingBarsShort", "method", "falseDiscoveryRate",
+      "partitionByFamily", "permutationPolicy", "nullModel", "riskFreeRatePercent", "riskPremiumPercent"};
+
+    // The option for each profile key, for the shared value checks.
+    const char* optionForKey(const std::string& key)
+    {
+      static const std::pair<const char*, const char*> kKeys[] = {
+        {"pipeline", "--pipeline"},
+        {"survivorFile", "--survivor-file"},
+        {"permutations", "--permutations"},
+        {"pValueThreshold", "--p-value-threshold"},
+        {"bootstrapSamples", "--bootstrap-samples"},
+        {"bootstrapType", "--bootstrap-type"},
+        {"sameDayExits", "--same-day-exits"},
+        {"maxHoldingBarsLong", "--max-hold-long"},
+        {"maxHoldingBarsShort", "--max-hold-short"},
+        {"method", "--method"},
+        {"falseDiscoveryRate", "--false-discovery-rate"},
+        {"partitionByFamily", "--partition-by-family"},
+        {"permutationPolicy", "--permutation-policy"},
+        {"nullModel", "--null-model"},
+        {"riskFreeRatePercent", "--risk-free-rate"},
+        {"riskPremiumPercent", "--risk-premium"}};
+      for (const auto& [k, option] : kKeys)
+        if (key == k)
+          return option;
+      return nullptr;
+    }
+
+    void applySetting(const std::string& option, const std::string& value, ValidationSettings& s,
+                      const std::string& label, const std::string& source)
+    {
+      const unsigned int kMaxUnsigned = std::numeric_limits<unsigned int>::max();
+      const std::string v = lower(value);
+
+      if (option == "--pipeline") {
+        PipelineMode mode;
+        if (v == "full")
+          mode = PipelineMode::PermutationAndBootstrap;
+        else if (v == "permutation-only")
+          mode = PipelineMode::PermutationOnly;
+        else if (v == "bootstrap-only")
+          mode = PipelineMode::BootstrapOnly;
+        else
+          throw ValidationSettingsError(badValue(label, value, "full, permutation-only or bootstrap-only"));
+        setOnce(s.pipeline, mode, label, source);
+      }
+      else if (option == "--survivor-file") {
+        if (value.empty())
+          throw ValidationSettingsError(label + ": expected a file name");
+        if (!utils::validateSurvivorFile(value))
+          throw ValidationSettingsError(label + ": invalid or missing Monte Carlo survivor file: " + value);
+        setOnce(s.survivorFile, value, label, source);
+      }
+      else if (option == "--permutations")
+        setOnce(s.permutations, parseCount(label, value, 1, std::numeric_limits<unsigned long>::max()), label,
+                source);
+      else if (option == "--p-value-threshold")
+        setOnce(s.pValueThreshold, parseNumber(label, value, 0.0, 1.0, "a number between 0 and 1"), label, source);
+      else if (option == "--bootstrap-samples")
+        setOnce(s.bootstrapSamples, static_cast<unsigned int>(parseCount(label, value, 1, kMaxUnsigned)), label,
+                source);
+      else if (option == "--bootstrap-type") {
+        if (v != "trade" && v != "bar")
+          throw ValidationSettingsError(badValue(label, value, "trade or bar"));
+        setOnce(s.tradeLevelBootstrapping, v == "trade", label, source);
+      }
+      else if (option == "--same-day-exits")
+        setOnce(s.sameDayExits, parseYesNo(label, value), label, source);
+      else if (option == "--max-hold-long" || option == "--max-hold-short" || option == "--max-hold") {
+        const auto bars = static_cast<unsigned int>(parseCount(label, value, 0, kMaxUnsigned));
+        const std::string conflict =
+          "--max-hold sets both holding periods; give it or --max-hold-long/--max-hold-short, not both";
+        std::vector<Setting<unsigned int>*> sides;
+        if (option != "--max-hold-short")
+          sides.push_back(&s.maxHoldingBarsLong);
+        if (option != "--max-hold-long")
+          sides.push_back(&s.maxHoldingBarsShort);
+        for (const auto* side : sides)
+          if (side->isSet() && side->fromCommandLine() && side->source != source &&
+              (option == "--max-hold" || side->source == "--max-hold"))
+            throw ValidationSettingsError(conflict);
+        for (auto* side : sides)
+          setOnce(*side, bars, label, source);
+      }
+      else if (option == "--method") {
+        ValidationMethod method;
+        if (v == "masters")
+          method = ValidationMethod::Masters;
+        else if (v == "romano-wolf")
+          method = ValidationMethod::RomanoWolf;
+        else if (v == "benjamini-hochberg")
+          method = ValidationMethod::BenjaminiHochberg;
+        else if (v == "unadjusted")
+          method = ValidationMethod::Unadjusted;
+        else
+          throw ValidationSettingsError(
+            badValue(label, value, "masters, romano-wolf, benjamini-hochberg or unadjusted"));
+        setOnce(s.method, method, label, source);
+      }
+      else if (option == "--false-discovery-rate" || option == "--fdr")
+        setOnce(s.falseDiscoveryRate, parseNumber(label, value, 0.0, 1.0, "a number between 0 and 1"), label,
+                source);
+      else if (option == "--partition-by-family")
+        setOnce(s.partitionByFamily, parseYesNo(label, value), label, source);
+      else if (option == "--permutation-policy") {
+        if (value.empty())
+          throw ValidationSettingsError(label + ": expected a policy class name or default");
+        setOnce(s.permutationPolicy, value, label, source);
+      }
+      else if (option == "--null-model") {
+        const auto model = mkc_timeseries::parseSyntheticNullModel(value);
+        if (!model)
+          throw ValidationSettingsError(label + " must be N1 (N1_MaxDestruction), N0 (N0_PairedDay) or N2 "
+                                                "(N2_BlockDays); got " + value + ".");
+        setOnce(s.nullModel, *model, label, source);
+      }
+      else if (option == "--risk-free-rate")
+        setOnce(s.riskFreeRatePercent,
+                parseNumber(label, value, -100.0, 100.0, "a percentage between -100 and 100"), label, source);
+      else if (option == "--risk-premium")
+        setOnce(s.riskPremiumPercent,
+                parseNumber(label, value, -100.0, 100.0, "a percentage between -100 and 100"), label, source);
+      else
+        throw ValidationSettingsError("unknown validation option " + option);
     }
   }
 
@@ -109,144 +298,82 @@ namespace palvalidator
 
   bool isValidationSettingOption(const std::string& option)
   {
-    static const char* const kOptions[] = {
-      "--pipeline", "--survivor-file", "--permutations", "--p-value-threshold", "--bootstrap-samples",
-      "--bootstrap-type", "--same-day-exits", "--max-hold", "--max-hold-long", "--max-hold-short",
-      "--method", "--false-discovery-rate", "--fdr", "--partition-by-family", "--permutation-policy",
-      "--null-model", "--risk-free-rate", "--risk-premium"};
-    return std::find_if(std::begin(kOptions), std::end(kOptions),
-                        [&](const char* o) { return option == o; }) != std::end(kOptions);
+    return option == "--max-hold" || option == "--fdr" ||
+           std::any_of(std::begin(kSettingKeys), std::end(kSettingKeys),
+                       [&](const char* key) { return option == optionForKey(key); });
   }
+
+  std::vector<std::string> settingKeys() { return {std::begin(kSettingKeys), std::end(kSettingKeys)}; }
 
   void parseValidationSettingOption(const std::string& option, const std::string& value, ValidationSettings& s)
   {
-    const unsigned int kMaxUnsigned = std::numeric_limits<unsigned int>::max();
-    const std::string v = lower(value);
+    applySetting(option, value, s, option, option);
+  }
 
-    if (option == "--pipeline") {
-      PipelineMode mode;
-      if (v == "full")
-        mode = PipelineMode::PermutationAndBootstrap;
-      else if (v == "permutation-only")
-        mode = PipelineMode::PermutationOnly;
-      else if (v == "bootstrap-only")
-        mode = PipelineMode::BootstrapOnly;
-      else
-        throw ValidationSettingsError(badValue(option, value, "full, permutation-only or bootstrap-only"));
-      setOnce(s.pipeline, mode, option);
-    }
-    else if (option == "--survivor-file") {
-      if (value.empty())
-        throw ValidationSettingsError(option + ": expected a file name");
-      if (!utils::validateSurvivorFile(value))
-        throw ValidationSettingsError("Invalid or missing Monte Carlo survivor file: " + value + " (" + option + ")");
-      setOnce(s.survivorFile, value, option);
-    }
-    else if (option == "--permutations")
-      setOnce(s.permutations, parseCount(option, value, 1, std::numeric_limits<unsigned long>::max()), option);
-    else if (option == "--p-value-threshold")
-      setOnce(s.pValueThreshold, parseNumber(option, value, 0.0, 1.0, "a number between 0 and 1"), option);
-    else if (option == "--bootstrap-samples")
-      setOnce(s.bootstrapSamples, static_cast<unsigned int>(parseCount(option, value, 1, kMaxUnsigned)), option);
-    else if (option == "--bootstrap-type") {
-      if (v != "trade" && v != "bar")
-        throw ValidationSettingsError(badValue(option, value, "trade or bar"));
-      setOnce(s.tradeLevelBootstrapping, v == "trade", option);
-    }
-    else if (option == "--same-day-exits")
-      setOnce(s.sameDayExits, parseYesNo(option, value), option);
-    else if (option == "--max-hold-long" || option == "--max-hold-short" || option == "--max-hold") {
-      const auto bars = static_cast<unsigned int>(parseCount(option, value, 0, kMaxUnsigned));
-      const std::string conflict =
-        "--max-hold sets both holding periods; give it or --max-hold-long/--max-hold-short, not both";
-      std::vector<Setting<unsigned int>*> sides;
-      if (option != "--max-hold-short")
-        sides.push_back(&s.maxHoldingBarsLong);
-      if (option != "--max-hold-long")
-        sides.push_back(&s.maxHoldingBarsShort);
-      for (const auto* side : sides)
-        if (side->isSet() && side->fromCommandLine() && side->source != option &&
-            (option == "--max-hold" || side->source == "--max-hold"))
-          throw ValidationSettingsError(conflict);
-      for (auto* side : sides)
-        setOnce(*side, bars, option);
-    }
-    else if (option == "--method") {
-      ValidationMethod method;
-      if (v == "masters")
-        method = ValidationMethod::Masters;
-      else if (v == "romano-wolf")
-        method = ValidationMethod::RomanoWolf;
-      else if (v == "benjamini-hochberg")
-        method = ValidationMethod::BenjaminiHochberg;
-      else if (v == "unadjusted")
-        method = ValidationMethod::Unadjusted;
-      else
-        throw ValidationSettingsError(
-          badValue(option, value, "masters, romano-wolf, benjamini-hochberg or unadjusted"));
-      setOnce(s.method, method, option);
-    }
-    else if (option == "--false-discovery-rate" || option == "--fdr")
-      setOnce(s.falseDiscoveryRate, parseNumber(option, value, 0.0, 1.0, "a number between 0 and 1"), option);
-    else if (option == "--partition-by-family")
-      setOnce(s.partitionByFamily, parseYesNo(option, value), option);
-    else if (option == "--permutation-policy") {
-      if (value.empty())
-        throw ValidationSettingsError(option + ": expected a policy class name or default");
-      setOnce(s.permutationPolicy, value, option);
-    }
-    else if (option == "--null-model") {
-      const auto model = mkc_timeseries::parseSyntheticNullModel(value);
-      if (!model)
-        throw ValidationSettingsError("--null-model must be N1 (N1_MaxDestruction), N0 (N0_PairedDay) or N2 "
-                                      "(N2_BlockDays); got " + value + ".");
-      setOnce(s.nullModel, *model, option);
-    }
-    else if (option == "--risk-free-rate")
-      setOnce(s.riskFreeRatePercent,
-              parseNumber(option, value, -100.0, 100.0, "a percentage between -100 and 100"), option);
-    else if (option == "--risk-premium")
-      setOnce(s.riskPremiumPercent,
-              parseNumber(option, value, -100.0, 100.0, "a percentage between -100 and 100"), option);
-    else
-      throw ValidationSettingsError("unknown validation option " + option);
+  void parseProfileSetting(const std::string& key, const std::string& value, ValidationSettings& s)
+  {
+    const char* option = optionForKey(key);
+    if (!option)
+      throw ValidationSettingsError(key + ": unknown key");
+    applySetting(option, value, s, key, "profile");
+  }
+
+  void mergeSettings(ValidationSettings& into, const ValidationSettings& from)
+  {
+    ValidationSettings copy = from;
+    forEachSetting(into, [&](auto& setting, const char* key, const Use&) {
+      forEachSetting(copy, [&](auto& other, const char* otherKey, const Use&) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(setting)>, std::decay_t<decltype(other)>>)
+          if (std::string(key) == otherKey && !setting.isSet() && other.isSet())
+            setting = other;
+      });
+    });
   }
 
   void checkOptionsApply(const ValidationSettings& s, PipelineMode pipeline, std::optional<ValidationMethod> method)
   {
-    const bool permutation = isPermutationMode(pipeline);
-    const bool bootstrap = isBootstrapMode(pipeline);
-    auto check = [](const auto& setting, bool used, const std::string& where) {
-      checkApplies(setting.fromCommandLine(), used, setting.source, where);
-    };
+    forEachSetting(s, [&](const auto& setting, const char*, const Use& use) {
+      if (!setting.fromCommandLine())
+        return;
+      if (used(use, pipeline, method) == std::optional<bool>(false))
+        throw ValidationSettingsError(setting.source + " is not used by this run: it applies only " + use.where +
+                                      ".");
+    });
+  }
 
-    check(s.survivorFile, pipeline == PipelineMode::BootstrapOnly, "in Bootstrap Analysis Only mode");
-    check(s.permutations, permutation, kPermutationModes);
-    check(s.pValueThreshold, permutation, kPermutationModes);
-    check(s.method, permutation,
-          std::string(kPermutationModes) + " (Bootstrap Analysis Only always uses the Unadjusted method)");
-    check(s.permutationPolicy, permutation, kPermutationModes);
-    check(s.bootstrapSamples, bootstrap, kBootstrapModes);
-    check(s.tradeLevelBootstrapping, bootstrap, kBootstrapModes);
-    check(s.riskFreeRatePercent, bootstrap, kBootstrapModes);
-    check(s.riskPremiumPercent, bootstrap, kBootstrapModes);
+  void dropUnusedProfileSettings(ValidationSettings& s, PipelineMode pipeline, std::optional<ValidationMethod> method)
+  {
+    forEachSetting(s, [&](auto& setting, const char* key, const Use& use) {
+      if (!setting.isSet() || setting.source != "profile")
+        return;
+      if (used(use, pipeline, method) == std::optional<bool>(false)) {
+        setting.value.reset();
+        setting.source.clear();
+        s.notUsedProfileKeys.push_back(key);
+      }
+    });
+  }
 
-    const std::string nullModelWhere =
-      "to the Unadjusted method's permutation test (the other methods always use N1_MaxDestruction)";
-    const std::string fdrWhere = "with the Benjamini-Hochberg method, " + std::string(kPermutationModes);
-    const std::string partitionWhere =
-      "with the Masters, Romano-Wolf and Benjamini-Hochberg methods, " + std::string(kPermutationModes);
-    if (!permutation) {
-      check(s.nullModel, false, nullModelWhere);
-      check(s.falseDiscoveryRate, false, fdrWhere);
-      check(s.partitionByFamily, false, partitionWhere);
-      return;
-    }
-    if (!method)
-      return;
-    check(s.nullModel, *method == ValidationMethod::Unadjusted, nullModelWhere);
-    check(s.falseDiscoveryRate, *method == ValidationMethod::BenjaminiHochberg, fdrWhere);
-    check(s.partitionByFamily, *method != ValidationMethod::Unadjusted, partitionWhere);
+  std::vector<std::string> missingSettings(const ValidationSettings& s)
+  {
+    if (!s.pipeline.isSet())
+      return {"pipeline"};
+    const PipelineMode pipeline = *s.pipeline.value;
+    const std::optional<ValidationMethod> method =
+      pipeline == PipelineMode::BootstrapOnly ? std::optional<ValidationMethod>(ValidationMethod::Unadjusted)
+                                              : s.method.value;
+    std::vector<std::string> missing;
+    forEachSetting(s, [&](const auto& setting, const char* key, const Use& use) {
+      const std::string k = key;
+      // Not questions without an answer: the policy file's default, and the null model's default.
+      if (setting.isSet() || k == "permutationPolicy" || k == "nullModel")
+        return;
+      if (k == "method" && pipeline == PipelineMode::BootstrapOnly)
+        return;
+      if (used(use, pipeline, method).value_or(false))
+        missing.push_back(k);
+    });
+    return missing;
   }
 
   void askExitRuleSettings(std::istream& in, std::ostream& out, ValidationSettings& s,
@@ -328,6 +455,7 @@ namespace palvalidator
     }
     const PipelineMode pipeline = *s.pipeline.value;
     checkOptionsApply(s, pipeline, s.method.value);
+    dropUnusedProfileSettings(s, pipeline, s.method.value);
     if (pipeline == PipelineMode::BootstrapOnly)
       s.method.set(ValidationMethod::Unadjusted, "Bootstrap Analysis Only");
 
@@ -410,6 +538,7 @@ namespace palvalidator
     }
     const ValidationMethod method = *s.method.value;
     checkOptionsApply(s, pipeline, method);
+    dropUnusedProfileSettings(s, pipeline, method);
 
     if (method == ValidationMethod::BenjaminiHochberg && !s.falseDiscoveryRate.isSet()) {
       out << "Enter False Discovery Rate (FDR) for Benjamini-Hochberg (default: 0.10): ";
