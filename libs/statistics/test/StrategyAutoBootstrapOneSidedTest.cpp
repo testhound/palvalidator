@@ -3,6 +3,10 @@
 // One-sided AutoCI runs: the tournament scores every candidate on its two-sided
 // interval at the configured level, and the run then reports the winning
 // method's one-sided bound, computed from the same replicates.
+//
+// Small trade samples: m-out-of-n does not take part in trade-level tournaments
+// below kMOutOfNMinTradeSampleSize trades, and when every remaining method fails
+// its gates the failure names the failed checks.
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
@@ -10,11 +14,15 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "StrategyAutoBootstrap.h"
 #include "TradingBootstrapFactory.h"
 #include "AutoBootstrapSelector.h"
+#include "AutoBootstrapScoring.h"
+#include "BootstrapException.h"
 #include "StatUtils.h"
 #include "StationaryMaskResamplers.h"
 #include "TradeResampling.h"
@@ -126,6 +134,14 @@ namespace
     return trades;
   }
 
+  /**
+   * @brief The trade-level method set the bootstrap stage uses: m-out-of-n, Percentile-T, BCa.
+   */
+  BootstrapAlgorithmsConfiguration tradeLevelMethods()
+  {
+    return BootstrapAlgorithmsConfiguration(false, false, false, true, true, true);
+  }
+
   BootstrapAlgorithmsConfiguration onlyMethod(MethodId m)
   {
     return BootstrapAlgorithmsConfiguration(m == MethodId::Normal,
@@ -150,10 +166,10 @@ namespace
    *        winner's one-sided bound.
    */
   template <class RunFn>
-  void checkOneSidedMatchesTwoSidedScoring(RunFn run)
+  void checkOneSidedMatchesTwoSidedScoring(const BootstrapAlgorithmsConfiguration& methods, RunFn run)
   {
-    const AutoCIResult twoSided = run(IntervalType::TWO_SIDED, BootstrapAlgorithmsConfiguration());
-    const AutoCIResult oneSided = run(IntervalType::ONE_SIDED_LOWER, BootstrapAlgorithmsConfiguration());
+    const AutoCIResult twoSided = run(IntervalType::TWO_SIDED, methods);
+    const AutoCIResult oneSided = run(IntervalType::ONE_SIDED_LOWER, methods);
 
     // The tournament is the same: same winner, same candidates, same scores.
     const MethodId winner = twoSided.getChosenMethod();
@@ -193,6 +209,7 @@ TEST_CASE("One-sided bar-level run: scored on two-sided intervals, reports the w
   DummyStrategy strategy("OneSidedBar", portfolio, returns);
 
   checkOneSidedMatchesTwoSidedScoring(
+    BootstrapAlgorithmsConfiguration(),
     [&](IntervalType type, const BootstrapAlgorithmsConfiguration& algos)
     {
       BarFactory factory(kSeed);
@@ -210,6 +227,7 @@ TEST_CASE("One-sided trade-level run: scored on two-sided intervals, reports the
   const auto trades = makeTrades(30);
 
   checkOneSidedMatchesTwoSidedScoring(
+    tradeLevelMethods(),
     [&](IntervalType type, const BootstrapAlgorithmsConfiguration& algos)
     {
       TradeFactory factory(kSeed);
@@ -255,4 +273,155 @@ TEST_CASE("AutoBootstrapSelector::mOutOfNHaircutLowerBound", "[AutoBootstrapSele
   REQUIRE(Selector::mOutOfNHaircutLowerBound(0.10, 1000.0) ==
           Catch::Approx(0.10 - 0.10 * kMOutOfNMaxHaircutFraction));
   REQUIRE(Selector::mOutOfNHaircutLowerBound(0.10, 0.0) == Catch::Approx(0.10));
+}
+
+// -----------------------------------------------------------------------------
+// m-out-of-n below kMOutOfNMinTradeSampleSize trades, and named gate failures
+// -----------------------------------------------------------------------------
+
+namespace
+{
+  bool hasCandidate(const AutoCIResult& r, MethodId m)
+  {
+    for (const auto& c : r.getCandidates())
+      if (c.getMethod() == m)
+        return true;
+    return false;
+  }
+
+  Candidate makeBca(double z0, double accel, double skew, std::size_t n)
+  {
+    return Candidate(MethodId::BCa, 0.010, 0.002, 0.018, 0.95, n, 1000, 0, 1000, 0,
+                     0.004, skew, 0.010, 0.0, 1.0, 0.0, 0.0, 0.0, z0, accel, 0.0);
+  }
+}
+
+TEST_CASE("m-out-of-n threshold is Percentile-T's", "[StrategyAutoBootstrap][SmallN]")
+{
+  STATIC_REQUIRE(AutoBootstrapConfiguration::kMOutOfNMinTradeSampleSize == 20);
+  STATIC_REQUIRE(AutoBootstrapConfiguration::kMOutOfNMinTradeSampleSize ==
+                 AutoBootstrapConfiguration::kPercentileTMinSampleSize);
+}
+
+TEST_CASE("Trade-level tournaments run m-out-of-n only from 20 trades",
+          "[StrategyAutoBootstrap][SmallN][TradeLevel]")
+{
+  auto portfolio = makePortfolio();
+  DummyStrategy strategy("SmallN", portfolio, makeBarReturns());
+
+  auto runTrades = [&](std::size_t n, std::ostream* log)
+  {
+    TradeFactory factory(kSeed);
+    const BootstrapConfiguration cfg(1000, 1, 0.95, 1, 0, true, true);
+    TradeAutoBootstrap autoBootstrap(factory, strategy, cfg, tradeLevelMethods(),
+                                     TradeGeoMeanSampler(), IntervalType::ONE_SIDED_LOWER);
+    return autoBootstrap.run(makeTrades(n), log);
+  };
+
+  SECTION("19 trades: m-out-of-n is skipped and logged; BCa decides")
+  {
+    std::ostringstream log;
+    const AutoCIResult r = runTrades(19, &log);
+    REQUIRE_FALSE(hasCandidate(r, MethodId::MOutOfN));
+    REQUIRE(r.getChosenMethod() == MethodId::BCa);
+    REQUIRE(log.str().find("MOutOfN skipped: n=19 trades") != std::string::npos);
+  }
+
+  SECTION("20 trades: m-out-of-n competes")
+  {
+    const AutoCIResult r = runTrades(20, nullptr);
+    REQUIRE(hasCandidate(r, MethodId::MOutOfN));
+  }
+}
+
+TEST_CASE("Bar-level tournaments keep m-out-of-n below 20 observations",
+          "[StrategyAutoBootstrap][SmallN]")
+{
+  auto portfolio = makePortfolio();
+  std::vector<Decimal> returns = makeBarReturns();
+  returns.resize(15);
+  DummyStrategy strategy("SmallNBar", portfolio, returns);
+
+  BarFactory factory(kSeed);
+  const BootstrapConfiguration cfg(1000, 3, 0.95, 1, 0);
+  BarAutoBootstrap autoBootstrap(factory, strategy, cfg, BootstrapAlgorithmsConfiguration(),
+                                 GeoMeanSampler(), IntervalType::ONE_SIDED_LOWER);
+  REQUIRE(hasCandidate(autoBootstrap.run(returns), MethodId::MOutOfN));
+}
+
+TEST_CASE("Below 20 trades there is no fallback when BCa fails its gates",
+          "[StrategyAutoBootstrap][SmallN][TradeLevel]")
+{
+  // 7 trades: BCa fails its n >= kBcaMinSampleSize (8) gate, Percentile-T and
+  // m-out-of-n do not run, so the tournament fails and names BCa's check.
+  auto portfolio = makePortfolio();
+  DummyStrategy strategy("NoFallback", portfolio, makeBarReturns());
+  TradeFactory factory(kSeed);
+  const BootstrapConfiguration cfg(1000, 1, 0.95, 1, 0, true, true);
+  TradeAutoBootstrap autoBootstrap(factory, strategy, cfg, tradeLevelMethods(),
+                                   TradeGeoMeanSampler(), IntervalType::ONE_SIDED_LOWER);
+
+  try
+  {
+    autoBootstrap.run(makeTrades(7));
+    FAIL("expected the tournament to fail");
+  }
+  catch (const palvalidator::StrategyAutoBootstrapException& ex)
+  {
+    REQUIRE(ex.getReason() == palvalidator::StrategyAutoBootstrapException::Reason::AllGatesFailed);
+    REQUIRE(ex.getDetail() == "no reliable interval: BCa n < 8, n = 7");
+  }
+}
+
+TEST_CASE("CandidateGateKeeper::failedGates names each failed gate with its value",
+          "[AutoBootstrapSelector][GateKeeper][SmallN]")
+{
+  using RawComponents = palvalidator::analysis::detail::RawComponents;
+  const palvalidator::analysis::detail::CandidateGateKeeper<Decimal> gatekeeper;
+  const RawComponents raw(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+  SECTION("A BCa candidate inside every gate has none")
+  {
+    const Candidate c = makeBca(0.1, 0.05, 1.0, 30).withScore(1.0);
+    REQUIRE(gatekeeper.failedGates(c, raw).empty());
+    REQUIRE(gatekeeper.isBcaCandidateValid(c, raw));
+  }
+
+  SECTION("Several failed BCa gates are listed in gate order")
+  {
+    const Candidate c = makeBca(0.7, 0.05, 3.6, 9).withScore(1.0);
+    const std::vector<std::string> failed = gatekeeper.failedGates(c, raw);
+    REQUIRE(failed == std::vector<std::string>{"|z0| 0.7 > 0.6", "|skew| 3.6 > 3"});
+    REQUIRE_FALSE(gatekeeper.isBcaCandidateValid(c, raw));
+  }
+
+  SECTION("Percentile-T below 20 observations")
+  {
+    const Candidate c(MethodId::PercentileT, 0.010, 0.002, 0.018, 0.95, 12, 1000, 100, 1000, 0,
+                      0.004, 0.5, 0.010, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    REQUIRE(gatekeeper.failedGates(c, raw) == std::vector<std::string>{"n < 20"});
+    REQUIRE_FALSE(gatekeeper.isCommonCandidateValid(c, raw));
+  }
+}
+
+TEST_CASE("select() names the failed check when every candidate is gated out",
+          "[AutoBootstrapSelector][SmallN]")
+{
+  const std::vector<Candidate> candidates{makeBca(0.1, 0.05, 3.6, 9)};
+  try
+  {
+    Selector::select(candidates);
+    FAIL("expected select() to throw");
+  }
+  catch (const palvalidator::StrategyAutoBootstrapException& ex)
+  {
+    REQUIRE(ex.getDetail() == "no reliable interval: BCa |skew| 3.6 > 3, n = 9");
+
+    // The stage exception's message, which becomes the strategy's failure
+    // reason, carries the named check.
+    const palvalidator::BootstrapStageException stage(ex, "S (trade-level PF)");
+    REQUIRE(std::string(stage.what()) ==
+            "Bootstrap stage could not produce a confidence interval for S (trade-level PF)"
+            " — no reliable interval: BCa |skew| 3.6 > 3, n = 9");
+  }
 }

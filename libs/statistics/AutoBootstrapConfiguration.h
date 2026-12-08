@@ -83,6 +83,15 @@ namespace AutoBootstrapConfiguration
   /// leaving BCa, Percentile, and MOutOfN to compete.
   constexpr std::size_t kPercentileTMinSampleSize = 20;
 
+  /// Minimum number of trades for m-out-of-n to take part in a trade-level
+  /// tournament; the same threshold as Percentile-T's. Below it, m-out-of-n's
+  /// subsample of m < n trades gives lower bounds well above BCa's on the same
+  /// data, and on the SPY validations it won those tournaments on bound height
+  /// rather than calibration. It is therefore not run: BCa alone decides, and
+  /// when BCa fails its gates the strategy fails the bootstrap stage, with the
+  /// failed check named. Bar-level tournaments are unaffected. See DESIGN.md §8.19.
+  constexpr std::size_t kMOutOfNMinTradeSampleSize = kPercentileTMinSampleSize;
+
   // ===========================================================================
   // BCa SOFT THRESHOLDS
   //

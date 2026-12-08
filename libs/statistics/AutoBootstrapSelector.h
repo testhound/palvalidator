@@ -1587,29 +1587,21 @@ namespace palvalidator
         
         if (!selector.hasWinner())
         {
-          // Build a detail string listing each method and the gates it failed,
-          // so the exception message is self-documenting in logs.
-          std::string detail;
-          detail.reserve(256);
-          detail += "Candidates attempted: ";
+          // Name each method's failed gates with their measured values, so the
+          // failure reported for the strategy says which check failed, e.g.
+          // "no reliable interval: BCa |skew| 3.59 > 3, n = 9".
+          std::string detail = "no reliable interval: ";
           for (std::size_t i = 0; i < enriched.size(); ++i)
           {
-            if (i > 0) detail += ", ";
+            if (i > 0) detail += "; ";
             detail += Result::methodIdToString(enriched[i].getMethod());
-            detail += "(score=";
-            const double s = enriched[i].getScore();
-            if (std::isfinite(s))
+            const std::vector<std::string> failed = gatekeeper.failedGates(enriched[i], raw[i]);
+            for (std::size_t k = 0; k < failed.size(); ++k)
             {
-              // format to 4 d.p. without <iomanip> dependency
-              char buf[32];
-              std::snprintf(buf, sizeof(buf), "%.4f", s);
-              detail += buf;
+              detail += (k == 0) ? " " : " and ";
+              detail += failed[k];
             }
-            else
-            {
-              detail += "non-finite";
-            }
-            detail += ")";
+            detail += ", n = " + std::to_string(enriched[i].getN());
           }
           throw StrategyAutoBootstrapException(
             StrategyAutoBootstrapException::Reason::AllGatesFailed,

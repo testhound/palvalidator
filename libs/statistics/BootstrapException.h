@@ -162,10 +162,11 @@ namespace palvalidator
    * @brief Thrown by the bootstrap stage when it cannot produce a CI.
    *
    * This is the only bootstrap exception type that clients of the bootstrap
-   * stage (e.g. strategy evaluation pipelines) need to handle. It deliberately
-   * exposes no tournament internals — the caller only needs to know that the
-   * bootstrap stage could not produce a profit factor or geometric mean, and
-   * should treat the strategy as a failure.
+   * stage (e.g. strategy evaluation pipelines) need to handle. The caller
+   * only needs to know that the bootstrap stage could not produce a profit
+   * factor or geometric mean, and should treat the strategy as a failure.
+   * The stage-context constructor's message also names the failed checks
+   * (the tournament detail), so the reported failure reason says why.
    *
    * The bootstrap stage constructs this exception by catching a
    * StrategyAutoBootstrapException and wrapping it:
@@ -176,9 +177,8 @@ namespace palvalidator
    *   }
    * @endcode
    *
-   * The original StrategyAutoBootstrapException detail is preserved in
-   * m_tournamentDetail for diagnostic logging inside the stage if desired,
-   * but is not surfaced via the public interface.
+   * The original StrategyAutoBootstrapException detail is also kept in
+   * m_tournament_detail for diagnostic logging inside the stage.
    */
   class BootstrapStageException : public BootstrapException
   {
@@ -202,12 +202,18 @@ namespace palvalidator
      *
      * Use when the bootstrap stage wants to provide additional context
      * beyond the generic message (e.g. strategy name, parameter set).
+     * The message ends with the tournament detail, which names the failed
+     * checks, e.g. "... for S (trade-level PF) — no reliable interval:
+     * BCa |skew| 3.59 > 3, n = 9".
+     *
+     * @param cause        The tournament failure.
+     * @param stageContext What could not be bootstrapped (strategy, statistic).
      */
     BootstrapStageException(const StrategyAutoBootstrapException& cause,
                             const std::string& stageContext)
       : BootstrapException(
           "Bootstrap stage could not produce a confidence interval "
-          "for " + stageContext + " — treat strategy as a failure.")
+          "for " + stageContext + " — " + cause.getDetail())
       , m_tournament_detail(cause.getDetail())
     {}
 

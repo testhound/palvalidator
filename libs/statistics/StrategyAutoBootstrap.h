@@ -1288,7 +1288,22 @@ namespace palvalidator
 	  }
 
 	// 4) M-out-of-N Percentile bootstrap
-	if (m_algorithmsConfiguration.enableMOutOfN() && wanted(MethodId::MOutOfN))
+	//
+	// At trade level, m-out-of-n is not run below kMOutOfNMinTradeSampleSize
+	// trades (see that constant). There is no fallback: if BCa then fails its
+	// gates, select() throws naming the failed check.
+	const bool mOutOfNExcludedForSmallN =
+	  !std::is_same_v<SampleType, Decimal>
+	  && returns.size() < AutoBootstrapConfiguration::kMOutOfNMinTradeSampleSize;
+	if (m_algorithmsConfiguration.enableMOutOfN() && wanted(MethodId::MOutOfN)
+	    && mOutOfNExcludedForSmallN && os)
+	  {
+	    (*os) << "   [AutoCI] MOutOfN skipped: n=" << returns.size()
+		  << " trades < kMOutOfNMinTradeSampleSize="
+		  << AutoBootstrapConfiguration::kMOutOfNMinTradeSampleSize << "\n";
+	  }
+	if (m_algorithmsConfiguration.enableMOutOfN() && wanted(MethodId::MOutOfN)
+	    && !mOutOfNExcludedForSmallN)
 	  {
 	    try
 	      {
