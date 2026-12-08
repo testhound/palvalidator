@@ -286,6 +286,36 @@ namespace palvalidator
 			   m_bca_transform_monotone);  // param 30
 	}
 
+	/**
+	 * @brief Returns a copy of this candidate with different interval bounds.
+	 *
+	 * Used when the tournament scores a candidate on one interval (two-sided)
+	 * but reports another from the same method and replicates (one-sided).
+	 * Every other field, including the score, is kept.
+	 *
+	 * @param lower The new lower bound.
+	 * @param upper The new upper bound.
+	 * @return The copy.
+	 */
+	Candidate withBounds(const Decimal& lower, const Decimal& upper) const
+	{
+	  return Candidate(m_method, m_mean, lower, upper, m_cl,
+			   m_n, m_B_outer, m_B_inner, m_effective_B, m_skipped_total,
+			   m_se_boot, m_skew_boot, m_median_boot,
+			   m_center_shift_in_se, m_normalized_length,
+			   m_ordering_penalty,
+			   m_length_penalty,
+			   m_stability_penalty,
+			   m_z0, m_accel, m_inner_failure_rate,
+			   m_score,
+			   m_candidate_id, m_rank, m_is_chosen,
+			   m_accel_is_reliable,
+			   m_algorithm_reliable,
+			   m_excessive_bias,
+			   m_excess_bias,
+			   m_bca_transform_monotone);
+	}
+
 	Candidate markAsChosen() const
         {
           Candidate out = *this;

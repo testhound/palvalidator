@@ -155,7 +155,7 @@ namespace palvalidator::filtering::stages
         ctx.strategy ? ctx.strategy->getStrategyName() : "unknown";
       os << "   [Bootstrap] Tournament failure (" << label << "): "
          << ex.getDetail() << "\n";
-      throw palvalidator::BootstrapStageException(ex, stratName);
+      throw palvalidator::BootstrapStageException(ex, stratName + " (" + label + ")");
     }
 
     // -----------------------------------------------------------------------

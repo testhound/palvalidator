@@ -1587,29 +1587,21 @@ namespace palvalidator
         
         if (!selector.hasWinner())
         {
-          // Build a detail string listing each method and the gates it failed,
-          // so the exception message is self-documenting in logs.
-          std::string detail;
-          detail.reserve(256);
-          detail += "Candidates attempted: ";
+          // Name each method's failed gates with their measured values, so the
+          // failure reported for the strategy says which check failed, e.g.
+          // "no reliable interval: BCa |skew| 3.59 > 3, n = 9".
+          std::string detail = "no reliable interval: ";
           for (std::size_t i = 0; i < enriched.size(); ++i)
           {
-            if (i > 0) detail += ", ";
+            if (i > 0) detail += "; ";
             detail += Result::methodIdToString(enriched[i].getMethod());
-            detail += "(score=";
-            const double s = enriched[i].getScore();
-            if (std::isfinite(s))
+            const std::vector<std::string> failed = gatekeeper.failedGates(enriched[i], raw[i]);
+            for (std::size_t k = 0; k < failed.size(); ++k)
             {
-              // format to 4 d.p. without <iomanip> dependency
-              char buf[32];
-              std::snprintf(buf, sizeof(buf), "%.4f", s);
-              detail += buf;
+              detail += (k == 0) ? " " : " and ";
+              detail += failed[k];
             }
-            else
-            {
-              detail += "non-finite";
-            }
-            detail += ")";
+            detail += ", n = " + std::to_string(enriched[i].getN());
           }
           throw StrategyAutoBootstrapException(
             StrategyAutoBootstrapException::Reason::AllGatesFailed,
@@ -1863,6 +1855,24 @@ namespace palvalidator
       }
 
       /**
+       * @brief Applies the m-out-of-n excessive-bias haircut to a lower bound.
+       *
+       * select() applies it to the winner's lower bound when m-out-of-n wins with
+       * excessive_bias set; StrategyAutoBootstrap applies it again to the one-sided
+       * bound it reports for such a winner.
+       *
+       * @param lower      The lower bound to adjust.
+       * @param excessBias The candidate's excess bias: max(0, bias fraction − threshold).
+       * @return lower − |lower| · min(excessBias · kMOutOfNHaircutScale, kMOutOfNMaxHaircutFraction).
+       */
+      static double mOutOfNHaircutLowerBound(double lower, double excessBias)
+      {
+        const double raw     = excessBias * AutoBootstrapConfiguration::kMOutOfNHaircutScale;
+        const double haircut = std::min(raw, AutoBootstrapConfiguration::kMOutOfNMaxHaircutFraction);
+        return lower - std::abs(lower) * haircut;
+      }
+
+      /**
         * @brief Executes the selection tournament to find the best bootstrap method.
         *
         * REFACTORED VERSION: This method now orchestrates the selection process
@@ -1962,13 +1972,9 @@ namespace palvalidator
         if (pre_haircut_winner.getMethod() == MethodId::MOutOfN &&
             pre_haircut_winner.getExcessiveBias())
         {
-          const double lo      = num::to_double(pre_haircut_winner.getLower());
-          const double raw     = pre_haircut_winner.getExcessBias()
-                               * AutoBootstrapConfiguration::kMOutOfNHaircutScale;
-          const double haircut = std::min(raw,
-                               AutoBootstrapConfiguration::kMOutOfNMaxHaircutFraction);
-
-          const double lo_adjusted = lo - std::abs(lo) * haircut;
+          const double lo          = num::to_double(pre_haircut_winner.getLower());
+          const double lo_adjusted =
+            mOutOfNHaircutLowerBound(lo, pre_haircut_winner.getExcessBias());
           const Decimal lo_adjusted_d(lo_adjusted);
 
           // ---------------------------------------------------------------

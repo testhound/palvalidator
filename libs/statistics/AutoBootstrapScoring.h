@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <optional>
 #include <algorithm>
+#include <cstdio>
+#include <string>
 #include "AutoBootstrapConfiguration.h"
 #include "AutoCIResult.h"
 #include "BootstrapPenaltyCalculator.h"
@@ -469,32 +471,7 @@ namespace palvalidator
         bool isCommonCandidateValid(const Candidate& candidate,
                                    const RawComponents& raw) const
         {
-          if (!std::isfinite(candidate.getScore()))
-            return false;
-
-          // Explicit guard on the interval bounds themselves.  The score path
-          // should propagate NaN/Inf from non-finite bounds, but an explicit
-          // check here makes the gate self-contained and does not rely on that
-          // implicit invariant surviving future engine changes.
-          if (!std::isfinite(num::to_double(candidate.getLower())) ||
-              !std::isfinite(num::to_double(candidate.getUpper())))
-            return false;
-          
-          if (raw.getDomainPenalty() > 0.0)
-            return false;
-
-          if (!passesEffectiveBGate(candidate))
-            return false;
-
-          // PercentileT requires sufficient n for reliable inner bootstrap SE*
-          // estimation. Below kPercentileTMinSampleSize the double bootstrap
-          // converges to a biased-but-stable SE* that evades the inner-failure-
-          // rate gate and produces spuriously low penalties at small n.
-          if (candidate.getMethod() == MethodId::PercentileT &&
-              candidate.getN() < AutoBootstrapConfiguration::kPercentileTMinSampleSize)
-            return false;
-          
-          return true;
+          return failedCommonGates(candidate, raw).empty();
         }
         
         /**
@@ -503,26 +480,62 @@ namespace palvalidator
         bool isBcaCandidateValid(const Candidate& candidate,
                                 const RawComponents& raw) const
         {
-          if (!isCommonCandidateValid(candidate, raw))
-            return false;
-          
-          if (!std::isfinite(candidate.getZ0()) ||
-              !std::isfinite(candidate.getAccel()))
-            return false;
-          
-          if (std::fabs(candidate.getZ0()) >
-              AutoBootstrapConfiguration::kBcaZ0HardLimit)
-            return false;
-          
-          if (std::fabs(candidate.getAccel()) >
-              AutoBootstrapConfiguration::kBcaAHardLimit)
-            return false;
+          return failedCommonGates(candidate, raw).empty() && failedBcaGates(candidate).empty();
+        }
+
+        /**
+         * @brief Describes each hard gate a candidate fails, with the measured value.
+         *
+         * BCa candidates are checked against the common gates and the BCa gates;
+         * other methods against the common gates. The candidate passes gating
+         * exactly when the result is empty.
+         *
+         * @param candidate The scored candidate.
+         * @param raw       Its raw penalty components.
+         * @return One entry per failed gate, such as "|skew| 3.59 > 3", in gate order.
+         */
+        std::vector<std::string> failedGates(const Candidate& candidate,
+                                             const RawComponents& raw) const
+        {
+          std::vector<std::string> failed = failedCommonGates(candidate, raw);
+          if (candidate.getMethod() == MethodId::BCa)
+          {
+            const std::vector<std::string> bca = failedBcaGates(candidate);
+            failed.insert(failed.end(), bca.begin(), bca.end());
+          }
+          return failed;
+        }
+
+      private:
+        /**
+         * @brief The BCa-specific gates a candidate fails, with measured values.
+         */
+        std::vector<std::string> failedBcaGates(const Candidate& candidate) const
+        {
+          std::vector<std::string> failed;
+
+          const double z0    = candidate.getZ0();
+          const double accel = candidate.getAccel();
+          if (!std::isfinite(z0) || !std::isfinite(accel))
+          {
+            failed.push_back("z0 or a not finite");
+          }
+          else
+          {
+            if (std::fabs(z0) > AutoBootstrapConfiguration::kBcaZ0HardLimit)
+              failed.push_back("|z0| " + formatValue(std::fabs(z0)) + " > " +
+                               formatValue(AutoBootstrapConfiguration::kBcaZ0HardLimit));
+
+            if (std::fabs(accel) > AutoBootstrapConfiguration::kBcaAHardLimit)
+              failed.push_back("|a| " + formatValue(std::fabs(accel)) + " > " +
+                               formatValue(AutoBootstrapConfiguration::kBcaAHardLimit));
+          }
 
           // BCa jackknife acceleration is unreliable below kBcaMinSampleSize
           // leave-one-out observations. The z0/accel hard gates handle
           // pathological cases above this floor but cannot substitute for it.
           if (candidate.getN() < AutoBootstrapConfiguration::kBcaMinSampleSize)
-            return false;
+            failed.push_back("n < " + std::to_string(AutoBootstrapConfiguration::kBcaMinSampleSize));
 
 	  // NOTE: getAccelIsReliable() is NO LONGER a hard gate here. Under
 	  // the Tier-1/2 reliability rule (see BiasCorrectedBootstrap.h), the
@@ -551,9 +564,57 @@ namespace palvalidator
           if (std::isfinite(candidate.getSkewBoot()) &&
               std::fabs(candidate.getSkewBoot()) >
               AutoBootstrapConfiguration::kBcaSkewHardLimit)
-            return false;
+            failed.push_back("|skew| " + formatValue(std::fabs(candidate.getSkewBoot())) + " > " +
+                             formatValue(AutoBootstrapConfiguration::kBcaSkewHardLimit));
+
+          return failed;
+        }
+
+        /**
+         * @brief The common gates (all methods) a candidate fails, with measured values.
+         */
+        std::vector<std::string> failedCommonGates(const Candidate& candidate,
+                                                   const RawComponents& raw) const
+        {
+          std::vector<std::string> failed;
+
+          if (!std::isfinite(candidate.getScore()))
+            failed.push_back("score not finite");
+
+          // Explicit guard on the interval bounds themselves.  The score path
+          // should propagate NaN/Inf from non-finite bounds, but an explicit
+          // check here makes the gate self-contained and does not rely on that
+          // implicit invariant surviving future engine changes.
+          if (!std::isfinite(num::to_double(candidate.getLower())) ||
+              !std::isfinite(num::to_double(candidate.getUpper())))
+            failed.push_back("bounds not finite");
           
-          return true;
+          if (raw.getDomainPenalty() > 0.0)
+            failed.push_back("interval outside the statistic's support");
+
+          if (!passesEffectiveBGate(candidate))
+            failed.push_back("effective B " + std::to_string(candidate.getEffectiveB()) +
+                             " of " + std::to_string(candidate.getBOuter()) + " too low");
+
+          // PercentileT requires sufficient n for reliable inner bootstrap SE*
+          // estimation. Below kPercentileTMinSampleSize the double bootstrap
+          // converges to a biased-but-stable SE* that evades the inner-failure-
+          // rate gate and produces spuriously low penalties at small n.
+          if (candidate.getMethod() == MethodId::PercentileT &&
+              candidate.getN() < AutoBootstrapConfiguration::kPercentileTMinSampleSize)
+            failed.push_back("n < " + std::to_string(AutoBootstrapConfiguration::kPercentileTMinSampleSize));
+          
+          return failed;
+        }
+
+        /**
+         * @brief Formats a gate value or limit to three significant digits ("3.59", "3").
+         */
+        static std::string formatValue(double x)
+        {
+          char buf[32];
+          std::snprintf(buf, sizeof(buf), "%.3g", x);
+          return buf;
         }
       };
 
