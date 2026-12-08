@@ -16,12 +16,18 @@
 #include <stdexcept>
 #include <cmath>
 #include <iostream>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+#include <random>
 
 // RNG (same family as used in BiasCorrectedBootstrap.h)
 #include "randutils.hpp"
+#include "RngUtils.h"
 
 // Decimal infrastructure (mirrors headers used by BCaBootStrap)
 #include "DecimalConstants.h"
+#include "number.h"
 #include "BootstrapTypes.h"
 #include "BiasCorrectedBootstrap.h" // for mkc_timeseries::BCaBootStrap and StationaryBlockResampler
 #include "TradeResampling.h"
@@ -206,7 +212,8 @@ namespace mkc_timeseries
                                     int nTrades,
                                     int nReps,
                                     double ddConf,
-                                    Executor& exec)
+                                    Executor& exec,
+                                    std::optional<std::uint64_t> callSeed = std::nullopt)
     {
       if (returns.empty()) {
         throw std::invalid_argument("drawdownFractile: returns must be non‑empty.");
@@ -259,14 +266,23 @@ namespace mkc_timeseries
       concurrency::parallel_for(static_cast<uint32_t>(nReps), exec, [&](uint32_t rep) {
         // Per‑thread reusable buffer and RNG (see documentation above)
         thread_local std::vector<Decimal> tradeWork;
-        thread_local randutils::mt19937_rng rng;
 
-        tradeWork.resize(static_cast<size_t>(nTrades));
-        for (int i = 0; i < nTrades; ++i) {
-          const size_t k = rng.uniform(size_t(0), m - 1);
-          tradeWork[static_cast<size_t>(i)] = returns[k];
+        auto draw = [&](auto& rng) {
+          tradeWork.resize(static_cast<size_t>(nTrades));
+          for (int i = 0; i < nTrades; ++i) {
+            const size_t k = rng.uniform(size_t(0), m - 1);
+            tradeWork[static_cast<size_t>(i)] = returns[k];
+          }
+          ddSamples[rep] = maxDrawdown(tradeWork);
+        };
+        if (callSeed) {
+          RepRng rng(*callSeed, rep);
+          draw(rng);
         }
-        ddSamples[rep] = maxDrawdown(tradeWork);
+        else {
+          thread_local randutils::mt19937_rng rng;
+          draw(rng);
+        }
       });
 
       // O(n) selection for the desired fractile
@@ -286,7 +302,8 @@ namespace mkc_timeseries
 				    int nTrades,
 				    int nReps,
 				    double ddConf,
-				    Executor& exec)
+				    Executor& exec,
+				    std::optional<std::uint64_t> callSeed = std::nullopt)
     {
       if (trades.empty()) {
 	throw std::invalid_argument("drawdownFractile: trades must be non-empty.");
@@ -313,16 +330,24 @@ namespace mkc_timeseries
 	// Thread-local flat buffer accumulates all daily returns for the sampled
 	// trade sequence. Reused across reps to avoid per-rep heap allocation.
 	thread_local std::vector<Decimal> flatReturns;
-	thread_local randutils::mt19937_rng rng;
 
-	flatReturns.clear();
-	for (int i = 0; i < nTrades; ++i) {
-	  const size_t k = rng.uniform(size_t(0), m - 1);
-	  const auto& daily = returnCache[k]; // cache hit: contiguous read-only memory
-	  flatReturns.insert(flatReturns.end(), daily.begin(), daily.end());
+	auto draw = [&](auto& rng) {
+	  flatReturns.clear();
+	  for (int i = 0; i < nTrades; ++i) {
+	    const size_t k = rng.uniform(size_t(0), m - 1);
+	    const auto& daily = returnCache[k]; // cache hit: contiguous read-only memory
+	    flatReturns.insert(flatReturns.end(), daily.begin(), daily.end());
+	  }
+	  ddSamples[rep] = maxDrawdown(flatReturns);
+	};
+	if (callSeed) {
+	  RepRng rng(*callSeed, rep);
+	  draw(rng);
 	}
-
-	ddSamples[rep] = maxDrawdown(flatReturns);
+	else {
+	  thread_local randutils::mt19937_rng rng;
+	  draw(rng);
+	}
       });
 
       const int idx = unbiasedIndex(ddConf, static_cast<unsigned int>(nReps));
@@ -368,7 +393,8 @@ namespace mkc_timeseries
                                              int nReps,
                                              double ddConf,
                                              std::size_t meanBlockLength,
-                                             Executor& exec)
+                                             Executor& exec,
+                                             std::optional<std::uint64_t> callSeed = std::nullopt)
     {
       if (returns.empty()) {
         throw std::invalid_argument("drawdownFractileStationary: returns must be non-empty.");
@@ -386,7 +412,7 @@ namespace mkc_timeseries
       // If we cannot meaningfully do stationary resampling (too-short series or path),
       // fall back to IID sampling (exactly matches drawdownFractile behaviour).
       if (returns.size() < 2 || nTrades < 2) {
-        return drawdownFractile(returns, nTrades, nReps, ddConf, exec);
+        return drawdownFractile(returns, nTrades, nReps, ddConf, exec, callSeed);
       }
 
       std::vector<Decimal> ddSamples(static_cast<size_t>(nReps));
@@ -394,10 +420,16 @@ namespace mkc_timeseries
 
       concurrency::parallel_for(static_cast<uint32_t>(nReps), exec, [&](uint32_t rep) {
         thread_local std::vector<Decimal> tradeWork;
-        thread_local randutils::mt19937_rng rng;
 
         // Stationary bootstrap generates a length-nTrades path with dependence preserved.
-        resampler(returns, tradeWork, static_cast<std::size_t>(nTrades), rng);
+        if (callSeed) {
+          RepRng rng(*callSeed, rep);
+          resampler(returns, tradeWork, static_cast<std::size_t>(nTrades), rng);
+        }
+        else {
+          thread_local randutils::mt19937_rng rng;
+          resampler(returns, tradeWork, static_cast<std::size_t>(nTrades), rng);
+        }
         ddSamples[rep] = maxDrawdown(tradeWork);
       });
 
@@ -470,6 +502,8 @@ namespace mkc_timeseries
      * @param meanBlockLength   Mean block length for the stationary bootstrap (>= 2)
      * @param exec              Executor for parallel processing
      * @param intervalType      Type of confidence interval (default: TWO_SIDED)
+     * @param seedKey           If given, every draw is seeded (see seededStatistic): the bounds
+     *                          repeat exactly, whatever the thread count
      * @return                  Result { point estimate, lower, upper } (all magnitudes)
      */
     static Result bcaBoundsForDrawdownFractile(const std::vector<Decimal>& returns,
@@ -480,9 +514,25 @@ namespace mkc_timeseries
                                                double ddConf,
                                                size_t meanBlockLength,
                                                Executor& exec,
-					       IntervalType intervalType = IntervalType::TWO_SIDED)
+					       IntervalType intervalType = IntervalType::TWO_SIDED,
+					       std::optional<rng_utils::CRNKey> seedKey = std::nullopt)
     {
       using Sampler = StationaryBlockResampler<Decimal>;
+
+      if (seedKey)
+	{
+	  const std::uint64_t innerSeed = seedKey->with_tag(kInnerStream).make_seed_for(0);
+	  typename mkc_timeseries::BCaBootStrap<Decimal, Sampler>::StatFn seededStat =
+	    [=, &exec](const std::vector<Decimal>& sample) -> Decimal {
+	      return drawdownFractileStationary(sample, nTrades, nReps, ddConf, meanBlockLength, exec,
+						rng_utils::hash_combine64({innerSeed, contentHash(sample)}));
+	    };
+	  using Provider = rng_utils::CRNEngineProvider<randutils::mt19937_rng>;
+	  mkc_timeseries::BCaBootStrap<Decimal, Sampler, randutils::mt19937_rng, Provider>
+	    bca(returns, numResamples, confidenceLevel, seededStat, Sampler(meanBlockLength),
+		Provider(seedKey->with_tag(kOuterStream)), intervalType);
+	  return Result{bca.getStatistic(), bca.getLowerBound(), bca.getUpperBound()};
+	}
 
       // Statistic computed with (possibly parallel) Monte‑Carlo
       typename mkc_timeseries::BCaBootStrap<Decimal, Sampler>::StatFn statFn =
@@ -518,10 +568,26 @@ namespace mkc_timeseries
                                                int nReps,
                                                double ddConf,
                                                Executor& exec,
-                                               IntervalType intervalType = IntervalType::TWO_SIDED)
+                                               IntervalType intervalType = IntervalType::TWO_SIDED,
+                                               std::optional<rng_utils::CRNKey> seedKey = std::nullopt)
     {
       using TradeType = mkc_timeseries::Trade<Decimal>;
       using Sampler = IIDResampler<TradeType>;
+
+      if (seedKey)
+	{
+	  const std::uint64_t innerSeed = seedKey->with_tag(kInnerStream).make_seed_for(0);
+	  typename mkc_timeseries::BCaBootStrap<Decimal, Sampler, randutils::mt19937_rng, void, TradeType>::StatFn
+	    seededStat = [=, &exec](const std::vector<TradeType>& sample) -> Decimal {
+	      return drawdownFractile(sample, nTrades, nReps, ddConf, exec,
+				      rng_utils::hash_combine64({innerSeed, contentHash(sample)}));
+	    };
+	  using Provider = rng_utils::CRNEngineProvider<randutils::mt19937_rng>;
+	  mkc_timeseries::BCaBootStrap<Decimal, Sampler, randutils::mt19937_rng, Provider, TradeType>
+	    bca(trades, numResamples, confidenceLevel, seededStat, Sampler(),
+		Provider(seedKey->with_tag(kOuterStream)), intervalType);
+	  return Result{bca.getStatistic(), bca.getLowerBound(), bca.getUpperBound()};
+	}
 
       // Statistic computed with parallel Monte-Carlo on synthetic trade sequences
       typename mkc_timeseries::BCaBootStrap<Decimal, Sampler, randutils::mt19937_rng, void, TradeType>::StatFn statFn =
@@ -541,6 +607,55 @@ namespace mkc_timeseries
     }
 
   private:
+    // Seeded draws (DESIGN.md 8.9). The outer BCa bootstrap draws from the key's outer stream,
+    // one engine per replicate. The statistic is itself a Monte-Carlo run; each run is seeded from
+    // the key's inner stream and the contents of the sample it is given (the original data, a
+    // resample or a jackknife sample), with one engine per repetition, so no draw depends on which
+    // thread runs it or in what order.
+    static constexpr std::uint64_t kOuterStream = 0;
+    static constexpr std::uint64_t kInnerStream = 1;
+
+    /// One repetition's generator: cheap to seed, with the uniform() the IID loops use and the
+    /// engine() the stationary resampler uses.
+    class RepRng
+    {
+    public:
+      RepRng(std::uint64_t callSeed, std::uint32_t rep)
+	: m_engine(rng_utils::hash_combine64({callSeed, static_cast<std::uint64_t>(rep)}))
+      {}
+      std::mt19937_64& engine() { return m_engine; }
+      std::size_t uniform(std::size_t lo, std::size_t hi)
+      {
+	return std::uniform_int_distribution<std::size_t>(lo, hi)(m_engine);
+      }
+    private:
+      std::mt19937_64 m_engine;
+    };
+
+    static std::uint64_t valueHash(const Decimal& v)
+    {
+      const double d = num::to_double(v);
+      std::uint64_t bits = 0;
+      std::memcpy(&bits, &d, sizeof bits);
+      return bits;
+    }
+
+    static std::uint64_t contentHash(const std::vector<Decimal>& values)
+    {
+      std::uint64_t h = rng_utils::splitmix64(static_cast<std::uint64_t>(values.size()));
+      for (const auto& v : values)
+	h = rng_utils::hash_combine64({h, valueHash(v)});
+      return h;
+    }
+
+    static std::uint64_t contentHash(const std::vector<mkc_timeseries::Trade<Decimal>>& trades)
+    {
+      std::uint64_t h = rng_utils::splitmix64(static_cast<std::uint64_t>(trades.size()));
+      for (const auto& t : trades)
+	h = rng_utils::hash_combine64({h, contentHash(t.getDailyReturns())});
+      return h;
+    }
+
     // Percentile index helper matching the convention used in BCaBootStrap
     static int unbiasedIndex(double p, unsigned int B)
     {

@@ -102,6 +102,12 @@ namespace
     {
     }
 
+    // The runner's seeded streams build each replicate's engine from a seed sequence.
+    void seed(std::seed_seq& seeds)
+    {
+      eng.seed(seeds);
+    }
+
     std::size_t uniform(std::size_t a, std::size_t b)
     {
       std::uniform_int_distribution<std::size_t> d(a, b);
@@ -114,6 +120,12 @@ namespace
       return d(eng);
     }
   };
+
+  // The runner's seed key (DESIGN.md 8.9).
+  mkc_timeseries::rng_utils::CRNKey testKey(std::uint64_t seed = 42)
+  {
+    return mkc_timeseries::rng_utils::CRNKey(seed, {1, 2});
+  }
 
 } // namespace
 
@@ -142,7 +154,7 @@ TEST_CASE("RegimeMixStressRunner: all mixes PASS when LB > hurdle for constant r
 
     // Use default RNG (randutils) in runner template parameter
     palvalidator::filtering::ValidationPolicy policy(hurdle);
-    RegimeMixStressRunner<D> runner(cfg, L, numResamples, confLevel, annFactor, policy);
+    RegimeMixStressRunner<D> runner(cfg, L, numResamples, confLevel, annFactor, policy, testKey());
 
     std::ostringstream os;
     const auto res = runner.run(returns, labels, os);
@@ -182,7 +194,7 @@ TEST_CASE("RegimeMixStressRunner: all mixes FAIL when LB < hurdle for constant r
     const D            hurdle       = createDecimal("0.0020"); // 0.20%
 
     palvalidator::filtering::ValidationPolicy policy(hurdle);
-    RegimeMixStressRunner<D> runner(cfg, L, numResamples, confLevel, annFactor, policy);
+    RegimeMixStressRunner<D> runner(cfg, L, numResamples, confLevel, annFactor, policy, testKey());
 
     std::ostringstream os;
     const auto res = runner.run(returns, labels, os);
@@ -235,7 +247,7 @@ TEST_CASE("RegimeMixStressRunner + FixedRng: mix affects LB deterministically", 
     const D hurdle = createDecimal("0.0014"); // 0.14%: Low2 likely fails, High2 likely passes
 
     palvalidator::filtering::ValidationPolicy policy(hurdle);
-    RegimeMixStressRunner<D, FixedRng> runner(cfg, L, numResamples, confLevel, annFactor, policy);
+    RegimeMixStressRunner<D, FixedRng> runner(cfg, L, numResamples, confLevel, annFactor, policy, testKey());
 
     std::ostringstream os;
     const auto res = runner.run(returns, labels, os);
@@ -279,8 +291,43 @@ TEST_CASE("RegimeMixStressRunner: throws on returns/labels size mismatch", "[Reg
 
     // Either RNG (default or FixedRng) is fine here; keep default
     palvalidator::filtering::ValidationPolicy policy(createDecimal("0.0010"));
-    RegimeMixStressRunner<D> runner(cfg, L, /*B=*/100, /*alpha=*/0.90, /*ann=*/1.0, policy);
+    RegimeMixStressRunner<D> runner(cfg, L, /*B=*/100, /*alpha=*/0.90, /*ann=*/1.0, policy, testKey());
 
     std::ostringstream os;
     REQUIRE_THROWS_AS(runner.run(returns, labels, os), std::invalid_argument);
+}
+
+TEST_CASE("RegimeMixStressRunner: seeded streams give the same bounds on every run and differ by key",
+          "[RegimeMixRunner][Seeded]")
+{
+    using D = DecimalType;
+    const std::size_t L = 6;
+    const std::size_t N = 1200;
+    auto labels  = buildCyclicBlockLabels(N, L, /*S=*/3);
+    auto returns = buildEncodedReturns<D>(labels, "0.0005", "0.0015", "0.0030");
+    // Noise, so the bounds depend on the draws (constant returns per regime would not).
+    std::mt19937_64 gen(5);
+    std::normal_distribution<double> noise(0.0, 0.01);
+    for (auto& r : returns)
+        r = r + D(noise(gen));
+    std::vector<RegimeMix> mixes = {
+        RegimeMix("Low2", {0.50, 0.40, 0.10}),
+        RegimeMix("High2", {0.20, 0.30, 0.50})
+    };
+    RegimeMixConfig cfg(mixes, 0.5, L + 5);
+    palvalidator::filtering::ValidationPolicy policy(createDecimal("0.0014"));
+
+    auto bounds = [&](std::uint64_t seed) {
+        RegimeMixStressRunner<D> runner(cfg, L, 300, 0.90, 1.0, policy, testKey(seed));
+        std::ostringstream os;
+        const auto res = runner.run(returns, labels, os);
+        std::vector<D> lbs;
+        for (const auto& m : res.perMix())
+            lbs.push_back(m.annualizedLowerBound());
+        return lbs;
+    };
+
+    const auto first = bounds(42);
+    CHECK(bounds(42) == first);
+    CHECK(bounds(43) != first);
 }

@@ -101,6 +101,13 @@ parentheses: the option (`--permutations`), `profile`, `prompt`, or `prompt, def
 mode always uses Unadjusted. The risk-free rate and premium, used only by the bootstrap stage's
 meta-strategy, are not asked in permutation-only mode (until December 2026 they were).
 
+**Reproducibility.** Every bootstrap draws from streams seeded from one master seed, shown in bootstrap
+modes as `Bootstrap Seed: 0xbeefbeefc0ffee00 (default)` (also in the reports and at the head of the
+meta-strategy performance file), so a bootstrap-only run on a given survivor file gives the same files
+every time, whatever the thread count. Until December 2026 the meta-strategy's bounds varied slightly
+between runs. The permutation test is still seeded from run-time entropy (DESIGN.md §8.9), so a full
+run's survivors can differ between runs.
+
 ### Validation profiles
 
 A profile is a JSON file of answers (DESIGN.md §9.6). For each setting the option comes first, then

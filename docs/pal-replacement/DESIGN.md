@@ -848,7 +848,8 @@ survivors, a byte-identical detailed surviving-patterns report and surviving-pat
 same required return (8%), but the meta-strategy's bootstrap bounds differed slightly (annualized
 GeoMean lower bound 11.50% vs 11.51%, and similar in the second decimal for the other levels), in
 the UnifiedMetaStrategy performance file and the bootstrap log. Comparisons of those two files between
-builds therefore need tolerance; the other output files compare byte for byte.
+builds therefore need tolerance; the other output files compare byte for byte. **Fixed** on the branch
+`fix/meta-bootstrap-seeding`: see "Seeded bootstraps" below.
 
 Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
 and Romano-Wolf, strategies with tied baseline statistics receive the **same step-down decision**:
@@ -863,6 +864,99 @@ Proposed future work (**not implemented**):
   style, so every strategy sees the same permutations however many threads run and in any order.
 - Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
   p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
+
+#### Seeded bootstraps (decided; built on `fix/meta-bootstrap-seeding`)
+
+The per-strategy bootstrap was already reproducible: `TradingBootstrapFactory` builds every engine
+from a `CRNKey` (the master seed `palvalidator::config::kDefaultCrnMasterSeed`, the strategy's
+pattern hash, the stage, the method, the block length, the fold) with one engine per replicate
+(`CRNEngineProvider`), so its draws do not depend on the thread count or on scheduling. The
+meta-strategy analysis and the per-strategy regime-mix stage did not use it: every draw came from an
+auto-seeded generator, one per worker thread. The permutation test is not changed (above).
+
+Decisions (owner):
+1. Reuse `kDefaultCrnMasterSeed`; print it in the configuration summary and the reports. The
+   `--bootstrap-seed` option is the next step, not part of this fix (below).
+2. Seed the per-strategy regime-mix stage too, so that a Bootstrap Analysis Only run on a given
+   survivor file is fully reproducible.
+
+Keys. Each stream's key is the master seed, a domain tag, an identity, the place, then what tells
+calls at that place apart (`src/palvalidator/filtering/BootstrapSeeding.h`):
+- Meta-strategy: domain `kMetaStrategyDomain`; identity `setIdentity` of the survivors' pattern
+  hashes, **sorted**, so the survivors' order (which Masters and Romano-Wolf change between runs) does
+  not matter; place `MetaSite::*`:
+
+  | Place | Code | Then |
+  |---|---|---|
+  | `BOOTSTRAP_GEO`, `BOOTSTRAP_MEAN` | `performBootstrapAnalysis` (also block-length sensitivity) | bar level and L, or trade level |
+  | `SLICE_GEO` | `bootstrapReturnSlices` (multi-split gate) | trade or bar level, K, L, slice |
+  | `FUTURE_RETURNS` | `BoundFutureReturns` | L, then the quantile |
+  | `DRAWDOWN` | `BoundedDrawdowns::bcaBoundsForDrawdownFractile` | trade or bar level (and L) |
+  | `LOSING_STREAK` | `MetaLosingStreakBootstrapBound` | - |
+  | `SELECTION` | `MetaSelectionBootstrap` | - |
+  | `REGIME_MIX_STATIONARY`, `REGIME_MIX_FIXED` | `RegimeMixStressRunner` | the mix's position |
+
+  The pyramid levels share these streams (common random numbers across levels, as the factory does
+  across a strategy's methods).
+- Per-strategy regime-mix stage: domain `kRegimeMixDomain`, the strategy's pattern hash, the runner
+  (stationary or fixed blocks), the mix's position. The master seed comes from the pipeline's
+  `TradingBootstrapFactory` (`masterSeed()`).
+
+How each component takes its stream:
+- `BCaBootStrap` sites take a `CRNEngineProvider` (one engine per replicate); the regime-mix runner
+  now requires a key.
+- `MetaSelectionBootstrap` (sequential) and `MetaLosingStreakBootstrapBound` (draws one seed per
+  replicate from its generator, in order) get one engine made from the key.
+- `BoundFutureReturns` and `BoundedDrawdowns::bcaBoundsForDrawdownFractile` take an optional key;
+  without one they behave as before (other callers and their tests are unchanged).
+- `BoundedDrawdowns`' statistic is itself a Monte-Carlo run, called on the data, on each resample
+  and on each jackknife sample, from whichever thread runs it. Seeded, each run's draws come from
+  the key's inner stream and a hash of the sample it is given, with one `std::mt19937_64` per
+  repetition, so no draw depends on the thread or the order of calls.
+
+Reports. `Bootstrap Seed: 0xbeefbeefc0ffee00 (default)` in the settings block in bootstrap modes
+(the configuration summary, the detailed surviving-patterns report and the bootstrap log), and
+`Bootstrap Seed: 0xbeefbeefc0ffee00` in the meta-strategy performance report's head.
+
+Effect. The meta-strategy's bounds move once, because the streams are new, by about as much as they
+varied between runs before; after that they repeat exactly. On SPY (below) every return bound landed inside the range
+of master's two runs or within 0.02 points of it; the drawdown bound landed up to 0.32 points outside
+that range, where master's two runs themselves differed by up to 0.68 points. No gate changed. The per-strategy results are
+unchanged: their engines were already seeded, and the regime-mix stage is one of the advisory
+stages, which `FilteringPipeline` does not run today (`runAdvisoryStages = false`), so its seeding
+has no effect on output until those stages are turned on.
+
+Verification (SPY, the 215 Unadjusted permutation survivors of Section 8.17, Bootstrap Analysis
+Only, `--profile standard --no-prompts --same-day-exits yes`, no fixed-seed patch):
+- Two runs of the patched build: every output file byte-identical (the bootstrap log, the detailed
+  and plain surviving-patterns files, the meta-strategy performance file); stdout differs only in
+  the run directory, file-name timestamps and elapsed time. Two runs of master differ in the
+  meta-strategy section of the bootstrap log and in the meta-strategy performance file.
+- One thread against all threads (a scratch build with one worker per `ThreadPoolExecutor`): the
+  same files, apart from the profile's path; 10:19 against 2:32.
+- Master against patched: the same 17 strategies pass at least one of the 10 robustness rounds,
+  with the same pass rates, and the same 13 are accepted; the per-strategy part of the bootstrap log
+  is identical apart from the seed line. The meta-strategy's bounds, per pyramid level (annualized,
+  %; master's two runs, then patched):
+
+  | Level | GeoMean LB | Mean LB | Selection-aware LB | Drawdown UB | Result |
+  |---|---|---|---|---|---|
+  | 0 | 11.564, 11.475 → 11.516 | 11.855, 11.733 → 11.752 | 11.2, 11.1 → 11.1 | 5.657, 5.551 → 5.794 | PASS |
+  | 1 | 14.394, 14.281 → 14.380 | 14.460, 14.440 → 14.477 | 13.8, 13.6 → 13.6 | 5.637, 5.638 → 5.961 | PASS |
+  | 2 | 14.705, 14.637 → 14.675 | 14.898, 14.964 → 14.937 | 14.4, 14.6 → 14.5 | 6.305, 5.630 → 5.971 | PASS |
+  | 3 | 14.866, 14.941 → 14.959 | 15.351, 15.243 → 15.231 | 14.7, 14.9 → 14.8 | 5.995, 5.945 → 5.691 | PASS |
+
+  The monthly downside bound (-1.440%), the losing-streak bounds (2, 3, 3, 3 trades) and every gate's
+  pass/fail are the same in all three runs.
+- Tests: `SeededBoundsTest` (statistics: `BoundedDrawdowns` bar and trade level and
+  `BoundFutureReturns` with a key give the same bounds twice and on a single-thread and a pooled
+  executor, and other bounds with another key), `BootstrapSeedingTest` (the identity ignores order;
+  engines from one key repeat; the seed's text), `RegimeMixStressRunnerTest` (a seeded case; the
+  existing cases pass a key), `ValidationProfileTest` (the seed line in bootstrap modes only).
+
+Next step (not built): `--bootstrap-seed N` (default `kDefaultCrnMasterSeed`), a profile key
+`bootstrapSeed`, the source shown as for other settings (`(--bootstrap-seed)`, `(profile)`,
+`(default)`), and the seed recorded in the reports as above.
 
 ### 8.10 palvalidator ignores the exit answers outside the Unadjusted method (fixed in step 9f-1)
 The owner currently validates only with the Unadjusted method, which is unaffected. palvalidator

@@ -6,6 +6,8 @@
 #include "RegimeMixStationaryResampler.h"
 #include "filtering/RegimeMixStressRunner.h"
 #include "filtering/RegimeMixUtils.h"
+#include "filtering/BootstrapSeeding.h"
+#include "PalStrategy.h"
 #include "BarAlignedSeries.h"
 #include "TimeSeriesCsvReader.h"
 #include "DecimalConstants.h"
@@ -219,12 +221,22 @@ namespace palvalidator::filtering::stages
  
     ValidationPolicy policy(hurdle.finalRequiredReturn);
 
+    // Seeded streams: the master seed, the strategy, the runner (DESIGN.md 8.9).
+    namespace seeding = palvalidator::seeding;
+    const auto& keyedStrategy = ctx.strategy ? ctx.strategy : ctx.clonedStrategy;
+    if (!keyedStrategy)
+      throw std::runtime_error("RegimeMixStage: no strategy in the context to key the bootstrap on");
+    const seeding::Key strategyKey =
+      seeding::Key(mMasterSeed).with_tags({seeding::kRegimeMixDomain,
+                                           static_cast<std::uint64_t>(keyedStrategy->deterministicHashCode())});
+
     RunnerStationary runnerStat(cfg,
                                 bootstrap.blockLength,
                                 mNumResamples,
                                 mConfidenceLevel.getAsDouble(),
                                 annUsed,
-                                policy);
+                                policy,
+                                strategyKey.with_tag(seeding::RegimeMixRunner::STATIONARY));
 
     auto resStat = runnerStat.run(ctx.highResReturns, compactLabels, os);
 
@@ -233,7 +245,8 @@ namespace palvalidator::filtering::stages
                             mNumResamples,
                             mConfidenceLevel.getAsDouble(),
                             annUsed,
-                            policy);
+                            policy,
+                            strategyKey.with_tag(seeding::RegimeMixRunner::FIXED));
 
     auto resFixed = runnerFixed.run(ctx.highResReturns, compactLabels, os);
 

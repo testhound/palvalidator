@@ -16,6 +16,8 @@
 #include "filtering/MetaTradingHurdleCalculator.h"
 #include "filtering/CostStressUtils.h"
 #include "utils/ValidationTypes.h"
+#include "filtering/BootstrapSeeding.h"
+#include "filtering/ConfigSeeds.h"
 
 // Forward declarations for external types
 namespace mkc_timeseries {
@@ -137,11 +139,14 @@ namespace palvalidator
        * @param riskParams Risk parameters including risk-free rate and premium
        * @param confidenceLevel Confidence level for BCa bootstrap analysis (e.g., 0.95)
        * @param numResamples Number of bootstrap resamples (e.g., 2000)
+       * @param masterSeed Every bootstrap's random stream comes from this seed, the meta-strategy's
+       *                   patterns and the place in the analysis (DESIGN.md 8.9)
        */
       MetaStrategyAnalyzer(const RiskParameters& riskParams,
 			   const Num& confidenceLevel,
 			   unsigned int numResamples,
-			   bool performTradeLevelBootstrapping = false);
+			   bool performTradeLevelBootstrapping = false,
+			   std::uint64_t masterSeed = palvalidator::config::kDefaultCrnMasterSeed);
 
       /**
        * @brief Analyze meta-strategy performance using unified PalMetaStrategy approach
@@ -687,6 +692,15 @@ namespace palvalidator
       bool mMetaStrategyPassed;                  ///< Result of last meta-strategy analysis
       Num mAnnualizedLowerBound;                 ///< Last calculated annualized lower bound
       bool mPerformTradeLevelBootstrapping;
+      std::uint64_t mMasterSeed;                 ///< Seed of every bootstrap stream (DESIGN.md 8.9)
+      std::uint64_t mMetaIdentity = 0;           ///< The surviving patterns, order-independent; set per analysis
+
+      /// The key of the random stream for one place in the analysis.
+      palvalidator::seeding::Key metaSeedKey(std::uint64_t site) const
+      {
+        return palvalidator::seeding::Key(mMasterSeed)
+          .with_tags({palvalidator::seeding::kMetaStrategyDomain, mMetaIdentity, site});
+      }
       Num mRequiredReturn;                       ///< Last calculated required return
       std::optional<Num> mEffectiveSlippageFloor;
 

@@ -1294,6 +1294,9 @@ public:
     return std::make_pair(std::move(pb), std::move(crn));
   }
 
+  /// The master seed every key of this factory starts from.
+  uint64_t masterSeed() const noexcept { return m_masterSeed; }
+
 private:
   /// Master seed from which all CRN keys in this factory are derived.
   uint64_t m_masterSeed;

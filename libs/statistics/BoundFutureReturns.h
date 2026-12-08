@@ -15,7 +15,10 @@
 #include <algorithm>
 #include <stdexcept>
 #include <cmath>
+#include <cstdint>
+#include <optional>
 #include "randutils.hpp"
+#include "RngUtils.h"
 #include "ClosedPositionHistory.h"
 #include "BiasCorrectedBootstrap.h"
 #include "MonthlyReturnsBuilder.h"
@@ -97,6 +100,9 @@ namespace mkc_timeseries
      * @param numBootstraps    Number of bootstrap replicates B (default 5000)
      * @param confLevel        Confidence level in (0,1) for BCa CI (default 0.95)
      * @param intervalType     BCa interval type: TWO_SIDED or ONE_SIDED (default TWO_SIDED).
+     * @param seedKey          If given, the bootstraps draw from seeded streams (one engine per
+     *                         replicate, from the key and the quantile), so the bounds repeat
+     *                         exactly; otherwise from auto-seeded generators.
      *
      * @throws std::invalid_argument If parameters are out of range or data is insufficient.
      */
@@ -106,9 +112,11 @@ namespace mkc_timeseries
                        double   upperQuantileP  = 0.90,
                        unsigned numBootstraps   = 5000,
                        double   confLevel       = 0.95,
-		       IntervalType intervalType = IntervalType::TWO_SIDED)
+		       IntervalType intervalType = IntervalType::TWO_SIDED,
+		       std::optional<rng_utils::CRNKey> seedKey = std::nullopt)
       : BoundFutureReturns(buildMonthlyReturnsFromClosedPositions<Decimal>(closedPositions),
-                           blockLen, lowerQuantileP, upperQuantileP, numBootstraps, confLevel, intervalType)
+                           blockLen, lowerQuantileP, upperQuantileP, numBootstraps, confLevel, intervalType,
+                           std::move(seedKey))
     {
       // Delegating constructor: builds monthly returns and delegates to the main constructor
       // This eliminates code duplication between the two constructors
@@ -123,6 +131,9 @@ namespace mkc_timeseries
      * @param numBootstraps    Number of bootstrap replicates B (default 5000)
      * @param confLevel        Confidence level in (0,1) for BCa CI (default 0.95)
      * @param intervalType     BCa interval type: TWO_SIDED or ONE_SIDED (default TWO_SIDED).
+     * @param seedKey          If given, the bootstraps draw from seeded streams (one engine per
+     *                         replicate, from the key and the quantile), so the bounds repeat
+     *                         exactly; otherwise from auto-seeded generators.
      *
      * This constructor avoids rebuilding monthly returns when they are already available.
      *
@@ -134,7 +145,8 @@ namespace mkc_timeseries
                        double   upperQuantileP  = 0.90,
                        unsigned numBootstraps   = 5000,
                        double   confLevel       = 0.95,
-		       IntervalType intervalType = IntervalType::TWO_SIDED)
+		       IntervalType intervalType = IntervalType::TWO_SIDED,
+		       std::optional<rng_utils::CRNKey> seedKey = std::nullopt)
       : m_lowerP(lowerQuantileP),
 	m_upperP(upperQuantileP),
 	m_B(numBootstraps),
@@ -187,21 +199,27 @@ namespace mkc_timeseries
 	return empiricalQuantile<Decimal>(v, m_upperP);
       };
 
-      // 4) Run BCa for lower quantile
+      // 4) Run BCa for the lower quantile (stream 0), then the upper (stream 1)
+      auto runBca = [&](typename Bca::StatFn stat, IntervalType type, std::uint64_t stream, QuantileCI<Decimal>& out)
       {
-	Bca bca(m_monthly, m_B, m_conf, statLower, sampler, lowerIntervalType);
-	m_lower.point = statLower(m_monthly);
-	m_lower.lo    = bca.getLowerBound();
-	m_lower.hi    = bca.getUpperBound();
-      }
-
-      // 5) Run BCa for upper quantile
-      {
-	Bca bca(m_monthly, m_B, m_conf, statUpper, sampler, upperIntervalType);
-	m_upper.point = statUpper(m_monthly);
-	m_upper.lo    = bca.getLowerBound();
-	m_upper.hi    = bca.getUpperBound();
-      }
+	out.point = stat(m_monthly);
+	if (seedKey)
+	  {
+	    using Provider  = rng_utils::CRNEngineProvider<Rng>;
+	    using SeededBca = BCaBootStrap<Decimal, Resampler, Rng, Provider>;
+	    SeededBca bca(m_monthly, m_B, m_conf, stat, sampler, Provider(seedKey->with_tag(stream)), type);
+	    out.lo = bca.getLowerBound();
+	    out.hi = bca.getUpperBound();
+	  }
+	else
+	  {
+	    Bca bca(m_monthly, m_B, m_conf, stat, sampler, type);
+	    out.lo = bca.getLowerBound();
+	    out.hi = bca.getUpperBound();
+	  }
+      };
+      runBca(statLower, lowerIntervalType, 0, m_lower);
+      runBca(statUpper, upperIntervalType, 1, m_upper);
 
       // 6) Operational bounds (conservative defaults)
       m_operationalLower = m_lower.lo;

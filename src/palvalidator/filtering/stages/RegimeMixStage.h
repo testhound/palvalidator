@@ -1,6 +1,7 @@
 #pragma once
 
 #include "filtering/FilteringTypes.h"
+#include <cstdint>
 #include <ostream>
 
 namespace palvalidator::filtering::stages
@@ -22,9 +23,11 @@ namespace palvalidator::filtering::stages
   class RegimeMixStage
   {
   public:
-    RegimeMixStage(const Num& confidenceLevel, unsigned int numResamples)
+    /// masterSeed: the bootstraps' streams come from it and the strategy (DESIGN.md 8.9).
+    RegimeMixStage(const Num& confidenceLevel, unsigned int numResamples, std::uint64_t masterSeed)
       : mConfidenceLevel(confidenceLevel)
       , mNumResamples(numResamples)
+      , mMasterSeed(masterSeed)
     {}
 
     /**
@@ -47,6 +50,7 @@ namespace palvalidator::filtering::stages
   private:
     Num mConfidenceLevel;
     unsigned int mNumResamples;
+    std::uint64_t mMasterSeed;
   };
 
 } // namespace palvalidator::filtering::stages

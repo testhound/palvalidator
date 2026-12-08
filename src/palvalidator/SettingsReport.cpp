@@ -8,6 +8,7 @@
 #include "DecimalConstants.h"
 #include "utils/StrategyRunOptions.h"
 #include "utils/ValidationTypes.h"
+#include "filtering/ConfigSeeds.h"
 
 namespace palvalidator
 {
@@ -63,6 +64,8 @@ namespace palvalidator
       os << "Bootstrap Type: "
          << (s.tradeLevelBootstrapping.value.value_or(true) ? "Trade Level Bootstrapping" : "Bar Level Bootstrapping")
          << sourceSuffix(s.tradeLevelBootstrapping) << "\n";
+      if (context.bootstrapSeed)
+        os << "Bootstrap Seed: " << config::seedText(*context.bootstrapSeed) << " (default)\n";
     }
 
     const utils::StrategyRunOptions exits = strategyRunOptions(s);

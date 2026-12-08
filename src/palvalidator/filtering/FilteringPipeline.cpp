@@ -109,7 +109,7 @@ namespace palvalidator::filtering
     , mHurdleStage(hurdleCalc)
     , mRobustnessStage(robustnessConfig, summary, bootstrapFactory)
     , mLSensitivityStage(lSensitivityConfig, numResamples, confidenceLevel, bootstrapFactory)
-    , mRegimeMixStage(confidenceLevel, numResamples)
+    , mRegimeMixStage(confidenceLevel, numResamples, bootstrapFactory.masterSeed())
     , mFragileEdgeStage(fragileEdgePolicy, applyFragileAdvice)
     , mRobustnessConfig(robustnessConfig)
     , mLSensitivityConfig(lSensitivityConfig)
