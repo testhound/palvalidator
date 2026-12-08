@@ -67,6 +67,11 @@ namespace palvalidator
        *
        * Default implementation: fall back to prior-only.
        *
+       * This is virtual so that a policy held through this interface (as
+       * MOutOfNPercentileBootstrap::runWithRefinement() holds an installed one)
+       * runs its own refinement. Before it was virtual, such calls bound to this
+       * default and the policy's refinement never ran.
+       *
        * @param data The input return series
        * @param ctx Pre-computed statistical context
        * @param confidenceLevel The target confidence level
@@ -75,13 +80,12 @@ namespace palvalidator
        * @param os Optional output stream for diagnostics
        * @return double The ratio ρ ∈ (0,1) where m = floor(ρ * n)
        */
-      template<typename ProbeEngineMaker>
-      double computeRatioWithRefinement(
+      virtual double computeRatioWithRefinement(
           const std::vector<Decimal>& data,
           const detail::StatisticalContext<Decimal>& ctx,
           double confidenceLevel,
           std::size_t B,
-          const ProbeEngineMaker& probeMaker,
+          const detail::IProbeEngineMaker<Decimal, BootstrapStatistic>& probeMaker,
           std::ostream* os = nullptr) const
       {
         (void)probeMaker;  // Unused in default implementation
@@ -270,6 +274,32 @@ namespace palvalidator
 
         // 4) Final clamp in case floors pushed slightly out of bounds
         return clampToValidBounds(rho, n);
+      }
+
+      /**
+       * @brief Refinement through the policy interface: runs this policy's refinement.
+       *
+       * Forwards to the template overload below, so a TailVolatilityAdaptivePolicy held
+       * as an IAdaptiveRatioPolicy refines exactly as one called directly.
+       *
+       * @param data            The input return series.
+       * @param ctx             Pre-computed statistical context.
+       * @param confidenceLevel The target confidence level.
+       * @param B               Number of bootstrap replicates.
+       * @param probeMaker      Runs the probe bootstraps.
+       * @param os              Optional output stream for diagnostics.
+       * @return The refined ratio in (0, 1).
+       */
+      double computeRatioWithRefinement(
+          const std::vector<Decimal>& data,
+          const detail::StatisticalContext<Decimal>& ctx,
+          double confidenceLevel,
+          std::size_t B,
+          const detail::IProbeEngineMaker<Decimal, BootstrapStatistic>& probeMaker,
+          std::ostream* os = nullptr) const override
+      {
+        return computeRatioWithRefinement<detail::IProbeEngineMaker<Decimal, BootstrapStatistic>>(
+          data, ctx, confidenceLevel, B, probeMaker, os);
       }
 
       /**

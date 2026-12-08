@@ -993,6 +993,63 @@ TEST_CASE("StatisticalContext: Heavy-tail detection logic",
   }
 }
 
+TEST_CASE("TailVolatilityAdaptivePolicy: refinement runs when called through IAdaptiveRatioPolicy",
+          "[Bootstrap][AdaptivePolicy][Refinement]")
+{
+  // Regression: computeRatioWithRefinement on the interface was a non-virtual
+  // template, so a TailVolatilityAdaptivePolicy held as an IAdaptiveRatioPolicy
+  // returned the prior ratio and never ran its probes.
+  using D  = DecimalType;
+  using mkc_timeseries::GeoMeanStat;
+  using palvalidator::analysis::IAdaptiveRatioPolicy;
+  using palvalidator::analysis::TailVolatilityAdaptivePolicy;
+  using palvalidator::analysis::detail::CandidateScore;
+  using palvalidator::analysis::detail::IProbeEngineMaker;
+  using palvalidator::analysis::detail::StatisticalContext;
+
+  // Instability |rho - 0.70|: the refinement must settle on 0.70.
+  class TargetProbe : public IProbeEngineMaker<D, GeoMeanStat<D>>
+  {
+  public:
+    CandidateScore runProbe(const std::vector<D>& /*returns*/,
+                            double rho,
+                            std::size_t /*B_probe*/) const override
+    {
+      ++mCalls;
+      return CandidateScore(0.0, 0.0, std::fabs(rho - 0.70), rho);
+    }
+
+    std::size_t getCalls() const
+    {
+      return mCalls;
+    }
+
+  private:
+    mutable std::size_t mCalls = 0;
+  };
+
+  std::vector<D> returns;
+  for (std::size_t i = 0; i < 30; ++i)   // inside the refinement window [15, 60]
+    returns.emplace_back(D(0.001 * (i % 2 == 0 ? 1.0 : -1.0)));
+  const StatisticalContext<D> ctx(returns, 252.0);
+
+  const TailVolatilityAdaptivePolicy<D, GeoMeanStat<D>> policy;
+  const IAdaptiveRatioPolicy<D, GeoMeanStat<D>>& viaInterface = policy;
+
+  const TargetProbe directProbe;
+  const double direct =
+    policy.computeRatioWithRefinement(returns, ctx, 0.95, 1000, directProbe, nullptr);
+
+  const TargetProbe interfaceProbe;
+  const double throughInterface =
+    viaInterface.computeRatioWithRefinement(returns, ctx, 0.95, 1000, interfaceProbe, nullptr);
+
+  REQUIRE(interfaceProbe.getCalls() >= 3);
+  REQUIRE(interfaceProbe.getCalls() == directProbe.getCalls());
+  REQUIRE(throughInterface == Catch::Approx(0.70).margin(1e-12));
+  REQUIRE(throughInterface == Catch::Approx(direct).margin(1e-12));
+}
+
 TEST_CASE("TailVolatilityAdaptivePolicy: computeRatioWithRefinement behavior",
           "[Bootstrap][AdaptivePolicy][Refinement]")
 {
@@ -1500,6 +1557,41 @@ TEST_CASE("MOutOfNPercentileBootstrap::runWithRefinement: wiring and invariants"
 
     REQUIRE(result.effective_B + result.skipped == result.B);
     REQUIRE(result.effective_B >= result.B / 2);
+  }
+
+  SECTION("An installed TailVolatilityAdaptivePolicy runs its refinement")
+  {
+    // Regression: runWithRefinement() calls an installed policy through
+    // IAdaptiveRatioPolicy. Before computeRatioWithRefinement was virtual, that
+    // call bound to the interface's prior-only default, so the factory was used
+    // once (the final run) and never for refinement probes. An installed
+    // default-configured policy must now behave exactly like the built-in one.
+    using palvalidator::analysis::TailVolatilityAdaptivePolicy;
+
+    const std::size_t n = 40;   // inside the refinement window [15, 60]
+    std::vector<D> returns;
+    returns.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+      returns.emplace_back(D(0.001 * std::sin(static_cast<double>(i) / 5.0)));
+
+    DummyStrategy strategy;
+
+    MOutOfNPercentileBootstrap<D, decltype(mean_sampler), ResT> builtIn(B, CL, 0.70, res);
+    RecordingFactory builtInFactory;
+    const auto expected = builtIn.template runWithRefinement<GeoMeanStat<D>>(
+        returns, mean_sampler, strategy, builtInFactory, /*stageTag=*/5, /*fold=*/2);
+
+    MOutOfNPercentileBootstrap<D, decltype(mean_sampler), ResT> installed(B, CL, 0.70, res);
+    installed.setAdaptiveRatioPolicy<GeoMeanStat<D>>(
+        std::make_shared<TailVolatilityAdaptivePolicy<D, GeoMeanStat<D>>>());
+    RecordingFactory installedFactory;
+    const auto actual = installed.template runWithRefinement<GeoMeanStat<D>>(
+        returns, mean_sampler, strategy, installedFactory, /*stageTag=*/5, /*fold=*/2);
+
+    REQUIRE(installedFactory.callCount > 1);   // probes ran, then the final run
+    REQUIRE(installedFactory.callCount == builtInFactory.callCount);
+    REQUIRE(actual.m_sub == expected.m_sub);
+    REQUIRE(actual.computed_ratio == Catch::Approx(expected.computed_ratio));
   }
 }
 
