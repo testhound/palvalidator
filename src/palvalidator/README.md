@@ -66,6 +66,7 @@ out-of-sample dates, timeframe), from different places:
 | `--profile NAME\|FILE` | A validation profile: the answers to the questions, in a file (below). |
 | `--no-prompts` | Ask nothing: a setting the run needs that no option or profile gives is an error, listed before the run starts. The policy is then the policy file's default unless given. |
 | `--bcastats` | Write BCa bootstrap diagnostics to CSV files. |
+| `--help`, `-h` | Print the options and exit. |
 | `--version` | Print the version and exit. |
 
 Every other setting is asked interactively, unless its option (below) gives it.
