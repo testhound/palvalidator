@@ -29,6 +29,15 @@ if(BISON_FOUND)
     )
 endif()
 
+# GCC reports -Wmaybe-uninitialized false positives in the generated parser: in
+# PalParser::yypush_, the temporary stack_symbol_type's destructor switches on a
+# symbol kind that the preceding move has already set to empty, so its
+# shared_ptr/std::string branches never run, but GCC cannot prove it through the
+# inlining. Bison 3.8.2 does not guard that spot, and PalParser.cpp is regenerated
+# from grammar.yy, so the warning is disabled for this one file, GCC only.
+set_source_files_properties(${BisonDir}/PalParser.cpp PROPERTIES
+    COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>")
+
 ################################################################################
 # Flex
 ################################################################################
