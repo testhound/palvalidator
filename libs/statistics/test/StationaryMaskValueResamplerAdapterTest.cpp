@@ -92,7 +92,7 @@ TEST_CASE("StationaryMaskValueResamplerAdapter::jackknife with large L clamps to
     using D = num::DefaultNumber;
 
     // n=8, L=1000 → L_eff = min(1000, n - minKeep) = min(1000, 6) = 6
-    // keep=2, numBlocks = floor(8/6) = 1
+    // numBlocks = ceil(8/6) = 2: delete [0,6) keeping 2, then the leftover [6,8) keeping 6
     //
     // Old behaviour clamped to n-1=7, giving keep=1 — degenerate: statistics
     // such as Sharpe or variance are undefined on a single observation, and
@@ -113,26 +113,28 @@ TEST_CASE("StationaryMaskValueResamplerAdapter::jackknife with large L clamps to
 
     const std::vector<D> jk = adp.jackknife(x, meanFn);
 
-    // numBlocks = floor(n / L_eff) = floor(8/6) = 1
+    // numBlocks = ceil(n / L_eff) = ceil(8/6) = 2
     const std::size_t minKeep   = 2;
     const std::size_t L_eff     = std::min<std::size_t>(adp.getL(), n - minKeep); // 6
-    const std::size_t numBlocks = n / L_eff;                                        // 1
+    const std::size_t numBlocks = (n + L_eff - 1) / L_eff;                          // 2
     REQUIRE(jk.size() == numBlocks);
 
     // b=0: start=0, delete [0,1,2,3,4,5], start_keep=6
     //      tail = min(2, 8-6) = 2, head = 0 → y = [6, 7], mean = 6.5
-    const double expected = 6.5;
-    REQUIRE(num::to_double(jk[0]) == Catch::Approx(expected).epsilon(1e-12));
+    REQUIRE(num::to_double(jk[0]) == Catch::Approx(6.5).epsilon(1e-12));
+
+    // b=1: the leftover block [6,7] is deleted → y = [0..5], mean = 2.5
+    REQUIRE(num::to_double(jk[1]) == Catch::Approx(2.5).epsilon(1e-12));
 }
 
-TEST_CASE("StationaryMaskValueResamplerAdapter::jackknife returns floor(n/L) finite stats and shows variation on monotone series",
+TEST_CASE("StationaryMaskValueResamplerAdapter::jackknife returns ceil(n/L) finite stats and shows variation on monotone series",
           "[Resampler][Adapter][Jackknife][Sanity]")
 {
     using D = num::DefaultNumber;
 
-    // n=101, L=6 → L_eff = min(6, 101-2) = 6, numBlocks = floor(101/6) = 16
-    // Odd length chosen for asymmetry; numBlocks=16 with 5 observations unused
-    // (101 mod 6 = 5) — this is expected and correct for non-overlapping blocks.
+    // n=101, L=6 → L_eff = min(6, 101-2) = 6, numBlocks = ceil(101/6) = 17
+    // Odd length chosen for asymmetry: 16 blocks of 6, then the leftover
+    // 101 mod 6 = 5 observations as a final, shorter block.
     const std::size_t n = 101;
     std::vector<D> x; x.reserve(n);
     for (std::size_t i = 0; i < n; ++i)
@@ -148,11 +150,14 @@ TEST_CASE("StationaryMaskValueResamplerAdapter::jackknife returns floor(n/L) fin
 
     const std::vector<D> jk = adp.jackknife(x, meanFn);
 
-    // Non-overlapping Künsch jackknife: floor(n / L_eff) = floor(101/6) = 16
+    // Non-overlapping Künsch jackknife: ceil(n / L_eff) = ceil(101/6) = 17
     const std::size_t minKeep   = 2;
     const std::size_t L_eff     = std::min<std::size_t>(adp.getL(), n - minKeep); // 6
-    const std::size_t numBlocks = n / L_eff;                                        // 16
+    const std::size_t numBlocks = (n + L_eff - 1) / L_eff;                          // 17
     REQUIRE(jk.size() == numBlocks);
+
+    // The leftover block deletes x[96..100] and keeps x[0..95]: mean 47.5
+    REQUIRE(num::to_double(jk.back()) == Catch::Approx(47.5).epsilon(1e-12));
 
     // All pseudo-values must be finite and within the data range [0, 100]
     double minv = +std::numeric_limits<double>::infinity();
@@ -454,13 +459,15 @@ TEST_CASE("StationaryMaskValueResamplerAdapter::Trade jackknife with small sampl
     
     const std::vector<D> jk = adapter.jackknife(trades, countTradesStat);
     
-    // n=20, L=3 → L_eff = min(3, 20-2) = 3 → numBlocks = floor(20/3) = 6
-    REQUIRE(jk.size() == 6);
+    // n=20, L=3 → L_eff = min(3, 20-2) = 3 → numBlocks = ceil(20/3) = 7
+    REQUIRE(jk.size() == 7);
     
-    // Each pseudo-value should be n - L_eff = 20 - 3 = 17
-    for (const auto& v : jk) {
-        REQUIRE(num::to_double(v) == Catch::Approx(17.0).epsilon(1e-12));
+    // Six full blocks keep n - L_eff = 20 - 3 = 17 trades; the leftover
+    // block (20 mod 3 = 2 trades) keeps 18.
+    for (std::size_t b = 0; b < 6; ++b) {
+        REQUIRE(num::to_double(jk[b]) == Catch::Approx(17.0).epsilon(1e-12));
     }
+    REQUIRE(num::to_double(jk[6]) == Catch::Approx(18.0).epsilon(1e-12));
 }
 
 TEST_CASE("StationaryMaskValueResamplerAdapter::Trade with large L clamps to n-minKeep",
@@ -489,13 +496,16 @@ TEST_CASE("StationaryMaskValueResamplerAdapter::Trade with large L clamps to n-m
     
     auto jk = adapter.jackknife(trades, sumStat);
     
-    // n=10, L_eff=8 → numBlocks = floor(10/8) = 1
-    REQUIRE(jk.size() == 1);
+    // n=10, L_eff=8 → numBlocks = ceil(10/8) = 2
+    REQUIRE(jk.size() == 2);
     
-    // The one pseudo-value deletes trades [0,1,2,3,4,5,6,7]
+    // The first pseudo-value deletes trades [0,1,2,3,4,5,6,7]
     // Keeps trades [8,9]
     // Sum = 8.0 + 9.0 = 17.0
     REQUIRE(num::to_double(jk[0]) == Catch::Approx(17.0).epsilon(1e-12));
+
+    // The leftover block deletes trades [8,9] and keeps [0..7]: sum = 28.0
+    REQUIRE(num::to_double(jk[1]) == Catch::Approx(28.0).epsilon(1e-12));
 }
 
 TEST_CASE("StationaryMaskValueResamplerAdapter: Trade L=1 yields IID-like no-continuation",

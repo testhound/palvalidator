@@ -14,7 +14,8 @@
 // Non-overlapping delete-block jackknife reference implementation.
 // Mirrors the corrected StationaryBlockResampler::jackknife exactly:
 //   - L_eff = min(L, n - minKeep)  where minKeep = 2
-//   - numBlocks = floor(n / L_eff)
+//   - numBlocks = ceil(n / L_eff); the last block holds the n mod L_eff leftover
+//     observations when L_eff does not divide n
 //   - steps by L_eff each iteration (non-overlapping)
 //
 // Previously this helper looped n times (sliding window). It now matches
@@ -28,16 +29,18 @@ manual_delete_block_jk_stat(const std::vector<T>& x,
     const std::size_t n       = x.size();
     const std::size_t minKeep = 2;
     const std::size_t L_eff   = std::min(L, n - minKeep);
-    const std::size_t keep    = n - L_eff;
-    const std::size_t numBlocks = n / L_eff;
+    const std::size_t numBlocks = (n + L_eff - 1) / L_eff;
 
     std::vector<T> out(numBlocks);
-    std::vector<T> y(keep);
+    std::vector<T> y;
 
     for (std::size_t b = 0; b < numBlocks; ++b)
     {
         const std::size_t start      = b * L_eff;          // non-overlapping
-        const std::size_t start_keep = (start + L_eff) % n;
+        const std::size_t len        = std::min(L_eff, n - start);
+        const std::size_t keep       = n - len;
+        y.resize(keep);
+        const std::size_t start_keep = (start + len) % n;
 
         const std::size_t tail = std::min(keep, n - start_keep);
         std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(start_keep),
@@ -111,7 +114,7 @@ TEST_CASE("StationaryBlockResampler jackknife - nonlinear stat (skewness, double
 {
     using Policy = mkc_timeseries::StationaryBlockResampler<double>;
 
-    // n=31, L=6 → L_eff=min(6,29)=6, keep=25, numBlocks=floor(31/6)=5
+    // n=31, L=6 → L_eff=min(6,29)=6, numBlocks=ceil(31/6)=6 (five of 6, then the last 1)
     const std::size_t n = 31, L = 6;
     std::vector<double> x(n);
     for (size_t i = 0; i < n; ++i)
@@ -125,10 +128,10 @@ TEST_CASE("StationaryBlockResampler jackknife - nonlinear stat (skewness, double
     auto jk  = pol.jackknife(x, skew_fn);
     auto ref = manual_delete_block_jk_stat<double>(x, L, skew_fn);
 
-    // Non-overlapping: floor(n / L_eff) = floor(31/6) = 5 pseudo-values
+    // Non-overlapping: ceil(n / L_eff) = ceil(31/6) = 6 pseudo-values
     const std::size_t minKeep    = 2;
     const std::size_t L_eff      = std::min(L, n - minKeep);  // 6
-    const std::size_t numBlocks  = n / L_eff;                   // 5
+    const std::size_t numBlocks  = (n + L_eff - 1) / L_eff;     // 6
     REQUIRE(jk.size()  == numBlocks);
     REQUIRE(ref.size() == numBlocks);
 
@@ -148,7 +151,7 @@ TEST_CASE("StationaryBlockResampler jackknife - L larger than n-minKeep clamps c
     using Policy = mkc_timeseries::StationaryBlockResampler<double>;
 
     // n=9, L=1000 → L_eff = min(1000, n-minKeep) = min(1000, 7) = 7
-    // keep=2, numBlocks=floor(9/7)=1
+    // numBlocks=ceil(9/7)=2: delete [0,7) keeping 2, then the leftover [7,9) keeping 7
     //
     // Old behaviour clamped to n-1=8, giving keep=1 — degenerate.
     // New behaviour clamps to n-minKeep=7, guaranteeing keep >= 2.
@@ -166,14 +169,18 @@ TEST_CASE("StationaryBlockResampler jackknife - L larger than n-minKeep clamps c
         return skewness_unbiased_double(y);
     });
 
-    // numBlocks = floor(9/7) = 1
+    // numBlocks = ceil(9/7) = 2
     const std::size_t minKeep   = 2;
     const std::size_t L_eff     = std::min(L, n - minKeep);  // 7
-    const std::size_t numBlocks = n / L_eff;                   // 1
+    const std::size_t numBlocks = (n + L_eff - 1) / L_eff;     // 2
     REQUIRE(jk.size() == numBlocks);
 
-    // keep=2 < 3, so skewness returns 0.0 for the single replicate
+    // keep=2 < 3, so skewness returns 0.0 for the first replicate
     REQUIRE(jk[0] == Catch::Approx(0.0).margin(1e-12));
+
+    // The leftover block deletes x[7], x[8] and keeps x[0..6]
+    const std::vector<double> first7(x.begin(), x.begin() + 7);
+    REQUIRE(jk[1] == Catch::Approx(skewness_unbiased_double(first7)).margin(1e-12));
 }
 
 TEST_CASE("StationaryBlockResampler jackknife - nonlinear stat (third central moment, decimal)",
@@ -182,7 +189,7 @@ TEST_CASE("StationaryBlockResampler jackknife - nonlinear stat (third central mo
     using D      = dec::decimal<8>;
     using Policy = mkc_timeseries::StationaryBlockResampler<D>;
 
-    // n=25, L=7 → L_eff=min(7,23)=7, keep=18, numBlocks=floor(25/7)=3
+    // n=25, L=7 → L_eff=min(7,23)=7, numBlocks=ceil(25/7)=4 (three of 7, then the last 4)
     const std::size_t n = 25, L = 7;
     std::vector<D> x(n);
     for (size_t i = 0; i < n; ++i)
@@ -199,10 +206,10 @@ TEST_CASE("StationaryBlockResampler jackknife - nonlinear stat (third central mo
     auto jk  = pol.jackknife(x, m3_fn);
     auto ref = manual_delete_block_jk_stat<D>(x, L, m3_fn);
 
-    // numBlocks = floor(25/7) = 3
+    // numBlocks = ceil(25/7) = 4
     const std::size_t minKeep   = 2;
     const std::size_t L_eff     = std::min(L, n - minKeep);  // 7
-    const std::size_t numBlocks = n / L_eff;                   // 3
+    const std::size_t numBlocks = (n + L_eff - 1) / L_eff;     // 4
     REQUIRE(jk.size()  == numBlocks);
     REQUIRE(ref.size() == numBlocks);
 
@@ -215,7 +222,7 @@ TEST_CASE("StationaryBlockResampler jackknife: circular assembly produces correc
           "[Resampler][Jackknife][Stationary][Circular]")
 {
     // x = [0..9], n=10, L=3
-    // L_eff = min(3, 10-2) = 3,  keep = 7,  numBlocks = floor(10/3) = 3
+    // L_eff = min(3, 10-2) = 3,  numBlocks = ceil(10/3) = 4
     //
     // b=0: delete [0,1,2], start_keep=3
     //      tail=min(7, 10-3)=7, head=0  →  y=[3,4,5,6,7,8,9]          sum=42  (no wrap)
@@ -225,6 +232,9 @@ TEST_CASE("StationaryBlockResampler jackknife: circular assembly produces correc
     //
     // b=2: delete [6,7,8], start_keep=9
     //      tail=min(7, 10-9)=1, head=6  →  y=[9,0,1,2,3,4,5]          sum=24  (tail+head wrap)
+    //
+    // b=3: delete the leftover [9] (length 1), keep=9, start_keep=0
+    //      tail=9, head=0  →  y=[0,1,...,8]                            sum=36
     //
     // b=1 and b=2 exercise the circular assembly path (head != 0).
     // This test replaces the former "Block deletion is circular" test whose
@@ -247,7 +257,7 @@ TEST_CASE("StationaryBlockResampler jackknife: circular assembly produces correc
 
     auto jk = pol.jackknife(x, sum_fn);
 
-    REQUIRE(jk.size() == 3u);
+    REQUIRE(jk.size() == 4u);
 
     // b=0: no wrap
     REQUIRE(num::to_double(jk[0]) == Catch::Approx(42.0).epsilon(1e-12));
@@ -257,6 +267,9 @@ TEST_CASE("StationaryBlockResampler jackknife: circular assembly produces correc
 
     // b=2: tail=[9], head=[0,1,2,3,4,5]  →  sum=24
     REQUIRE(num::to_double(jk[2]) == Catch::Approx(24.0).epsilon(1e-12));
+
+    // b=3: the leftover block [9] is deleted  →  sum=36
+    REQUIRE(num::to_double(jk[3]) == Catch::Approx(36.0).epsilon(1e-12));
 }
 
 TEST_CASE("StationaryBlockResampler jackknife: n=2 throws invalid_argument",

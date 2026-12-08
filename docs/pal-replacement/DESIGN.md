@@ -1182,6 +1182,48 @@ exits, 8/8 bars; fixed seed, one thread), N0 vs N1:
   203). N1 passes about 7% more patterns, all near the threshold.
 - The final survivors are the same 13 patterns, and the meta-strategy's report is identical.
 
+### 8.18 The BCa jackknife: Decimal precision and the leftover block (done)
+A review of `BiasCorrectedBootstrap.h` found it a faithful BCa (Efron 1987; Efron & Tibshirani 1993,
+ch. 14) and raised two minor points about the jackknife that estimates the acceleration â.
+
+**Precision (measured; no change).** The statistics return `Decimal` (8 decimal places), so the
+jackknife values are rounded to 1e-8 before â is computed. The measurement compared â from these
+values with â from the same statistic computed in double, for the mean and `GeoMeanStat`, with the
+leave-one-out jackknife and the block jackknife (L = n^(1/3)). Both â's were turned into 95% bounds
+from the same 15,000 bootstrap replicates, so any difference in the bounds comes from â alone.
+
+| Series | Returns | Largest relative change in â | Effect on the 95% bounds |
+|---|---|---|---|
+| SPY daily, 2021-01-04 to 2025-12-05 | 1,237 | 0.5% | identical to 8 decimals |
+| `SSO_Hourly.txt` | 248 | 0.1% | identical |
+| `SSO_RAD_Hourly.txt` | 15,819 | 10.5% (GeoMean, leave-one-out), at most 2.6% otherwise | identical, except one lower bound that moved by one replicate (0.0000583) |
+
+The rounding bites hardest on long series: in `SSO_RAD_Hourly`, the 15,819 leave-one-out values take
+only 198 distinct values. Even there, the 10.5% is of an â of about −0.0001, which moves no bound.
+Not material: the jackknife values stay in `Decimal`.
+
+**The leftover block (changed).** The delete-block jackknife (Künsch 1989) in
+`StationaryBlockResampler` and `StationaryMaskValueResamplerAdapter` deleted ⌊n/L⌋ non-overlapping
+blocks, so when L did not divide n, the last n mod L observations were never deleted and had no
+influence on â. Both resamplers now delete them as a final, shorter block: ⌈n/L⌉ jackknife values,
+and every observation is deleted exactly once. When L divides n, nothing changes.
+
+Effect:
+- **palvalidator (SPY, bootstrap-only on the 215 Unadjusted permutation survivors, same seed):**
+  - The same 17 strategies pass the bootstrap stage, with the same pass rates, and the same 13 are
+    accepted.
+  - 152 of 209 per-strategy block bounds changed. The change in the annualized lower bound was 0.015
+    points at the median, 0.042 at the 90th percentile and 0.169 at most. Three bounds near zero
+    changed sign; no pass decision changed.
+  - The meta-strategy's performance report is unchanged. Its bar-level block bounds moved slightly,
+    but the report uses the trade-level IID bound.
+- **palsetup and `palsearch --setup`:** the profit-target and stop widths come from a block BCa
+  (`BootStrapIndicators.h`), so they move slightly for a market whose in-sample length is not a
+  multiple of the block length. For QQQ, the stop moved from 2.17048 to 2.17021, the target from
+  1.72498 to 1.72490, and the thresholds by about 0.003 points. The QQQ golden files were
+  regenerated; the other three golden cases are unchanged. **Setups made before this change differ
+  slightly from new ones** made from the same data.
+
 ## 9. Implementation plan
 
 1. **Read the codebase.** `libs/priceactionlab` (parser, AST, description fields), `src/palvalidator`

@@ -549,7 +549,9 @@ namespace palvalidator
        * Implements Künsch (1989) delete-block jackknife:
        * - Deletes non-overlapping blocks of length L_eff
        * - Steps by L_eff each iteration (NOT sliding window)
-       * - Returns floor(n/L_eff) pseudo-values (NOT n)
+       * - When L_eff does not divide n, the last n mod L_eff observations form a
+       *   final, shorter block, so every observation is deleted exactly once
+       * - Returns ceil(n/L_eff) pseudo-values (NOT n)
        *
        * This avoids the systematic underestimation of |a| caused by
        * highly-correlated pseudo-values in sliding-window approaches.
@@ -591,34 +593,38 @@ namespace palvalidator
                                         "Reduce block length or increase sample size.");
           }
 
-        const std::size_t keep = n - L_eff;
-        
         // --- Künsch (1989) delete-block jackknife: non-overlapping blocks only ---
         // Previously the loop ran n times (start = 0, 1, 2, ..., n-1), producing
         // n highly-correlated pseudo-values differing by only one observation.
         // This is a sliding-window delete, which overcounts and causes systematic
         // underestimation of |a| (the BCa acceleration constant).
         //
-        // The correct delete-block jackknife uses only floor(n/L_eff) non-overlapping
+        // The correct delete-block jackknife uses only ceil(n/L_eff) non-overlapping
         // blocks, stepping by L_eff each iteration. Each pseudo-value then reflects
         // the influence of a genuinely distinct segment of the time series on the
-        // statistic.
+        // statistic. When L_eff does not divide n, the last n mod L_eff observations
+        // form a final, shorter block, so none is left out of the acceleration.
         //
         // BCaBootStrap::calculateBCaBounds() is confirmed safe for variable-length
         // jackknife output: it captures jk_stats.size() into n_jk independently
         // of n, and all downstream loops are range-based.
-        const std::size_t numBlocks = n / L_eff;   // number of pseudo-values returned
+        const std::size_t numBlocks = (n + L_eff - 1) / L_eff;   // number of pseudo-values returned
         
         std::vector<ResultType> jk(numBlocks);
-        std::vector<T> y(keep);
+        std::vector<T> y;
+        y.reserve(n);
 
         for (std::size_t b = 0; b < numBlocks; ++b)
           {
-            // Non-overlapping start: advance by L_eff each iteration
+            // Non-overlapping start: advance by L_eff each iteration; the last
+            // block is shorter when L_eff does not divide n.
             const std::size_t start = b * L_eff;
+            const std::size_t len   = std::min<std::size_t>(L_eff, n - start);
+            const std::size_t keep  = n - len;
+            y.resize(keep);
 
             // Circular index immediately after the deleted block
-            const std::size_t start_keep = (start + L_eff) % n;
+            const std::size_t start_keep = (start + len) % n;
 
             // Copy 'keep' entries from x[start_keep ... ) with circular wrap.
             // At most two spans are needed (tail then optional head).
@@ -639,7 +645,7 @@ namespace palvalidator
             jk[b] = stat(y);
           }
 
-        return jk;   // size == numBlocks == n/L_eff, NOT n
+        return jk;   // size == numBlocks == ceil(n/L_eff), NOT n
       }
 
     public:
