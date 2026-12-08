@@ -5,6 +5,8 @@
 #include <tuple>
 #include <random>
 #include <numeric>
+#include <atomic>
+#include <cstdint>
 
 #include "PermutationTestComputationPolicy.h"
 #include "TestUtils.h"
@@ -106,22 +108,75 @@ namespace {
   // Integration-style: a distinct uniform-null policy
   // --------------------------------------------------------------------------
 
-  struct UniformIntegrationNullPolicy
+  /**
+   * @brief Null-model statistic for the integration uniformity test: uniform on [0, 1),
+   *        and reproducible however the permutations are spread over threads.
+   *
+   * Each call takes the next index from a shared atomic counter and maps it through
+   * splitmix64 to a uniform value. The permutation test calls the statistic a fixed
+   * number of times per run and finishes a run before the next starts, so each run
+   * draws a fixed contiguous block of indices. Which thread draws which index varies,
+   * but the p-value depends only on the set of values, so it is the same on every run.
+   * (A per-thread generator seeded from std::random_device made the test fail in
+   * about 0.5% of runs, on its 3-standard-error check.)
+   *
+   * Call reset() at the start of a test.
+   */
+  class UniformIntegrationNullPolicy
   {
-    static unsigned getMinStrategyTrades() { return 0; }
-  
-    static DecimalType getPermutationTestStatistic(const std::shared_ptr<BackTester<DecimalType>>&){
-      // Use thread_local to ensure each thread gets its own independent generator,
-      // solving the statistical dependence issue while keeping the static interface.
-      thread_local static std::mt19937_64 rng(std::random_device{}());
-      thread_local static std::uniform_real_distribution<double> dist(0.0, 1.0);
-
-      return DecimalType{ std::to_string(dist(rng)) };
+  public:
+    /**
+     * @brief Restarts the value sequence.
+     * @param start The first index to draw.
+     */
+    static void reset(std::uint64_t start)
+    {
+      counter().store(start, std::memory_order_relaxed);
     }
 
+    /**
+     * @brief Minimum trades required of a permuted strategy.
+     * @return 0.
+     */
+    static unsigned getMinStrategyTrades() { return 0; }
+
+    /**
+     * @brief The next value of the sequence; the back tester is ignored.
+     * @return A value uniform on [0, 1).
+     */
+    static DecimalType getPermutationTestStatistic(const std::shared_ptr<BackTester<DecimalType>>&)
+    {
+      const std::uint64_t k = counter().fetch_add(1, std::memory_order_relaxed);
+      return DecimalType{ std::to_string(toUnitInterval(splitmix64(k))) };
+    }
+
+    /**
+     * @brief The statistic reported for a permutation with too few trades.
+     * @return 0.
+     */
     static DecimalType getMinTradeFailureTestStatistic()
     {
       return DecimalConstants<DecimalType>::DecimalZero;
+    }
+
+  private:
+    static std::atomic<std::uint64_t>& counter()
+    {
+      static std::atomic<std::uint64_t> kCounter{0};
+      return kCounter;
+    }
+
+    static std::uint64_t splitmix64(std::uint64_t x)
+    {
+      x += 0x9E3779B97F4A7C15ull;
+      x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+      x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+      return x ^ (x >> 31);
+    }
+
+    static double toUnitInterval(std::uint64_t x)
+    {
+      return static_cast<double>(x >> 11) * (1.0 / 9007199254740992.0);   // 53 bits / 2^53
     }
   };
   
@@ -295,10 +350,11 @@ TEST_CASE("Integration: p-values under null approx uniform", "[integration]") {
   std::vector<double> pvals; 
   pvals.reserve(Nruns);
 
+  UniformIntegrationNullPolicy::reset(0);
+
   // --- Start of Corrected Code ---
   for(int i = 0; i < Nruns; ++i) {
     // Generate the baseline by calling the static method directly.
-    // The thread_local generator inside the method will handle independence.
     auto baseline = UniformIntegrationNullPolicy::getPermutationTestStatistic(bt);
 
     // The policy object is stateless, as it should be.
