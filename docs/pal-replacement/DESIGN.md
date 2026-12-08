@@ -841,6 +841,15 @@ survivors file and the bootstrap results file (identical once sorted). In princi
 strategies can also matter beyond the order: if tied strategies have different exceedance counts, the step-down stops
 at whichever comes first.
 
+A second exception, seen in step P-2's SPY verification (Section 9.6): the **meta-strategy's
+bootstrap is not covered by the fixed-seed patch**. Two runs of the same fixed-seed, single-thread
+build (Bootstrap Analysis Only on the same 215 SPY survivors, same answers) gave the same 13 final
+survivors, a byte-identical detailed surviving-patterns report and surviving-patterns file, and the
+same required return (8%), but the meta-strategy's bootstrap bounds differed slightly (annualized
+GeoMean lower bound 11.50% vs 11.51%, and similar in the second decimal for the other levels), in
+the UnifiedMetaStrategy performance file and the bootstrap log. Comparisons of those two files between
+builds therefore need tolerance; the other output files compare byte for byte.
+
 Intended fix (future work, **low priority**: the owner uses only the Unadjusted method): in Masters
 and Romano-Wolf, strategies with tied baseline statistics receive the **same step-down decision**:
 they are one step of the step-down, all passing or all failing together, not ordered among
@@ -1486,7 +1495,8 @@ the build-tree copy is found by the built binary (a ctest run without `--catalog
 `bin/`, but palvalidator read it only from its working directory, so the installed copy was normally
 not found. It gets the same kind of lookup, with the same shared code (`libs/palsetup/ResourceLocator`):
 
-1. `--policies FILE` (a new palvalidator option; renamed `--permutation-policies`, below).
+1. `--policies FILE` (a new palvalidator option; renamed `--permutation-policies`, below, then
+   `--permutation-policy-file`, Section 9.6).
 2. The environment variable `PALVALIDATOR_POLICIES` (renamed `PALVALIDATOR_PERMUTATION_POLICIES`, below).
 3. `./policies.json` in the working directory: the only place looked before, kept (owner) so that
    a per-directory policy file still applies.
@@ -1538,14 +1548,18 @@ file. The generic name is replaced:
 
 **Goal.** One command from a data file to validation results: `palsearch --setup`, then
 `palvalidator --settings` on the settings file it wrote (Section 9.2, scope). The driver adds no
-computation; every value reaches palvalidator through the settings file.
+computation; every value reaches palvalidator through the settings file, and the validation settings
+through a validation profile (Section 9.6, done before the driver) or palvalidator's prompts.
 
 #### Command
 
 ```
 palpipeline [driver options] <palsearch --setup options>
 palpipeline --data QQQ.txt --split 60,30,10 --same-day-exits yes --max-hold-long 5
+palpipeline --profile standard --data QQQ.txt --split 60,30,10
 ```
+
+(`--same-day-exits` and `--max-hold-long` here are palsearch's: the search's exit rules.)
 
 Name: **`palpipeline`** (a new program, `src/palpipeline`). Not `palsearch --validate`: palsearch
 would then launch palvalidator, and the option would mean nothing without `--setup`.
@@ -1554,9 +1568,10 @@ Driver options (none collides with a palsearch option):
 
 | Option | Meaning |
 |---|---|
-| `--answers FILE` | palvalidator's standard input is FILE instead of the terminal (batch runs) |
+| `--profile NAME\|FILE` | the validation profile (Section 9.6), passed to palvalidator |
+| `--no-prompts` | passed to palvalidator: a validation setting the profile does not give is an error, not a question (batch runs) |
 | `--bcastats` | passed to palvalidator |
-| `--permutation-policies FILE` | the permutation-test policies palvalidator offers (see "Working directory") |
+| `--permutation-policy-file FILE` | the permutation-test policies palvalidator offers (see "Working directory") |
 | `--palvalidator PATH` | the palvalidator executable (default: the one built with the driver, then `PalValidator` on PATH) |
 | `--search-only` | stop after the search and print the palvalidator command it would run |
 
@@ -1567,11 +1582,18 @@ Driver options (none collides with a palsearch option):
   `--output-dir`, `--settings`, and `--catalog` only if the user gives one. Otherwise the in-process
   search finds the installed catalog by the lookup of Section 9.3 (step 9g, done first), from the
   driver's own executable location. palsearch's own checks, errors and `--help` apply.
-- **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--bcastats` and
-  `--permutation-policies` when given. It gets no `--target-multiple` and no `--ir`: the settings file records
+- **To palvalidator:** `--settings <the settings file palsearch wrote>`, plus `--profile`,
+  `--no-prompts`, `--bcastats` and `--permutation-policy-file` when given. A `--profile NAME` is passed
+  as the absolute path of the file the driver found by the lookup of Section 9.6 from its own
+  starting directory, because palvalidator runs in another directory (below) and would otherwise
+  look in that one first. It gets no `--target-multiple` and no `--ir`: the settings file records
   both (the `search` section and `validationFiles`). The validation exit rules are not passed on the
-  command line; palvalidator asks for them, showing the search's from the file (Section 9.2,
-  decision 2, reversed).
+  command line: they come from the profile, or palvalidator asks for them, showing the search's
+  from the file (Section 9.2, decision 2, reversed).
+- **No individual validation options.** palvalidator's options for single settings (Section 9.6)
+  are not offered by the driver: three share their names with palsearch's (`--same-day-exits`,
+  `--max-hold-long`, `--max-hold-short`) and there mean the search's rules. A run that needs other
+  values uses a profile file made for it, or answers the prompts.
 - If the search exports no pattern, the driver stops before validation with a message and exit
   status 0. palvalidator would have nothing to test.
 
@@ -1587,7 +1609,7 @@ the holding periods.
 
 palvalidator finds `permutation_test_policies.json` by the lookup of Section 9.3 (step 9g, done),
 whose third place is its working directory. Because the driver changes that directory, it passes
-`--permutation-policies` itself: the user's if given, otherwise `./permutation_test_policies.json`
+`--permutation-policy-file` itself: the user's if given, otherwise `./permutation_test_policies.json`
 from the directory the driver was started in, if that file exists. Otherwise palvalidator's own lookup continues (the variable, the
 `Risk_Reward_*` directory, the installed file), and its `Policy configuration:` line shows which file
 was used.
@@ -1595,17 +1617,24 @@ was used.
 Before starting palvalidator, the driver prints the directory and the exact command, so that the
 validation can be rerun by hand. `--search-only` prints the same and stops.
 
-#### Validation prompts
+#### Validation settings: profiles, not an answers file
 
-palvalidator stays interactive and the driver does not ask its questions. It runs palvalidator as a
-child process that inherits the terminal (standard input, output, error), so the prompts appear
-after the search finishes and are answered as today. The exit questions are not asked, because a
-palsearch settings file always has an `exits` section. With `--answers FILE`, standard input comes
-from the file, in the same order `palvalidator --settings` asks (documented with the command). Asking
-the questions up front in the driver would duplicate palvalidator's prompt logic, which is
-mode-dependent, and the two would drift apart. A palvalidator answers or configuration file remains
-a later option. The driver returns palvalidator's exit status, or palsearch's error status if the
-search fails.
+palvalidator stays interactive by default and the driver does not ask its questions. It runs
+palvalidator as a child process that inherits the terminal (standard input, output, error), so any
+question the profile does not answer appears after the search finishes and is answered as today.
+
+- **With `--profile`:** palvalidator takes the profile's settings and asks only what the profile
+  leaves out (Section 9.6). `--profile standard` answers every question with today's defaults, so a
+  driver run with it asks nothing.
+- **With `--no-prompts`:** nothing is asked; a missing setting is an error before the run starts,
+  listing every missing profile key. Batch runs and the ctest smoke test use it.
+- **Replaces `--answers FILE`** (proposed before). An answers file depended on the order and number
+  of the questions, which change with the pipeline mode and the method, and changed in step 9f-1. A
+  profile names each setting and is checked before the run. (The earlier text also said the exit
+  questions are not asked in settings mode; that was before decision 2 of Section 9.2 was reversed.
+  They are asked unless the profile answers them.)
+
+The driver returns palvalidator's exit status, or palsearch's error status if the search fails.
 
 #### C++ or script
 
@@ -1634,7 +1663,8 @@ would need a separate `CreateProcess` path, which is not planned.
    fixed-seed, single-thread build of Section 8.9.
 2. Unit tests for splitting the arguments (driver options versus palsearch's), the working directory
    from `validationFiles`, `--search-only`, and the "no patterns" stop.
-3. A ctest smoke test: QQQ, Permutation Testing Only, a few permutations, `--answers`.
+3. A ctest smoke test: QQQ, a test profile file (Permutation Testing Only, a few permutations) and
+   `--no-prompts`.
 
 #### Decisions for the owner
 
@@ -1642,9 +1672,11 @@ would need a separate `CreateProcess` path, which is not planned.
 1. Name: `palpipeline`.
 2. palvalidator's working directory: the target multiple's `Risk_Reward_*` directory (proposed), or
    the settings file's directory.
-3. The policy file: settled by step 9g (`--permutation-policies` and the lookup); the driver passes
+3. The policy file: settled by step 9g (`--permutation-policy-file`, Section 9.6, and the lookup); the driver passes
    the starting directory's file as above (proposed).
-4. `--answers FILE` for batch runs (proposed), or interactive only.
+4. ~~`--answers FILE` for batch runs (proposed), or interactive only.~~ Replaced by validation
+   profiles (Section 9.6): the driver passes `--profile` and `--no-prompts` to palvalidator and offers
+   no options for single validation settings (proposed).
 5. C++ with an in-process search and palvalidator as a child process (proposed), or a script.
 
 ### 9.5 Where palsearch writes the run summary (done)
@@ -1658,3 +1690,352 @@ With `--output-dir`, the run summary belongs with the run's other outputs:
   directory carries its own summary.
 - The resolved path is recorded in the settings file (`search.outputs.summary`; empty when the summary
   is only printed) and in the summary's header (`summary file: <path>`, only when a file is written).
+
+### 9.6 Validation profiles (decided; P-1 and P-2 built)
+
+**Goal.** palvalidator asks as many as 14 questions on a run (15 different questions in all), and
+most runs give the same answers. A
+**validation profile** is a JSON file of named settings. `--profile NAME|FILE` loads one, and
+palvalidator asks only what neither the command line nor the profile gives. Each question also gets
+a command-line option. The profile is done before the driver (Section 9.4), which uses it instead of
+an answers file.
+
+**Scope.** Profiles hold *validation* settings only: what to run and with which parameters. Data,
+split dates, targets and stops still come from the config CSV or the settings file (Section 9.2),
+and the permutation-test policy file is still found by its own lookup (Section 9.3). A profile works
+the same in both modes. Nothing about how a value is *used* changes: the same value reaches the same
+code as when it is typed at the prompt.
+
+#### Every question palvalidator asks today
+
+Asked in this order (main.cpp, `askExitRules`, `PolicySelector::selectPolicy`). "Permutation modes"
+are Full and Permutation Testing Only; "bootstrap modes" are Full and Bootstrap Analysis Only.
+
+| # | Question (default) | Asked when | Profile key | Command-line option | Values |
+|---|---|---|---|---|---|
+| 1 | Pipeline mode (Full) | always | `pipeline` | `--pipeline` | `full`, `permutation-only`, `bootstrap-only` |
+| 2 | Monte Carlo survivor file (none) | Bootstrap Analysis Only | `survivorFile` | `--survivor-file` | a path; must pass `validateSurvivorFile` |
+| 3 | Number of permutations (10000) | permutation modes | `permutations` | `--permutations` | integer ≥ 1 |
+| 4 | p-value threshold (0.05) | permutation modes | `pValueThreshold` | `--p-value-threshold` | 0 < p < 1 |
+| 5 | Number of bootstrap samples (15000) | bootstrap modes | `bootstrapSamples` | `--bootstrap-samples` | integer ≥ 1 |
+| 6 | Bootstrap type (trade level) | bootstrap modes | `bootstrapType` | `--bootstrap-type` | `trade`, `bar` |
+| 7 | Same-day exits (no) | always | `sameDayExits` | `--same-day-exits` | JSON `true`/`false`; `yes`/`no` on the command line |
+| 8 | Max holding period, long (8; 0 = unlimited) | always | `maxHoldingBarsLong` | `--max-hold-long` | integer ≥ 0 |
+| 9 | Max holding period, short (8) | always | `maxHoldingBarsShort` | `--max-hold-short` | integer ≥ 0 |
+| 10 | Validation method (Unadjusted) | permutation modes (Bootstrap Analysis Only is always Unadjusted) | `method` | `--method` | `masters`, `romano-wolf`, `benjamini-hochberg`, `unadjusted` |
+| 11 | False discovery rate (0.10) | permutation modes, Benjamini-Hochberg | `falseDiscoveryRate` | `--false-discovery-rate` (alias `--fdr`) | 0 < q < 1 |
+| 12 | Pattern partitioning (Masters, Romano-Wolf: by direction; BH: none) | permutation modes, Masters, Romano-Wolf, BH | `partitionByFamily` | `--partition-by-family` | `true`/`false` (`yes`/`no`); `false` is the method's default partitioning |
+| 13 | Permutation-test policy (the policy file's `default`) | permutation modes, when the policy file's `interactive_mode` is on | `permutationPolicy` | `--permutation-policy` (exists) | an enabled class name (old names with the Section 8.13 warning, until the end of step 11), or `default`: the policy file's default, not asked |
+| 14 | Synthetic null model (N1) | never asked; option only (Section 8.17) | `nullModel` | `--null-model` (exists) | `N1`, `N0`, `N2` or the full names, case ignored; Unadjusted only |
+| 15 | Risk-free rate in % (3) | bootstrap modes (decision 6) | `riskFreeRatePercent` | `--risk-free-rate` | a number, in percent as at the prompt, −100 < r < 100 |
+| 16 | Risk premium in % (5) | bootstrap modes (decision 6) | `riskPremiumPercent` | `--risk-premium` | a number, in percent, −100 < r < 100 |
+
+Also convenient: `--max-hold N` sets both holding periods, as palsearch's `--max-hold` does (no
+profile key; giving it with `--max-hold-long` or `--max-hold-short` is an error).
+
+Not settings, and not in profiles:
+- **The config file path**, asked again when the config CSV named on the command line does not
+  exist (legacy mode). It is an input like `--settings`, given on the command line. With
+  `--no-prompts`, a missing config file is an error instead of the question.
+- `--bcastats` (a diagnostic that writes to fixed paths), `--settings`, `--target-multiple`, `--ir`
+  and `--permutation-policy-file` (renamed from `--permutation-policies`, below): options only.
+
+Notes on the table:
+- Row 12 is a boolean because the code has one (`partitionByFamily`): "not by family" means by
+  direction for Masters and Romano-Wolf and no partitioning for BH. A value naming a partitioning
+  (`direction`, `none`) would be valid for some methods only.
+- Rows 15 and 16 were asked in every mode, but only the bootstrap stage's meta-strategy uses them
+  (`MetaStrategyAnalyzer`). They are no longer asked in Permutation Testing Only mode, are not
+  required there under `--no-prompts`, and are not shown in its summary (decision 6). This removes
+  two answers from a piped permutation-only session.
+- The holding-period keys are named as in the settings file's `exits` section
+  (`maxHoldingBarsLong`, `maxHoldingBarsShort`), so the same name means the same thing in both
+  files. The options keep palsearch's spelling (`--max-hold-long`, `--max-hold-short`).
+
+**Renamed option: `--permutation-policy-file`** (owner). `--permutation-policies FILE` (Section 9.3)
+becomes `--permutation-policy-file FILE`, next to `--permutation-policy NAME`. The old spelling is
+accepted with a warning naming the new one until the end of step 11 (as the policy renames of
+Section 8.13). The environment variable `PALVALIDATOR_PERMUTATION_POLICIES` is unchanged.
+- A value of the wrong JSON type is an error, including a number written as a string (`"10000"`).
+  Percent values are numbers as typed at the prompt (`3`, not `0.03`).
+
+#### Profile file
+
+```json
+{
+  "profileVersion": 1,
+  "description": "Today's defaults: every question answered as Enter would answer it",
+  "settings": {
+    "pipeline": "full",
+    "permutations": 10000,
+    "pValueThreshold": 0.05,
+    "bootstrapSamples": 15000,
+    "bootstrapType": "trade",
+    "sameDayExits": false,
+    "maxHoldingBarsLong": 8,
+    "maxHoldingBarsShort": 8,
+    "method": "unadjusted",
+    "falseDiscoveryRate": 0.10,
+    "partitionByFamily": false,
+    "permutationPolicy": "default",
+    "nullModel": "N1",
+    "riskFreeRatePercent": 3,
+    "riskPremiumPercent": 5
+  }
+}
+```
+
+- **`profileVersion`** is required; a version palvalidator does not know is an error. Version 1 is
+  the table above. A later version that renames or removes a key gets a new number; adding an
+  optional key does not.
+- **`description`** is optional and is printed with the profile line.
+- **`settings`** holds any subset of the keys. A key left out is asked, as today.
+- Keys starting with `_` are comments and are ignored, at the top level and in `settings`, as in
+  `permutation_test_policies.json` (`_comment_enabled`).
+- **Unknown keys are errors**, at both levels, naming the file and the key, with the nearest known
+  key when one is close (`pValue: unknown key; did you mean pValueThreshold?`). A misspelt key
+  must not silently fall back to a question or a default.
+- `survivorFile` is relative to the working directory, as at the prompt (it names a run's output,
+  not something stored with the profile).
+
+#### The installed "standard" profile
+
+The file above, `profiles/standard.json` in `src/palvalidator/`, installed to
+`<prefix>/share/palvalidator/profiles/standard.json`, with a build-tree copy
+(`build/src/palvalidator/profiles/standard.json`, `configure_file`, as for the policy file). It
+answers every question with today's default, so `--profile standard` asks nothing except the survivor
+file in Bootstrap Analysis Only mode. It names the policy as `default` rather than a class name, so
+it follows the policy file's default. Settings it gives that a run does not use (the FDR in an
+Unadjusted run) are ignored (below). A unit test checks every value in it against the prompts'
+defaults, so the two cannot drift apart.
+
+#### Lookup
+
+`--profile ARG`. ARG is a **file** if it contains a `/` or ends in `.json`, and is used as given (a
+missing file is an error). Otherwise it is a **name** (letters, digits, `.`, `_`, `-`), and
+`NAME.json` is looked for in:
+
+1. the working directory: `./NAME.json`;
+2. the user's directory: `$XDG_CONFIG_HOME/palvalidator/profiles/NAME.json`, where
+   `$XDG_CONFIG_HOME` defaults to `~/.config`;
+3. the installed directory: `<executable dir>/../share/palvalidator/profiles/NAME.json`;
+4. the build-tree copy: `<executable dir>/profiles/NAME.json` (as for the catalog and the policy
+   file, so the built binary and the tests find `standard`; decision 2).
+
+The first found is used, through the shared `ResourceLocator`. A name found nowhere is an error
+listing every place looked. A file that is found but does not load or check is an error and does not
+fall through to the next place (Section 9.3's rule). `--profile` given twice is an error; profiles
+are not layered. Without `--profile` nothing is looked up: no environment variable and no default
+profile, so a run without the option behaves exactly as today.
+
+#### Precedence
+
+For each setting: **the command-line option, then the profile, then the prompt.** A prompt that is
+not asked keeps today's behaviour for that question: the policy prompt with `interactive_mode` off
+still takes the policy file's default.
+
+The remaining questions are asked in today's order with today's text, skipping the ones answered,
+so a partial profile reads like today's session with some questions gone. The question code moves
+out of `main()` into one function that reads and writes streams (as `askExitRules` does), so it can
+be unit-tested. Prompt input is not checked any more than today (decision 7).
+
+**`--no-prompts`.** Nothing is asked. If, for the run's pipeline mode and method, any setting is
+still missing, palvalidator stops before the run with one error listing every missing profile key.
+Settings the run does not use are not required. With `--no-prompts`, the policy is the policy file's
+default when neither the option nor the profile gives one, as with `interactive_mode` off, so a
+policy file never makes a batch run ask.
+
+#### Checks (all before the run starts)
+
+- **Before any question:** the profile is found and parsed; `profileVersion` is known; there are no
+  unknown keys; every value given in the profile or on the command line has the right type and range
+  (the table); the policy name is enabled in the policy file (as `--permutation-policy` today); the
+  survivor file passes `validateSurvivorFile`; options that cannot go together (`--max-hold` with
+  `--max-hold-long`) are rejected. An invalid value is an error even if the run would not use it:
+  the profile is wrong either way.
+- **Settings that do not apply to the run:**
+  - On the **command line**, an option the run does not use is an error, as `--null-model` with
+    another method is today (for example `--fdr` with Masters, `--bootstrap-samples` with
+    Permutation Testing Only, `--method` with Bootstrap Analysis Only). The user asked for something
+    the run would not do.
+  - In a **profile**, it is ignored and listed in the summary (`Not used in this run (profile):
+    falseDiscoveryRate, partitionByFamily`). A profile is reused across runs; the standard profile
+    gives the FDR so that `--method benjamini-hochberg` with it asks nothing (decision 3).
+- Whether a setting applies depends on the pipeline mode and the method. When both come from options
+  or the profile, these checks run before any question. When one is answered at a prompt, they run
+  right after that answer, before the next question.
+
+#### Summary and reports
+
+The configuration summary gains the profile line and gives each value's source:
+
+```
+=== Configuration Summary ===
+Profile: daily (/home/me/.config/palvalidator/profiles/daily.json, user; FNV-1a 64 3f0c…)
+  Daily runs: full pipeline, same-day exits, BH settings ready
+Security Ticker: QQQ
+...
+Pipeline Mode: Permutation + Bootstrap (profile)
+Validation Method: Benjamini-Hochberg (--method)
+Computation Policy: RegularizedLogProfitFactorPolicy (...) (profile: the policy file's default)
+Pattern Partitioning: None (profile)
+Permutations: 10000 (profile)
+Synthetic Null Model: N1_MaxDestruction (...), fixed for this method
+P-Value Threshold: 0.01 (prompt)
+False Discovery Rate: 0.1 (profile)
+Bootstrap Samples: 15000 (prompt, default)
+Bootstrap Type: Trade level (profile)
+Same Day Exits: Yes (--same-day-exits)
+...
+Not used in this run (profile): nullModel
+```
+
+- **Sources:** `--option`, `profile`, `prompt`, `prompt, default` (Enter pressed), and the fixed
+  ones that exist today (`fixed for this method`, `configured default; interactive_mode is off`,
+  Bootstrap Analysis Only's method). Without a profile the line reads `Profile: none`.
+- The profile line gives the path, where it was found (`--profile FILE`, working directory, user,
+  installed, build tree) and the FNV-1a 64 hash of the file's bytes, so a report records exactly
+  which profile it ran with even if the file changes later.
+- New summary line: **Bootstrap Type**, which is asked but not shown today.
+- **Reports:** one function writes the settings block (every setting with its value and source,
+  the profile line, the not-used list), used by the configuration summary and written at the head of
+  the detailed surviving-patterns report and the bootstrap log. In the surviving-patterns report it
+  replaces today's individual settings lines (method, policy, permutations, null model, p-value, FDR,
+  exit rules), which become the block's lines; the security ticker, the out-of-sample range and the
+  survivor count stay. This changes those files' text (decision 4). The permutation-survivors file
+  is read back by Bootstrap Analysis Only mode and is not changed. The rejected-patterns report keeps
+  its header and gains the profile line.
+- Output folder and file names do not change: they record the method, same-day exits and the null
+  model (Section 8.17), not the profile.
+
+#### Verification
+
+1. **No profile, no new options: unchanged.** With the fixed-seed, single-thread patch (Section
+   8.9; not committed), each method and pipeline mode with all-default answers gives byte-identical
+   output files before and after, apart from the report lines listed above, and the same stdout apart
+   from the source annotations, the new lines and the risk questions no longer asked in Permutation
+   Testing Only mode.
+2. **A profile equals the prompts.** `--profile standard` gives the same output files as a run
+   answered with Enter throughout. A profile with other values (BH, FDR 0.2, family partitioning,
+   same-day exits, 5/12, bar bootstrapping, 2,000 permutations) gives the same files as those
+   answers typed, and as the same values given as options.
+3. **Unit tests:** the lookup order (temporary directories, `XDG_CONFIG_HOME`), name versus file,
+   missing and unloadable files; `profileVersion`; unknown keys and the suggestion; each key's types
+   and ranges; comment keys; precedence for every key; not-used settings (an option is an error, a
+   profile value is listed); the questions skipped and the order of the rest (stream-based, as
+   `ExitRulesPromptTest`); `--no-prompts` and its list of missing keys; the summary's sources; the
+   standard profile matching the prompts' defaults.
+
+#### Commits, each stopping for review
+
+- P-1: the settings and their sources in one structure; the questions moved into a stream-based
+  function (text and order unchanged, except the risk questions in Permutation Testing Only mode);
+  the command-line options, with `--permutation-policy-file`; the summary's sources and the
+  Bootstrap Type line. Verification 1, and 2 for the options. As built:
+  - `src/palvalidator/ValidationSettings.h/.cpp`: each setting with its source; the option parser
+    (`parseValidationSettingOption`; words ignore case; a setting given twice, also through `--fdr`
+    or `--max-hold`, is an error); `checkOptionsApply`; the questions (`askValidationSettings`,
+    `askExitRuleSettings`, `askRiskSettings`), moved from `main()` with their text. When a group's
+    first question is skipped, the next one asked opens with the blank line the first one had.
+    `askExitRules` now calls `askExitRuleSettings`. The policy question stays in `main()`.
+  - An option the run does not use is an error before any question when the pipeline mode and method
+    come from options, otherwise right after the answer that decides it. `--null-model` with another
+    method is now found there too, before the remaining questions (it was checked after all of them).
+    `--permutation-policy` in Bootstrap Analysis Only mode, silently ignored before, is now an error.
+  - Risk parameters typed or given are percent / 100, as a typed answer always was; Enter keeps the
+    exact defaults (`"0.03"`, `"0.05"`). In Permutation Testing Only mode they are not asked and not
+    shown.
+  - Summary sources: the option as typed (`--fdr`), `prompt`, `prompt, default`, `default` (the null
+    model when not given), `Bootstrap Analysis Only` (the method there), and the policy's existing
+    sources plus `--permutation-policy default: the configured default`.
+  - Verification 1 (fixed-seed, single-thread builds of master and of P-1; the QQQ subset of step
+    9f-3, 60 long and 60 short patterns; 1,000 permutations, 5,000 bootstrap samples, otherwise
+    Enter): Full with each method (Unadjusted and Masters/Romano-Wolf with survivors; BH and an
+    Unadjusted run at p 0.05 with none), Unadjusted Permutation Testing Only, all output files
+    byte-identical, timestamps aside. Bootstrap Analysis Only (the 5 Unadjusted survivors, same-day
+    exits, 5/12; its bootstrap has a fixed seed, so compared with the installed pre-P-1 build
+    f15bc76, whose code there is master's): the results file byte-identical. Masters' and Romano-Wolf's survivor order varies between runs of
+    either build (Section 8.9); runs with the same order are byte-identical. stdout differs only by
+    the source annotations, the Bootstrap Type line, and the risk questions and lines gone in
+    Permutation Testing Only mode.
+  - Verification 2 for options: Masters, 2,000 permutations, p 0.2, 3,000 bar-level samples,
+    same-day exits, 5/12, family partitioning, risk 2.5/4: typed into master's build, typed into
+    P-1's, and given as options to P-1's (no input), all byte-identical once the survivor order
+    matched.
+  - Tests: `src/palvalidator/test/ValidationSettingsTest.cpp` (the exact question text with no
+    options, typed answers, options, partial options, settings mode, each pipeline mode, bad values,
+    duplicates and `--max-hold`, options the run does not use); `ExitRulesPromptTest` unchanged and
+    passing; `PolicyFileLookupTest` uses `--permutation-policy-file`.
+- P-2: profiles: the reader, the lookup, the checks, the standard profile and its install, the
+  summary's profile line, the report block, `--no-prompts`. Verification 2 and 3. As built:
+  - `src/palvalidator/ValidationProfile.h/.cpp`: `locateProfile` (through `ResourceLocator`; the
+    places are reported as `working directory`, `user`, `installed`, `build tree`, and a file as
+    `--profile FILE`), `readValidationProfile` (rapidjson; the FNV-1a 64 hash is palsetup's
+    `fileContentHash`). Each value is checked by its option's code (`parseProfileSetting`), so a
+    profile and an option accept and reject the same values; messages name the file and the key
+    (`profile /…/p.json: settings.pValue: unknown key; did you mean pValueThreshold?`). A key is
+    suggested when it is within a small edit distance, or when the unknown key's letters appear in it
+    in order (`maxHoldLong` for `maxHoldingBarsLong`). A key given twice in the file is an error.
+  - `ValidationSettings`: one table of settings (key, which modes and methods use it) drives the
+    command-line errors, `dropUnusedProfileSettings` (the profile's unused settings are removed, so
+    they cannot reach the run, and their keys listed) and `missingSettings` (`--no-prompts`).
+    `mergeSettings` puts the profile under the command line.
+  - `src/palvalidator/SettingsReport.h/.cpp`: the settings lines, moved from `main()`'s summary, and
+    the profile lines (`Profile: none` without one). The summary prints the profile lines first, then
+    the settings-file lines, the ticker and the in-sample range, then the settings lines; the
+    surviving-patterns report and the bootstrap log get the profile and settings lines.
+  - Reports: `ValidationParameters::settingsReport` carries the block. The detailed
+    surviving-patterns report's summary is the ticker, the out-of-sample range, the block and the
+    survivor count. The bootstrap log file starts with `=== Validation Settings ===`, the block and a
+    rule; its stdout copy does not repeat it, and its `Exit rules:` line stays. The rejected-patterns
+    report has not been written since before this step (`generateReports` has it disabled), so it gets
+    nothing.
+  - `--no-prompts`: before any question, one error listing every missing key (only `pipeline` if the
+    mode is not given); a missing config file is an error instead of the question. The policy is the
+    policy file's default unless given (source `configured default; --no-prompts`).
+  - `src/palvalidator/profiles/standard.json`, installed to `share/palvalidator/profiles`, with a
+    build-tree copy in `build/src/palvalidator/profiles`.
+  - A profile's `permutationPolicy` is resolved with the policy file before any question, like the
+    option; its source reads `profile` or `profile: the configured default`.
+  - Verification (fixed-seed, single-thread builds of P-1 and P-2; the QQQ subset): typed answers
+    give byte-identical files on P-1 and P-2 (Full Unadjusted with survivors, Permutation Testing
+    Only, Bootstrap Analysis Only with same-day exits and 5/12), apart from the bootstrap log's new
+    head. A profile file with the same values, run with `--no-prompts` and no input, gives the same
+    files as P-1's typed run in each of those modes, and for Masters (2,000 permutations, p 0.2, bar
+    bootstrap, same-day exits, 5/12, family partitioning, risk 2.5/4) once the survivor order matched
+    (Section 8.9). `--profile standard --no-prompts` and Enter throughout give the same files and the
+    same summary values.
+  - The report block on real survivors (SPY, the 215 Unadjusted permutation survivors of Section
+    8.17, Bootstrap Analysis Only, `--profile standard --no-prompts --same-day-exits yes`): the
+    detailed surviving-patterns report starts with the block, then the same 13 survivors; after its
+    summary it is byte-identical to P-1's with the same answers typed, and so is the surviving-patterns
+    file. The meta-strategy's bootstrap bounds differ in the second decimal between any two runs,
+    also two runs of P-1's fixed-seed build (it is not covered by the fixed-seed patch); its required
+    return is the same (8%).
+  - Tests: `src/palvalidator/test/ValidationProfileTest.cpp` (values and types, every error,
+    precedence, unused settings dropped and listed, `--no-prompts`' missing keys per mode and method,
+    the standard profile against the prompts' defaults including the risk values, the lookup order
+    with temporary directories and `XDG_CONFIG_HOME`/`HOME`, the summary lines, the settings report's
+    exact text).
+- Then the driver (Section 9.4), which uses `--profile` and `--no-prompts`.
+
+#### Decisions (owner)
+
+1. Key and option names as in the table (camelCase keys; options as in palsearch where both
+   programs have the setting, such as `--same-day-exits yes|no`), with these changes: the
+   holding-period keys are `maxHoldingBarsLong` and `maxHoldingBarsShort`, as in the settings file's
+   `exits` section; the FDR option is `--false-discovery-rate`, with `--fdr` kept as an alias;
+   `--permutation-policies` is renamed `--permutation-policy-file`, the old spelling accepted with a
+   warning until the end of step 11.
+2. The lookup order, with the build-tree copy as a fourth place.
+3. A profile setting the run does not use is ignored and listed; the same setting as a command-line
+   option is an error.
+4. The reports' settings block replaces the surviving-patterns report's individual settings lines.
+5. `permutationPolicy: "default"` for the policy file's default, and the standard profile uses it.
+6. The risk-free rate and premium are not asked in Permutation Testing Only mode, where nothing uses
+   them, and are not required there under `--no-prompts`.
+7. Prompt answers are not checked more than today (an unexpected answer to a menu question takes the
+   default; a non-number where a number is asked stops palvalidator). Checking them and asking again
+   would be a separate change.
+8. No `PALVALIDATOR_PROFILE` environment variable and no default profile, so a run without
+   `--profile` is exactly today's.

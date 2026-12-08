@@ -39,6 +39,10 @@ add_executable(PalValidator main.cpp)
 # installed to <prefix>/share/palvalidator (top-level CMakeLists.txt).
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/permutation_test_policies.json"
                "${CMAKE_CURRENT_BINARY_DIR}/permutation_test_policies.json" COPYONLY)
+# The installed validation profiles (DESIGN.md 9.6): a copy in profiles/ next to the binary in the
+# build tree; installed to <prefix>/share/palvalidator/profiles (top-level CMakeLists.txt).
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/profiles/standard.json"
+               "${CMAKE_CURRENT_BINARY_DIR}/profiles/standard.json" COPYONLY)
 target_link_libraries(PalValidator PRIVATE
     ${LIB_NAME}
     priceactionlab

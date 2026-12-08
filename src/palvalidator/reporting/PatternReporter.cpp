@@ -184,6 +184,17 @@ void PatternReporter::writeValidationSummary(
 {
     file << "=== VALIDATION SUMMARY ===" << std::endl;
     file << "Security Ticker: " << baseSecurity->getSymbol() << std::endl;
+    if (!params.settingsReport.empty())
+    {
+        // Every setting with its source and the profile (DESIGN.md 9.6), in place of the individual
+        // settings lines below.
+        file << "Out-of-Sample Range: " << backtestingDates.getFirstDateTime()
+             << " to " << backtestingDates.getLastDateTime() << std::endl;
+        file << params.settingsReport;
+        file << "Total Surviving Strategies (Performance Filtered): " << numStrategies << std::endl;
+        file << "===========================" << std::endl << std::endl;
+        return;
+    }
     file << "Validation Method: " << palvalidator::utils::getValidationMethodString(method) << std::endl;
     file << "Computation Policy: " << policyName << std::endl;
     file << "Out-of-Sample Range: " << backtestingDates.getFirstDateTime()

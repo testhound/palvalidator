@@ -88,7 +88,7 @@ TEST_CASE("permutation_test_policies.json: option, variable, working directory, 
   Tree::touch(t.share / kNew);
   Tree::touch(t.bin / kNew);
 
-  CHECK(locatePolicyFile(given.string(), t.bin).found->source == "--permutation-policies");
+  CHECK(locatePolicyFile(given.string(), t.bin).found->source == "--permutation-policy-file");
   {
     const ScopedPoliciesVariable set(env.string());
     CHECK(locatePolicyFile(std::nullopt, t.bin).found->source == "PALVALIDATOR_PERMUTATION_POLICIES");
@@ -105,7 +105,7 @@ TEST_CASE("permutation_test_policies.json: option, variable, working directory, 
   CHECK(none.looked.size() == 5);   // option, variable, and three places
 
   CHECK_THROWS_WITH(locatePolicyFile((t.root / "typo.json").string(), t.bin),
-                    ContainsSubstring("--permutation-policies") && ContainsSubstring("does not exist"));
+                    ContainsSubstring("--permutation-policy-file") && ContainsSubstring("does not exist"));
   const ScopedPoliciesVariable stale((t.root / "stale.json").string());
   CHECK_THROWS_WITH(locatePolicyFile(std::nullopt, t.bin), ContainsSubstring("PALVALIDATOR_PERMUTATION_POLICIES="));
 }
@@ -122,7 +122,7 @@ TEST_CASE("permutation_test_policies.json: a file found must load; the defaults 
     const PolicyConfiguration c = loadPolicyConfiguration(std::nullopt, t.bin, log);
     CHECK(c.getDefaultPolicy() == PolicyConfiguration::createDefault().getDefaultPolicy());
     CHECK_THAT(log.str(), ContainsSubstring("No permutation-test policy configuration found (looked at: "
-                                            "--permutation-policies: not given"));
+                                            "--permutation-policy-file: not given"));
   }
   SECTION("a valid file: loaded and reported")
   {

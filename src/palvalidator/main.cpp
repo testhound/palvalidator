@@ -18,6 +18,9 @@
 #include <optional>
 #include "ValidatorConfiguration.h"
 #include "ExitRulesPrompt.h"
+#include "ValidationSettings.h"
+#include "ValidationProfile.h"
+#include "SettingsReport.h"
 #include "SettingsMode.h"
 #include "PolicyFileLookup.h"
 #include "SecurityAttributesFactory.h"
@@ -115,40 +118,6 @@ Num calculateTheoreticalPALProfitability(std::shared_ptr<PalStrategy<Num>> strat
 
 
 
-
-// Function to get risk parameters from user input
-RiskParameters getRiskParametersFromUser()
-{
-    RiskParameters params;
-    std::string input;
-
-    std::cout << "\nEnter risk-free rate of return in % (default: 3): ";
-    std::getline(std::cin, input);
-    if (input.empty())
-      {
-        params.riskFreeRate = Num("0.03"); // 3% default
-      }
-    else
-      {
-        double userValue = std::stod(input);
-        params.riskFreeRate = Num(userValue / 100.0); // Convert percentage to decimal
-      }
-
-    std::cout << "Enter risk premium in % (default: 5): ";
-    std::getline(std::cin, input);
-
-    if (input.empty())
-      {
-        params.riskPremium = Num("0.05"); // 5% default
-      }
-    else
-      {
-        double userValue = std::stod(input);
-        params.riskPremium = Num(userValue / 100.0); // Convert percentage to decimal
-      }
-
-    return params;
-}
 
 // Centralized function to get risk parameters
 const RiskParameters& getRiskParameters()
@@ -413,6 +382,10 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
     const std::string bootstrapPath = createBootstrapFileName(
         config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
     std::ofstream bootstrapFile(bootstrapPath);
+    // The run's settings at the head of the log file (DESIGN.md 9.6); stdout has them in the
+    // configuration summary.
+    if (!params.settingsReport.empty())
+        bootstrapFile << "=== Validation Settings ===\n" << params.settingsReport << "===========================\n";
     TeeStream bootlog(std::cout, bootstrapFile);
  
     bootlog << "\nApplying performance-based filtering to Monte Carlo surviving strategies..." << std::endl;
@@ -756,20 +729,49 @@ void usage()
     printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
     printf("                file records no search (default 1.0)\n");
     printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
-    printf("  --permutation-policies FILE : The permutation-test policies offered for selection, and the\n");
+    printf("  --permutation-policy-file FILE : The permutation-test policies offered for selection, and the\n");
     printf("                default (default: PALVALIDATOR_PERMUTATION_POLICIES, else\n");
     printf("                ./permutation_test_policies.json, else the installed\n");
     printf("                <prefix>/share/palvalidator/permutation_test_policies.json, else the copy next to\n");
-    printf("                the executable; built-in defaults if none is found)\n");
-    printf("  --permutation-policy NAME : The permutation-test policy, by class name (for example\n");
+    printf("                the executable; built-in defaults if none is found). The old spelling\n");
+    printf("                --permutation-policies is accepted with a warning until the end of step 11.\n");
+    printf("  --profile NAME|FILE : A validation profile: a JSON file of the settings below (DESIGN.md 9.6).\n");
+    printf("                A FILE (with '/' or ending in .json) is used as given; a NAME is looked for as\n");
+    printf("                NAME.json in the working directory, ~/.config/palvalidator/profiles\n");
+    printf("                ($XDG_CONFIG_HOME), <prefix>/share/palvalidator/profiles, then next to the\n");
+    printf("                executable. Options come first, then the profile, then the questions.\n");
+    printf("                The installed profile \"standard\" answers every question with its default.\n");
+    printf("  --no-prompts  : Ask nothing: a setting the run needs that no option or profile gives is an\n");
+    printf("                error (the policy is the policy file's default unless given).\n");
+    printf("\nValidation settings (DESIGN.md 9.6). Each answers one question, which is then not asked;\n");
+    printf("an option the run does not use (for example --false-discovery-rate with Masters) is an error.\n");
+    printf("  --pipeline full|permutation-only|bootstrap-only : Pipeline mode (default full)\n");
+    printf("  --survivor-file FILE      : Bootstrap-only: the Monte Carlo permutation survivors file\n");
+    printf("  --permutations N          : Number of permutations (default 10000)\n");
+    printf("  --p-value-threshold P     : p-value threshold, 0 < P < 1 (default 0.05)\n");
+    printf("  --bootstrap-samples N     : Number of bootstrap samples (default 15000)\n");
+    printf("  --bootstrap-type trade|bar : Bootstrap type (default trade)\n");
+    printf("  --same-day-exits yes|no   : Same-day exits (default no)\n");
+    printf("  --max-hold-long N         : Max holding period for long positions in bars, 0 = unlimited (default 8)\n");
+    printf("  --max-hold-short N        : Max holding period for short positions in bars (default 8)\n");
+    printf("  --max-hold N              : Both holding periods\n");
+    printf("  --method masters|romano-wolf|benjamini-hochberg|unadjusted : Validation method (default unadjusted)\n");
+    printf("  --false-discovery-rate Q  : Benjamini-Hochberg's false discovery rate, 0 < Q < 1 (default 0.10);\n");
+    printf("                alias --fdr\n");
+    printf("  --partition-by-family yes|no : Masters, Romano-Wolf, BH: partition by detailed family (default\n");
+    printf("                no: by direction for Masters and Romano-Wolf, none for BH)\n");
+    printf("  --permutation-policy NAME|default : The permutation-test policy, by class name (for example\n");
     printf("                RegularizedLogProfitFactorPolicy), instead of the prompt; it must be enabled\n");
-    printf("                in the policy file. At the prompt, Enter selects the file's \"default\"\n");
+    printf("                in the policy file. default: the policy file's \"default\", without the prompt.\n");
+    printf("                At the prompt, Enter selects the file's \"default\"\n");
     printf("  --null-model N1|N0|N2 : The Unadjusted method's synthetic null model (how the permuted\n");
     printf("                series are shuffled): N1 (N1_MaxDestruction, the default; Masters' method, as\n");
     printf("                the other methods use) shuffles gaps and day shapes independently; N0\n");
     printf("                (N0_PairedDay) shuffles whole days; N2 (N2_BlockDays) shuffles blocks of days.\n");
     printf("                N0 and N2 are for robustness checks. Only with the Unadjusted method.\n");
-    printf("  All other parameters will be requested via interactive prompts.\n");
+    printf("  --risk-free-rate PCT      : Full and bootstrap-only: risk-free rate in %% (default 3)\n");
+    printf("  --risk-premium PCT        : Full and bootstrap-only: risk premium in %% (default 5)\n");
+    printf("  Settings not given are asked interactively.\n");
 }
 
 int main(int argc, char **argv)
@@ -780,8 +782,12 @@ int main(int argc, char **argv)
     // Flexible argument parsing: accept optional flags and a config file path
     std::string configurationFileName;
     std::optional<palvalidator::SettingsModeRequest> settingsRequest;
-    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg, permutationPolicyArg;
-    std::optional<mkc_timeseries::SyntheticNullModel> nullModelArg;
+    std::optional<std::string> targetMultipleArg, irFileArg, policiesArg;
+    // Every validation question's setting, from its option or, later, its question (DESIGN.md 9.6).
+    palvalidator::ValidationSettings settings;
+    // --profile NAME|FILE and --no-prompts (DESIGN.md 9.6).
+    std::optional<std::string> profileArg;
+    bool noPrompts = false;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--version") {
@@ -792,8 +798,25 @@ int main(int argc, char **argv)
             g_enableBcaStats = true;
             continue;
         }
-        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policies" ||
-            a == "--permutation-policy" || a == "--null-model") {
+        if (a == "--no-prompts") {
+            noPrompts = true;
+            continue;
+        }
+        if (a == "--profile") {
+            if (i + 1 >= argc) {
+                std::cout << "Error: --profile needs a value." << std::endl;
+                usage();
+                return 1;
+            }
+            if (profileArg) {
+                std::cout << "Error: --profile given twice; profiles are not combined." << std::endl;
+                return 1;
+            }
+            profileArg = argv[++i];
+            continue;
+        }
+        if (a == "--settings" || a == "--target-multiple" || a == "--ir" || a == "--permutation-policy-file" ||
+            a == "--permutation-policies" || palvalidator::isValidationSettingOption(a)) {
             if (i + 1 >= argc) {
                 std::cout << "Error: " << a << " needs a value." << std::endl;
                 usage();
@@ -804,20 +827,30 @@ int main(int argc, char **argv)
                 settingsRequest = palvalidator::SettingsModeRequest{value, std::nullopt, std::nullopt};
             else if (a == "--target-multiple")
                 targetMultipleArg = value;
-            else if (a == "--permutation-policies")
+            else if (a == "--permutation-policy-file" || a == "--permutation-policies") {
+                // --permutation-policies was renamed (DESIGN.md 9.6); the old spelling is accepted
+                // until the end of step 11.
+                if (a == "--permutation-policies")
+                    std::cout << "Warning: --permutation-policies was renamed --permutation-policy-file; use "
+                                 "--permutation-policy-file (the old spelling is accepted only until the end of "
+                                 "step 11 of the implementation plan, DESIGN.md 9)" << std::endl;
+                if (policiesArg) {
+                    std::cout << "Error: --permutation-policy-file given twice." << std::endl;
+                    return 1;
+                }
                 policiesArg = value;
-            else if (a == "--permutation-policy")
-                permutationPolicyArg = value;
-            else if (a == "--null-model") {
-                nullModelArg = mkc_timeseries::parseSyntheticNullModel(value);
-                if (!nullModelArg) {
-                    std::cout << "Error: --null-model must be N1 (N1_MaxDestruction), N0 (N0_PairedDay) or N2 "
-                                 "(N2_BlockDays); got " << value << "." << std::endl;
+            }
+            else if (a == "--ir")
+                irFileArg = value;
+            else {
+                try {
+                    palvalidator::parseValidationSettingOption(a, value, settings);
+                }
+                catch (const palvalidator::ValidationSettingsError& e) {
+                    std::cout << "Error: " << e.what() << std::endl;
                     return 1;
                 }
             }
-            else
-                irFileArg = value;
             continue;
         }
         if (a == "--policies") {
@@ -857,11 +890,27 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    // The validation profile (DESIGN.md 9.6): its settings come after the command line's. Found,
+    // read and checked before anything else is asked.
+    std::optional<palvalidator::ValidationProfile> profile;
+    if (profileArg) {
+        try {
+            profile = palvalidator::readValidationProfile(
+                palvalidator::locateProfile(*profileArg, mkc_palsetup::executableDirectory(argv[0])));
+        }
+        catch (const std::exception& e) {
+            std::cout << "Error: " << e.what() << std::endl;
+            return 1;
+        }
+        std::cout << profile->summaryLines();
+        palvalidator::mergeSettings(settings, profile->settings);
+    }
+
     // Initialize the policy registry with all available policies
     std::cout << "Initializing policy registry..." << std::endl;
     statistics::initializePolicyRegistry();
 
-    // The permutation-test policy configuration: --permutation-policies,
+    // The permutation-test policy configuration: --permutation-policy-file,
     // PALVALIDATOR_PERMUTATION_POLICIES, the working directory, the installed file, the copy next to
     // the executable (DESIGN.md 9.3); built-in defaults if none.
     // A named but missing file, or a file found that does not load, is an error.
@@ -877,8 +926,12 @@ int main(int argc, char **argv)
         policyMenu = statistics::PolicySelector::menuPolicies(palvalidator::PolicyRegistry::getAvailablePolicies(),
                                                               &policyConfig);
         defaultPolicy = statistics::PolicySelector::defaultPolicy(policyConfig, policyMenu);
-        if (permutationPolicyArg)
-            commandLinePolicy = statistics::PolicySelector::resolvePolicyName(*permutationPolicyArg, policyMenu);
+        // --permutation-policy (or the profile's permutationPolicy) default: the policy file's
+        // default, without the prompt.
+        if (settings.permutationPolicy.isSet())
+            commandLinePolicy = *settings.permutationPolicy.value == "default"
+                ? defaultPolicy
+                : statistics::PolicySelector::resolvePolicyName(*settings.permutationPolicy.value, policyMenu);
     }
     catch (const std::exception& e) {
         std::cout << "Error: " << e.what() << std::endl;
@@ -927,6 +980,8 @@ int main(int argc, char **argv)
         // Check if configuration file exists before asking for other inputs
         if (!std::filesystem::exists(configurationFileName)) {
             std::cout << "Error: Configuration file '" << configurationFileName << "' does not exist." << std::endl;
+            if (noPrompts)
+                return 1;
             std::cout << "Please enter the correct configuration file path: ";
             std::getline(std::cin, configurationFileName);
         }
@@ -946,178 +1001,75 @@ int main(int argc, char **argv)
         }
     }
 
-    // -- Get parameters interactively --
-    ValidationParameters params;
-    // Initialize new fields with defaults
-    params.pipelineMode = PipelineMode::PermutationAndBootstrap;
-    params.survivorInputFile = "";
-    std::string input;
-
-    // Pipeline mode selection - ASK THIS FIRST
-    std::cout << "\nChoose pipeline execution mode:" << std::endl;
-    std::cout << "  1. Full Pipeline (Permutation + Bootstrap) - Default" << std::endl;
-    std::cout << "  2. Permutation Testing Only" << std::endl;
-    std::cout << "  3. Bootstrap Analysis Only" << std::endl;
-    std::cout << "Enter choice (1, 2, or 3): ";
-    std::getline(std::cin, input);
-
-    PipelineMode pipelineMode = PipelineMode::PermutationAndBootstrap;
-    if (input == "2") {
-        pipelineMode = PipelineMode::PermutationOnly;
-    } else if (input == "3") {
-        pipelineMode = PipelineMode::BootstrapOnly;
-    }
-
-    params.pipelineMode = pipelineMode;
-
-    // If bootstrap-only mode, ask for Monte Carlo survivor file
-    if (pipelineMode == PipelineMode::BootstrapOnly) {
-        std::cout << "Enter path to Monte Carlo survivor strategies file: ";
-        std::getline(std::cin, params.survivorInputFile);
-
-        if (!validateSurvivorFile(params.survivorInputFile)) {
-            std::cout << "Error: Invalid or missing Monte Carlo survivor file: " << params.survivorInputFile << std::endl;
+    // -- The validation settings: each from its option, otherwise its question, in palvalidator's
+    // order and words (DESIGN.md 9.6). An option the run does not use is an error, found as soon as
+    // the pipeline mode and the method are known.
+    // In settings mode the search's exit rules (the file's exits section) are shown in the exit
+    // questions for reference only (DESIGN.md 9.2, decision 2, reversed).
+    const std::optional<mkc_palsetup::TradeExitSettings> searchExits =
+        settingsSetup ? settingsSetup->exits : std::nullopt;
+    // --no-prompts: nothing is asked; every setting the run needs must be given.
+    if (noPrompts) {
+        const std::vector<std::string> missing = palvalidator::missingSettings(settings);
+        if (!missing.empty()) {
+            std::cout << "Error: --no-prompts: the run needs these settings, and "
+                      << (profile ? "neither the options nor the profile give them" : "no option gives them (no --profile)")
+                      << ":";
+            for (std::size_t k = 0; k < missing.size(); ++k)
+                std::cout << (k ? ", " : " ") << missing[k];
+            if (missing.front() == "pipeline")
+                std::cout << " (the settings each pipeline mode needs depend on it)";
+            std::cout << "." << std::endl;
             return 1;
         }
     }
-
-    // Only ask for permutation parameters if permutation testing will be performed
-    if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
-        pipelineMode == PipelineMode::PermutationOnly) {
-
-        std::cout << "\nEnter number of permutations (default: 10000): ";
-        std::getline(std::cin, input);
-        params.permutations = input.empty() ? 10000 : std::stoul(input);
-
-        std::cout << "Enter p-value threshold (default: 0.05): ";
-        std::getline(std::cin, input);
-        params.pValueThreshold = input.empty() ? Num(0.05) : Num(std::stod(input));
-    } else {
-        // Set default values for bootstrap-only mode (won't be used)
-        params.permutations = 10000;
-        params.pValueThreshold = Num(0.05);
+    try {
+        palvalidator::askValidationSettings(std::cin, std::cout, settings, searchExits);
+    }
+    catch (const palvalidator::ValidationSettingsError& e) {
+        std::cout << "Error: " << e.what() << std::endl;
+        return 1;
     }
 
-    // Only ask for bootstrap samples if bootstrap analysis will be performed
-    unsigned int numBootstrapSamples;
-    bool tradeLevelBootstrapping = true;
+    ValidationParameters params;
+    params.pipelineMode = *settings.pipeline.value;
+    params.survivorInputFile = settings.survivorFile.value.value_or("");
+    // Settings a mode does not use keep the values they always had there.
+    params.permutations = settings.permutations.value.value_or(10000);
+    params.pValueThreshold = Num(settings.pValueThreshold.value.value_or(0.05));
+    params.falseDiscoveryRate = Num(settings.falseDiscoveryRate.value.value_or(0.10));
+    const PipelineMode pipelineMode = params.pipelineMode;
+    const bool permutationMode = palvalidator::isPermutationMode(pipelineMode);
+    const bool bootstrapMode = palvalidator::isBootstrapMode(pipelineMode);
+    const unsigned int numBootstrapSamples = settings.bootstrapSamples.value.value_or(15000u);
+    const bool tradeLevelBootstrapping = settings.tradeLevelBootstrapping.value.value_or(true);
+    // Exit rules, used by every validation method, stage and report.
+    const palvalidator::utils::StrategyRunOptions strategyRunOptions = palvalidator::strategyRunOptions(settings);
+    const ValidationMethod validationMethod = *settings.method.value;
+    const bool partitionByFamily = settings.partitionByFamily.value.value_or(false);
 
-    // Exit rules (same-day exits, max holding periods), asked below in every pipeline mode and
-    // used by every validation method, stage and report.
-    palvalidator::utils::StrategyRunOptions strategyRunOptions;
-
-    if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
-        pipelineMode == PipelineMode::BootstrapOnly) {
-
-        std::cout << "\nEnter number of bootstrap samples (default: 15000): ";
-        std::getline(std::cin, input);
-        numBootstrapSamples = input.empty() ? 15000 : std::stoul(input);
-
-        // Ask for bootstrapping type
-        std::cout << "\nChoose bootstrapping type:" << std::endl;
-        std::cout << "  1. Bar Level Bootstrapping" << std::endl;
-        std::cout << "  2. Trade Level Bootstrapping (default)" << std::endl;
-        std::cout << "Enter choice (1 or 2): ";
-        std::getline(std::cin, input);
-
-        if (input == "1") {
-            tradeLevelBootstrapping = false;
-            std::cout << "Selected: Bar Level Bootstrapping" << std::endl;
-        } else {
-            tradeLevelBootstrapping = true;
-            std::cout << "Selected: Trade Level Bootstrapping (default)" << std::endl;
-        }
-    }
-    else {
-        // Permutation-only mode: bootstrap parameters won't be used downstream.
-        numBootstrapSamples = 15000;
-        tradeLevelBootstrapping = true;
-    }
-
-    // Exit rules, asked in every pipeline mode and in both modes: the permutation tests, the
-    // bootstrap stages and the reports all build their strategies with them. In settings mode the
-    // search's exit rules (the file's exits section) are shown for reference only; the validation
-    // exit rules are chosen here (DESIGN.md 9.2, decision 2, reversed).
-    const std::optional<mkc_palsetup::TradeExitSettings> searchExits =
-        settingsSetup ? settingsSetup->exits : std::nullopt;
-    strategyRunOptions = palvalidator::askExitRules(std::cin, std::cout, searchExits);
-
-    // Set validation method based on pipeline mode
-    ValidationMethod validationMethod;
-    bool partitionByFamily = false;
     // The permutation-test policy: --permutation-policy, else the prompt (permutation modes, when
     // interactive_mode), else the configured default (DESIGN.md 8.13).
+    // A profile's policy is dropped in a mode without permutations (dropUnusedProfileSettings).
+    if (!settings.permutationPolicy.isSet())
+        commandLinePolicy.reset();
     std::string selectedPolicy = commandLinePolicy ? *commandLinePolicy : defaultPolicy;
-    std::string selectedPolicySource = commandLinePolicy ? "--permutation-policy" : "configured default";
+    std::string selectedPolicySource = "configured default";
+    if (commandLinePolicy) {
+        selectedPolicySource = settings.permutationPolicy.source;
+        if (*settings.permutationPolicy.value == "default")
+            selectedPolicySource += settings.permutationPolicy.fromCommandLine()
+                ? " default: the configured default" : ": the configured default";
+    }
 
-    if (pipelineMode == PipelineMode::BootstrapOnly) {
-        // Bootstrap-only mode: no multiple testing correction applied
-        validationMethod = ValidationMethod::Unadjusted;
-        std::cout << "\nBootstrap-only mode: Using Unadjusted validation method (no multiple testing correction)" << std::endl;
-    } else if (pipelineMode == PipelineMode::PermutationAndBootstrap ||
-               pipelineMode == PipelineMode::PermutationOnly) {
-        // Permutation testing modes: ask user for validation method
-        validationMethod = ValidationMethod::Unadjusted; // Default for permutation modes
-
-        // Ask for Validation Method
-        std::cout << "\nChoose validation method:" << std::endl;
-        std::cout << "  1. Masters" << std::endl;
-        std::cout << "  2. Romano-Wolf" << std::endl;
-        std::cout << "  3. Benjamini-Hochberg" << std::endl;
-        std::cout << "  4. Unadjusted (default)" << std::endl;
-        std::cout << "Enter choice (1, 2, 3, or 4): ";
-        std::getline(std::cin, input);
-
-        if (input == "1") {
-            validationMethod = ValidationMethod::Masters;
-        } else if (input == "2") {
-            validationMethod = ValidationMethod::RomanoWolf;
-        } else if (input == "3") {
-            validationMethod = ValidationMethod::BenjaminiHochberg;
-        }
-
-        // Conditionally ask for FDR
-        params.falseDiscoveryRate = Num(0.10); // Set default
-        if (validationMethod == ValidationMethod::BenjaminiHochberg) {
-            std::cout << "Enter False Discovery Rate (FDR) for Benjamini-Hochberg (default: 0.10): ";
-            std::getline(std::cin, input);
-            if (!input.empty()) {
-                params.falseDiscoveryRate = Num(std::stod(input));
-            }
-        }
-
-        // Ask about pattern partitioning for Masters, Romano-Wolf, and Benjamini-Hochberg methods
-        if (validationMethod == ValidationMethod::Masters ||
-            validationMethod == ValidationMethod::RomanoWolf ||
-            validationMethod == ValidationMethod::BenjaminiHochberg) {
-            std::cout << "\nPattern Partitioning Options:" << std::endl;
-
-            if (validationMethod == ValidationMethod::BenjaminiHochberg) {
-                std::cout << "  1. No Partitioning (all patterns tested together) - Default" << std::endl;
-                std::cout << "  2. By Detailed Family (Category, SubType, Direction)" << std::endl;
-            } else {
-                std::cout << "  1. By Direction Only (Long vs Short) - Default" << std::endl;
-                std::cout << "  2. By Detailed Family (Category, SubType, Direction)" << std::endl;
-            }
-
-            std::cout << "Choose partitioning method (1 or 2): ";
-            std::getline(std::cin, input);
-
-            if (input == "2") {
-                partitionByFamily = true;
-                std::cout << "Selected: Detailed family partitioning" << std::endl;
-            } else {
-                if (validationMethod == ValidationMethod::BenjaminiHochberg) {
-                    std::cout << "Selected: No partitioning (default)" << std::endl;
-                } else {
-                    std::cout << "Selected: Direction-only partitioning (default)" << std::endl;
-                }
-            }
-        }
-
+    if (permutationMode) {
         if (commandLinePolicy) {
             std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
-                      << " (--permutation-policy)" << std::endl;
+                      << " (" << selectedPolicySource << ")" << std::endl;
+        } else if (noPrompts) {
+            selectedPolicySource = "configured default; --no-prompts";
+            std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
+                      << " (" << selectedPolicySource << ")" << std::endl;
         } else if (policyConfig.getPolicySettings().interactiveMode) {
             selectedPolicy = statistics::PolicySelector::selectPolicy(
                 palvalidator::PolicyRegistry::getAvailablePolicies(), &policyConfig);
@@ -1139,27 +1091,30 @@ int main(int argc, char **argv)
         } catch (const std::exception& e) {
             std::cout << "Warning: Could not retrieve policy metadata: " << e.what() << std::endl;
         }
-    } else {
-        // Bootstrap-only mode: set defaults for unused parameters
-        params.falseDiscoveryRate = Num(0.10);
-        // No policy needed for bootstrap-only mode
     }
 
     // The Unadjusted method's synthetic null model (--null-model; default N1_MaxDestruction). The
     // other methods always use N1_MaxDestruction, and bootstrap-only runs no permutations.
-    if (nullModelArg && (validationMethod != ValidationMethod::Unadjusted ||
-                         params.pipelineMode == PipelineMode::BootstrapOnly)) {
-        std::cout << "Error: --null-model applies only to the Unadjusted method's permutation test "
-                     "(the other methods always use N1_MaxDestruction)." << std::endl;
-        return 1;
-    }
-    params.nullModel = nullModelArg.value_or(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+    if (permutationMode && validationMethod == ValidationMethod::Unadjusted && !settings.nullModel.isSet())
+        settings.nullModel.set(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction, "default");
+    params.nullModel = settings.nullModel.value.value_or(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
-    // Get risk parameters from user and store globally
-    g_riskParameters = getRiskParametersFromUser();
+    // Risk parameters, asked in the bootstrap modes only: only the meta-strategy uses them
+    // (DESIGN.md 9.6, decision 6).
+    palvalidator::askRiskSettings(std::cin, std::cout, settings);
+    g_riskParameters = palvalidator::riskParameters(settings);
 
     // -- Summary --
+    // The profile, then each validation setting with its source in parentheses: its option,
+    // "profile", "prompt", "prompt, default" (Enter). The same lines head the detailed
+    // surviving-patterns report and the bootstrap log (DESIGN.md 9.6).
+    const std::string profileLines = palvalidator::profileReportLines(profile ? profile->summaryLines() : "");
+    const std::string settingsLines = palvalidator::settingsReportLines(
+        settings, {statistics::PolicySelector::describe(selectedPolicy) + " (" + selectedPolicySource + ")",
+                   searchExits});
+    params.settingsReport = profileLines + settingsLines;
     std::cout << "\n=== Configuration Summary ===" << std::endl;
+    std::cout << profileLines;
     if (settingsSetup) {
         std::cout << "Settings File: " << settingsSetup->settingsFile << std::endl;
         std::cout << "Target Multiple: " << settingsSetup->targetMultiple << " ("
@@ -1171,59 +1126,7 @@ int main(int argc, char **argv)
     std::cout << "Security Ticker: " << config->getSecurity()->getSymbol() << std::endl;
     std::cout << "In-Sample Range: " << config->getInsampleDateRange().getFirstDateTime()
               << " to " << config->getInsampleDateRange().getLastDateTime() << std::endl;
-    std::cout << "Pipeline Mode: " << getPipelineModeString(params.pipelineMode) << std::endl;
-    if (params.pipelineMode == PipelineMode::BootstrapOnly) {
-        std::cout << "Monte Carlo Survivor Input File: " << params.survivorInputFile << std::endl;
-    }
-    std::cout << "Validation Method: " << getValidationMethodString(validationMethod) << std::endl;
-    std::cout << "Computation Policy: " << statistics::PolicySelector::describe(selectedPolicy) << " ("
-              << selectedPolicySource << ")" << std::endl;
-    if (validationMethod == ValidationMethod::Masters ||
-        validationMethod == ValidationMethod::RomanoWolf ||
-        validationMethod == ValidationMethod::BenjaminiHochberg) {
-        if (validationMethod == ValidationMethod::BenjaminiHochberg) {
-            std::cout << "Pattern Partitioning: " << (partitionByFamily ? "By Detailed Family" : "None") << std::endl;
-        } else {
-            std::cout << "Pattern Partitioning: " << (partitionByFamily ? "By Detailed Family" : "By Direction Only") << std::endl;
-        }
-    } else if (validationMethod == ValidationMethod::Unadjusted) {
-        std::cout << "Pattern Partitioning: None (not applicable for Unadjusted)" << std::endl;
-    }
-
-    // Only show permutation parameters if permutation testing will be performed
-    if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
-        params.pipelineMode == PipelineMode::PermutationOnly) {
-        std::cout << "Permutations: " << params.permutations << std::endl;
-        std::cout << "Synthetic Null Model: "
-                  << palvalidator::utils::describeNullModel(validationMethod, params.nullModel)
-                  << (nullModelArg ? " (--null-model)" : "") << std::endl;
-        std::cout << "P-Value Threshold: " << params.pValueThreshold << std::endl;
-        if (validationMethod == ValidationMethod::BenjaminiHochberg) {
-            std::cout << "False Discovery Rate: " << params.falseDiscoveryRate << std::endl;
-        }
-    }
-
-    // Only show bootstrap samples if bootstrap analysis will be performed
-    if (params.pipelineMode == PipelineMode::PermutationAndBootstrap ||
-        params.pipelineMode == PipelineMode::BootstrapOnly) {
-        std::cout << "Bootstrap Samples: " << numBootstrapSamples << std::endl;
-    }
-
-    std::cout << "Same Day Exits: "
-              << (strategyRunOptions.getSameDayExits() ? "Yes" : "No") << std::endl;
-    std::cout << "Max Holding Period (Long):  "
-              << strategyRunOptions.getMaxHoldingPeriodLong()  << " bars" << std::endl;
-    std::cout << "Max Holding Period (Short): "
-              << strategyRunOptions.getMaxHoldingPeriodShort() << " bars" << std::endl;
-    // In settings mode, the exit rules the search used, for reference.
-    if (searchExits)
-        std::cout << "Search Exit Rules (settings file): "
-                  << palvalidator::utils::StrategyRunOptions(searchExits->sameDayExits,
-                                                             searchExits->maxHoldingBarsLong,
-                                                             searchExits->maxHoldingBarsShort).describeExitRules()
-                  << std::endl;
-    std::cout << "Risk-Free Rate: " << (g_riskParameters.riskFreeRate * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
-    std::cout << "Risk Premium: " << (g_riskParameters.riskPremium * DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
+    std::cout << settingsLines;
     std::cout << "=============================" << std::endl;
 
     // Record start time for validation pipeline
