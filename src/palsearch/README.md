@@ -41,9 +41,26 @@ palvalidator asks for the validation exit rules (and shows the ones the search u
 validate with both same-day-exit settings, run it twice, answering "no" and then "yes"; the
 results go to separate directories.
 
-`palsearch_helper.sh DATAFILE` does step 1 interactively: it asks for the symbol, format and split
-dates, runs palsearch into a new `<SYM>_Search_<Mon>_<DD>_<YYYY>_<HHMM>` directory, and prints the
-PalValidator command. Anything after `--` is passed to palsearch.
+`palsearch_helper.sh [--force] [--profile NAME|FILE] DATAFILE [-- palsearch options]` does step 1
+interactively: it asks for the symbol, format and split dates, runs palsearch into a new
+`<SYM>_Search_<Mon>_<DD>_<YYYY>_<HHMM>` directory, and prints the two validation commands, one per
+same-day-exits setting. Anything after `--` is passed to palsearch. It ends like this:
+
+```
+Done. To validate, run both (same-day exits no, then yes):
+
+  cd QQQ_Search_Dec_08_2026_1645/QQQ_Validation/Daily/Roc1/Validation_Files/Risk_Reward_1_1
+  PalValidator --settings ../QQQ_settings.json --profile standard --same-day-exits no
+  PalValidator --settings ../QQQ_settings.json --profile standard --same-day-exits yes
+
+The results go to separate <Method>_SameDayExit_False/ and <Method>_SameDayExit_True/ directories; the profile answers every other question, and --same-day-exits overrides its value.
+```
+
+`--profile` sets the validation profile in those commands (default `standard`, the installed profile
+with today's defaults). `--profile none` leaves it out, and PalValidator asks its other questions. A
+profile file (a value containing `/` or ending in `.json`) must exist when the script starts and is
+printed as an absolute path; a name is looked up by PalValidator. The script does not run
+PalValidator. `palsearch_helper.sh --help` prints the full usage.
 
 ## Usage
 
