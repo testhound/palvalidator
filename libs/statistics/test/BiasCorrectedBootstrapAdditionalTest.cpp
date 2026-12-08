@@ -596,7 +596,7 @@ TEST_CASE("StationaryBlockResampler::jackknife: L larger than n-minKeep uses eff
     // computed on a single observation are undefined for Sharpe/variance.
     // New behaviour clamps to n-minKeep=3, guaranteeing keep >= minKeep=2.
     //
-    // keep=2, numBlocks = floor(5/3) = 1
+    // numBlocks = ceil(5/3) = 2: delete [1,2,3] keeping 2, then the leftover [4,5] keeping 3
     Policy resampler(10);
     auto mean_fn = [](const std::vector<D>& x) -> D {
         return std::accumulate(x.begin(), x.end(), D(0)) / D(x.size());
@@ -604,10 +604,10 @@ TEST_CASE("StationaryBlockResampler::jackknife: L larger than n-minKeep uses eff
 
     auto jk_stats = resampler.jackknife(data, mean_fn);
 
-    // --- Size: floor(n / L_eff) = floor(5/3) = 1 ---
+    // --- Size: ceil(n / L_eff) = ceil(5/3) = 2 ---
     const size_t minKeep   = 2;
     const size_t L_eff     = std::min<size_t>(10, data.size() - minKeep); // 3
-    const size_t numBlocks = data.size() / L_eff;                          // 1
+    const size_t numBlocks = (data.size() + L_eff - 1) / L_eff;            // 2
     REQUIRE(jk_stats.size() == numBlocks);
 
     // --- Each replicate has keep=2 observations, so the statistic is well-defined ---
@@ -619,6 +619,9 @@ TEST_CASE("StationaryBlockResampler::jackknife: L larger than n-minKeep uses eff
         REQUIRE(num::to_double(jk_stats[0]) ==
                 Catch::Approx(num::to_double(expected)).epsilon(1e-12));
     }
+
+    // b=1: delete the leftover [4,5] (start=3), start_keep=0 → y = [1, 2, 3], mean = 2.0
+    REQUIRE(num::to_double(jk_stats[1]) == Catch::Approx(2.0).epsilon(1e-12));
 
     // --- All results must be finite ---
     for (const auto& stat : jk_stats)

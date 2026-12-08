@@ -497,8 +497,10 @@ struct IIDResampler
      *
      * @details
      * Uses effective block length L_eff = min(m_L, n - minKeep), where minKeep=2,
-     * then forms floor(n / L_eff) pseudo-values by deleting circular blocks
-     * [b*L_eff, b*L_eff + L_eff) modulo n.
+     * then forms ceil(n / L_eff) pseudo-values by deleting the blocks
+     * [b*L_eff, min(b*L_eff + L_eff, n)). When L_eff does not divide n, the last
+     * n mod L_eff observations form a final, shorter block, so every observation
+     * is deleted exactly once and each contributes to the acceleration.
      *
      * This implementation does not silently fall back to delete-one IID
      * jackknife when the number of blocks is small, because that changes the
@@ -510,7 +512,7 @@ struct IIDResampler
      * @tparam StatFunc Any callable with signature R(const std::vector<Decimal>&).
      * @param x    Original time-series sample.
      * @param stat Statistic evaluated on each delete-block replicate.
-     * @return     Vector of floor(n / L_eff) jackknife pseudo-values.
+     * @return     Vector of ceil(n / L_eff) jackknife pseudo-values.
      * @throws std::invalid_argument if x has fewer than 3 elements.
      */
     template <class StatFunc>
@@ -529,8 +531,8 @@ struct IIDResampler
         }
 
       const std::size_t L_eff = std::min<std::size_t>(m_L, n - minKeep);
-      const std::size_t keep = n - L_eff;
-      const std::size_t numBlocks = n / L_eff;
+      // The last block is shorter when L_eff does not divide n.
+      const std::size_t numBlocks = (n + L_eff - 1) / L_eff;
 
       // Defensive guard. Given the construction of L_eff and n >= 3,
       // numBlocks should always be at least 1, but keep the check explicit.
@@ -541,15 +543,19 @@ struct IIDResampler
         }
 
       std::vector<ResultType> jk(numBlocks);
-      std::vector<Decimal> y(keep);
+      std::vector<Decimal> y;
+      y.reserve(n);
 
       for (std::size_t b = 0; b < numBlocks; ++b)
         {
           const std::size_t start = b * L_eff;
+          const std::size_t len = std::min<std::size_t>(L_eff, n - start);
+          const std::size_t keep = n - len;
+          y.resize(keep);
 
           // Keep the complement of the deleted block, beginning immediately
           // after it and wrapping circularly if needed.
-          const std::size_t startKeep = (start + L_eff) % n;
+          const std::size_t startKeep = (start + len) % n;
           const std::size_t tail = std::min<std::size_t>(keep, n - startKeep);
 
           std::copy_n(x.begin() + static_cast<std::ptrdiff_t>(startKeep),

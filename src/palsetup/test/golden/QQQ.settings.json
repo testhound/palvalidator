@@ -56,30 +56,30 @@
   "holdingPeriod": 1,
   "long": {
     "target": "1.87603240",
-    "stop": "2.17048480",
+    "stop": "2.17021260",
     "profitFactor": "2.00000000",
-    "threshold": "69.82416279",
+    "threshold": "69.82152017",
     "targetMultiples": [
       {
         "multiple": "0.5",
         "file": "QQQ_0_5_LONG.TRS",
         "target": "0.93801620",
-        "stop": "2.17048480",
-        "threshold": "82.23112853"
+        "stop": "2.17021260",
+        "threshold": "82.22929608"
       },
       {
         "multiple": "1.0",
         "file": "QQQ_1_0_LONG.TRS",
         "target": "1.87603240",
-        "stop": "2.17048480",
-        "threshold": "69.82416279"
+        "stop": "2.17021260",
+        "threshold": "69.82152017"
       },
       {
         "multiple": "2.0",
         "file": "QQQ_2_0_LONG.TRS",
         "target": "3.75206480",
-        "stop": "2.17048480",
-        "threshold": "53.63834355"
+        "stop": "2.17021260",
+        "threshold": "53.63522470"
       }
     ],
     "bootstrap": {
@@ -88,31 +88,31 @@
     }
   },
   "short": {
-    "target": "1.72498140",
+    "target": "1.72489600",
     "stop": "2.28641100",
     "profitFactor": "2.00000000",
-    "threshold": "72.60979272",
+    "threshold": "72.61077732",
     "targetMultiples": [
       {
         "multiple": "0.5",
         "file": "QQQ_0_5_SHORT.TRS",
-        "target": "0.86249070",
+        "target": "0.86244800",
         "stop": "2.28641100",
-        "threshold": "84.13171881"
+        "threshold": "84.13237991"
       },
       {
         "multiple": "1.0",
         "file": "QQQ_1_0_SHORT.TRS",
-        "target": "1.72498140",
+        "target": "1.72489600",
         "stop": "2.28641100",
-        "threshold": "72.60979272"
+        "threshold": "72.61077732"
       },
       {
         "multiple": "2.0",
         "file": "QQQ_2_0_SHORT.TRS",
-        "target": "3.44996280",
+        "target": "3.44979200",
         "stop": "2.28641100",
-        "threshold": "56.99793923"
+        "threshold": "56.99915267"
       }
     ],
     "bootstrap": {

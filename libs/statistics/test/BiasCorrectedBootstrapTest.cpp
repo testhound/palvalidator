@@ -408,13 +408,13 @@ TEST_CASE("Policy jackknife: Stationary delete-one-block (L=2)",
     std::vector<D> x;
     for (int i = 0; i < 5; ++i) x.push_back(D(i));
 
-    Policy pol(2); // L=2, L_eff=2, keep=3, numBlocks = floor(5/2) = 2
+    Policy pol(2); // L=2, L_eff=2, numBlocks = ceil(5/2) = 3 (two of 2, then the last 1)
     typename Policy::StatFn stat = &StatUtils<D>::computeMean;
 
     auto jk = pol.jackknife(x, stat);
 
-    // Non-overlapping Künsch jackknife: floor(n/L_eff) = floor(5/2) = 2 blocks
-    const size_t expectedBlocks = 2;
+    // Non-overlapping Künsch jackknife: ceil(n/L_eff) = ceil(5/2) = 3 blocks
+    const size_t expectedBlocks = 3;
     REQUIRE(jk.size() == expectedBlocks);
 
     // Non-overlapping circular delete, stepping by L_eff=2:
@@ -427,16 +427,21 @@ TEST_CASE("Policy jackknife: Stationary delete-one-block (L=2)",
     //      start_keep=4, tail=min(3, 5-4)=1 → [4], head=2 → [0,1]
     //      y = [4, 0, 1],    mean = 5/3 ≈ 1.6667
     //
+    // b=2: start=4, delete the leftover [4] (length 1)
+    //      start_keep=0, tail=4, head=0
+    //      y = [0, 1, 2, 3], mean = 6/4 = 1.5
+    //
     // Note: the old idx[][] array encoded sliding-window blocks (start advancing
     // by 1 each step). Row 1 was {0,3,4} (delete-[1,2]), which is wrong here.
     // The correct non-overlapping kept sets are {2,3,4} and {4,0,1}.
-    const int idx[][3] = { {2, 3, 4},   // b=0
-                           {4, 0, 1} }; // b=1
+    const std::vector<std::vector<int>> idx = { {2, 3, 4},      // b=0
+                                                {4, 0, 1},      // b=1
+                                                {0, 1, 2, 3} }; // b=2
 
     for (size_t b = 0; b < expectedBlocks; ++b)
     {
         std::vector<D> kept;
-        kept.reserve(3);
+        kept.reserve(idx[b].size());
         for (int i : idx[b]) kept.push_back(x[i]);
         D expected = StatUtils<D>::computeMean(kept);
         REQUIRE(num::to_double(jk[b]) ==
@@ -455,7 +460,7 @@ TEST_CASE("Policy jackknife: Stationary clamps L to n-minKeep",
     for (int i = 0; i < 5; ++i) x.push_back(D(i));
 
     // L=10 → L_eff = min(10, n - minKeep) = min(10, 3) = 3
-    // keep=2, numBlocks = floor(5/3) = 1
+    // numBlocks = ceil(5/3) = 2: delete [0,1,2] keeping 2, then the leftover [3,4] keeping 3
     //
     // The old clamp was min(L, n-1) = 4, leaving keep=1 — degenerate for
     // any stat requiring >= 2 observations (Sharpe, variance, etc.).
@@ -470,7 +475,7 @@ TEST_CASE("Policy jackknife: Stationary clamps L to n-minKeep",
 
     auto jk = pol.jackknife(x, stat);
 
-    REQUIRE(jk.size() == 1u);
+    REQUIRE(jk.size() == 2u);
 
     // b=0: start=0, delete [0,1,2], start_keep=3
     //      tail = min(2, 5-3) = 2, head = 0 → y = [3, 4], mean = 3.5
@@ -481,8 +486,12 @@ TEST_CASE("Policy jackknife: Stationary clamps L to n-minKeep",
                 Catch::Approx(num::to_double(expected)).epsilon(1e-12));
     }
 
-    // Sanity: result must be finite
+    // b=1: start=3, delete the leftover [3,4], start_keep=0 → y = [0, 1, 2], mean = 1.0
+    REQUIRE(num::to_double(jk[1]) == Catch::Approx(1.0).epsilon(1e-12));
+
+    // Sanity: results must be finite
     REQUIRE(std::isfinite(num::to_double(jk[0])));
+    REQUIRE(std::isfinite(num::to_double(jk[1])));
 }
 
 TEST_CASE("StationaryBlockResampler jackknife with nonlinear statistic (variance)",
@@ -505,12 +514,12 @@ TEST_CASE("StationaryBlockResampler jackknife with nonlinear statistic (variance
         return sumsq / D(n);
     };
 
-    // L=2, L_eff=2, keep=3, numBlocks = floor(5/2) = 2
+    // L=2, L_eff=2, numBlocks = ceil(5/2) = 3 (two of 2, then the last 1)
     Policy pol(2);
     auto jk = pol.jackknife(x, stat);
 
-    // --- Fix: non-overlapping → 2 pseudo-values, not 5
-    REQUIRE(jk.size() == 2u);
+    // --- Non-overlapping → 3 pseudo-values, not 5
+    REQUIRE(jk.size() == 3u);
 
     // b=0: delete [1,2], y=[3,4,5], mean=4.0
     //      var = ((3-4)^2 + (4-4)^2 + (5-4)^2) / 3 = 2/3
@@ -532,10 +541,19 @@ TEST_CASE("StationaryBlockResampler jackknife with nonlinear statistic (variance
                 Catch::Approx(num::to_double(expected)).epsilon(1e-12));
     }
 
+    // b=2: delete the leftover [5], y=[1,2,3,4], mean=2.5
+    //      var = (2.25 + 0.25 + 0.25 + 2.25) / 4 = 1.25
+    {
+        std::vector<D> kept = { D(1), D(2), D(3), D(4) };
+        D expected = stat(kept);
+        REQUIRE(num::to_double(jk[2]) ==
+                Catch::Approx(num::to_double(expected)).epsilon(1e-12));
+    }
+
     // Pseudo-values must differ (non-degenerate)
     REQUIRE(jk[0] != jk[1]);
 
-    // avgJk ≈ 1.778; fullVar = 2.0; within margin 0.5
+    // avgJk ≈ (0.667 + 2.889 + 1.25) / 3 ≈ 1.602; fullVar = 2.0; within margin 0.5
     D fullVar = stat(x);
     D avgJk   = StatUtils<D>::computeMean(jk);
     REQUIRE(num::to_double(avgJk) ==
