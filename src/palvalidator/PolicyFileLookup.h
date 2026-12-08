@@ -3,7 +3,7 @@
 // PolicyFileLookup.h - which permutation_test_policies.json palvalidator uses (DESIGN.md 9.3,
 // step 9g): the permutation-test policies the interactive selection offers, and the default.
 //
-// Order: --permutation-policies FILE, then PALVALIDATOR_PERMUTATION_POLICIES, then the working
+// Order: --permutation-policy-file FILE, then PALVALIDATOR_PERMUTATION_POLICIES, then the working
 // directory, then the installed file (<executable dir>/../share/palvalidator), then the build-tree
 // copy next to the executable. A file named by the option or the variable must exist, and a file
 // found must load: both are errors. Only if no file is found anywhere does palvalidator use the
@@ -24,7 +24,7 @@
 namespace palvalidator
 {
   inline constexpr const char* kPermutationPoliciesFileName = "permutation_test_policies.json";
-  inline constexpr const char* kPermutationPoliciesOption = "--permutation-policies";
+  inline constexpr const char* kPermutationPoliciesOption = "--permutation-policy-file";
   inline constexpr const char* kPermutationPoliciesEnvironmentVariable = "PALVALIDATOR_PERMUTATION_POLICIES";
 
   /// @throws mkc_palsetup::ResourceLocatorError if the option or the variable names a missing file

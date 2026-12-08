@@ -1922,7 +1922,41 @@ Not used in this run (profile): nullModel
 - P-1: the settings and their sources in one structure; the questions moved into a stream-based
   function (text and order unchanged, except the risk questions in Permutation Testing Only mode);
   the command-line options, with `--permutation-policy-file`; the summary's sources and the
-  Bootstrap Type line. Verification 1, and 2 for the options.
+  Bootstrap Type line. Verification 1, and 2 for the options. As built:
+  - `src/palvalidator/ValidationSettings.h/.cpp`: each setting with its source; the option parser
+    (`parseValidationSettingOption`; words ignore case; a setting given twice, also through `--fdr`
+    or `--max-hold`, is an error); `checkOptionsApply`; the questions (`askValidationSettings`,
+    `askExitRuleSettings`, `askRiskSettings`), moved from `main()` with their text. When a group's
+    first question is skipped, the next one asked opens with the blank line the first one had.
+    `askExitRules` now calls `askExitRuleSettings`. The policy question stays in `main()`.
+  - An option the run does not use is an error before any question when the pipeline mode and method
+    come from options, otherwise right after the answer that decides it. `--null-model` with another
+    method is now found there too, before the remaining questions (it was checked after all of them).
+    `--permutation-policy` in Bootstrap Analysis Only mode, silently ignored before, is now an error.
+  - Risk parameters typed or given are percent / 100, as a typed answer always was; Enter keeps the
+    exact defaults (`"0.03"`, `"0.05"`). In Permutation Testing Only mode they are not asked and not
+    shown.
+  - Summary sources: the option as typed (`--fdr`), `prompt`, `prompt, default`, `default` (the null
+    model when not given), `Bootstrap Analysis Only` (the method there), and the policy's existing
+    sources plus `--permutation-policy default: the configured default`.
+  - Verification 1 (fixed-seed, single-thread builds of master and of P-1; the QQQ subset of step
+    9f-3, 60 long and 60 short patterns; 1,000 permutations, 5,000 bootstrap samples, otherwise
+    Enter): Full with each method (Unadjusted and Masters/Romano-Wolf with survivors; BH and an
+    Unadjusted run at p 0.05 with none), Unadjusted Permutation Testing Only, all output files
+    byte-identical, timestamps aside. Bootstrap Analysis Only (the 5 Unadjusted survivors, same-day
+    exits, 5/12; its bootstrap has a fixed seed, so compared with the installed pre-P-1 build
+    f15bc76, whose code there is master's): the results file byte-identical. Masters' and Romano-Wolf's survivor order varies between runs of
+    either build (Section 8.9); runs with the same order are byte-identical. stdout differs only by
+    the source annotations, the Bootstrap Type line, and the risk questions and lines gone in
+    Permutation Testing Only mode.
+  - Verification 2 for options: Masters, 2,000 permutations, p 0.2, 3,000 bar-level samples,
+    same-day exits, 5/12, family partitioning, risk 2.5/4: typed into master's build, typed into
+    P-1's, and given as options to P-1's (no input), all byte-identical once the survivor order
+    matched.
+  - Tests: `src/palvalidator/test/ValidationSettingsTest.cpp` (the exact question text with no
+    options, typed answers, options, partial options, settings mode, each pipeline mode, bad values,
+    duplicates and `--max-hold`, options the run does not use); `ExitRulesPromptTest` unchanged and
+    passing; `PolicyFileLookupTest` uses `--permutation-policy-file`.
 - P-2: profiles: the reader, the lookup, the checks, the standard profile and its install, the
   summary's profile line, the report block, `--no-prompts`. Verification 2 and 3.
 - Then the driver (Section 9.4), which uses `--profile` and `--no-prompts`.

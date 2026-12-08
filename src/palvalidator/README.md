@@ -60,36 +60,43 @@ out-of-sample dates, timeframe), from different places:
 | `--settings FILE` | Settings mode (instead of a config CSV). |
 | `--target-multiple M` | Settings mode: which `Risk_Reward_*` files to use (0.5, 1.0 or 2.0) when the settings file records no search. Default 1.0. |
 | `--ir FILE` | Settings mode: the pattern file (default: the one the settings file records). |
-| `--permutation-policies FILE` | The policy file (below). |
-| `--permutation-policy NAME` | The permutation-test policy, by class name, instead of the prompt. It must be enabled in the policy file. The old names of the two renamed policies (`BootStrappedLogProfitFactorPolicy`, now `RegularizedLogProfitFactorPolicy`; `BootStrappedSharpeRatioPolicy`, now `LogReturnSharpeRatioPolicy`) are still accepted, here and in the policy file, with a warning, until the end of step 11 of the implementation plan (DESIGN.md §9). |
+| `--permutation-policy-file FILE` | The policy file (below). The old spelling `--permutation-policies` is accepted with a warning until the end of step 11 of the implementation plan (DESIGN.md §9). |
+| `--permutation-policy NAME\|default` | The permutation-test policy, by class name, instead of the prompt; `default` takes the policy file's default without the prompt. It must be enabled in the policy file. The old names of the two renamed policies (`BootStrappedLogProfitFactorPolicy`, now `RegularizedLogProfitFactorPolicy`; `BootStrappedSharpeRatioPolicy`, now `LogReturnSharpeRatioPolicy`) are still accepted, here and in the policy file, with a warning, until the end of step 11 of the implementation plan (DESIGN.md §9). |
 | `--null-model N1\|N0\|N2` | The Unadjusted method's synthetic null model: how the permutation test shuffles the price series. Every model splits each bar into a gap (open / previous close) and a day shape (high, low and close / open), keeps the first bar and the total change. **N1** (`N1_MaxDestruction`, the default; Masters' method, as the other methods use) shuffles gaps and day shapes independently. **N0** (`N0_PairedDay`) shuffles whole days, keeping each gap with its day's shape; it was the Unadjusted method's model until December 2026. **N2** (`N2_BlockDays`) shuffles blocks of whole days, keeping volatility regimes. N0 and N2 are for robustness checks. Only with the Unadjusted method; shown in the configuration summary and the detailed surviving-patterns report (`Synthetic Null Model:`). With N0 or N2 the output folder and file names end in `_N0` or `_N2` (`Unadjusted_SameDayExit_True_N0/`); with N1 they are unchanged. |
 | `--bcastats` | Write BCa bootstrap diagnostics to CSV files. |
 | `--version` | Print the version and exit. |
 
-Everything else is asked interactively.
+Every other setting is asked interactively, unless its option (below) gives it.
 
-### The questions
+### The questions and their options
 
-In this order (press Enter for the default):
+In this order (press Enter for the default). A question whose option is given is not asked
+(DESIGN.md §9.6). An option the run does not use is an error, for example `--false-discovery-rate`
+with Masters or `--bootstrap-samples` in permutation-only mode. Words are matched ignoring case.
 
-| Question | Default | Asked |
-|----------|---------|-------|
-| Pipeline mode: 1 full (permutation + bootstrap), 2 permutation only, 3 bootstrap only | 1 | always |
-| Survivor file (from an earlier permutation run) | | bootstrap only |
-| Number of permutations | 10000 | modes 1, 2 |
-| p-value threshold | 0.05 | modes 1, 2 |
-| Number of bootstrap samples | 15000 | modes 1, 3 |
-| Bootstrapping: 1 bar level, 2 trade level | 2 | modes 1, 3 |
-| Same-day exits: 1 no, 2 yes | no | always |
-| Maximum holding period, long and short (bars; 0 = unlimited) | 8, 8 | always |
-| Validation method: 1 Masters, 2 Romano-Wolf, 3 Benjamini-Hochberg, 4 Unadjusted | 4 | modes 1, 2 |
-| False discovery rate | 0.10 | Benjamini-Hochberg |
-| Partitioning: by direction (or none) / by detailed family | 1 | Masters, Romano-Wolf, Benjamini-Hochberg |
-| Permutation-test policy (a numbered menu, in the order of the policy file's `enabled` list) | the policy file's `default` (number 1) | modes 1, 2, without `--permutation-policy`, if `interactive_mode` is on |
-| Risk-free rate, % | 3 | always |
-| Risk premium, % | 5 | always |
+| Question | Default | Asked | Option |
+|----------|---------|-------|--------|
+| Pipeline mode: 1 full (permutation + bootstrap), 2 permutation only, 3 bootstrap only | 1 | always | `--pipeline full\|permutation-only\|bootstrap-only` |
+| Survivor file (from an earlier permutation run) | | bootstrap only | `--survivor-file FILE` |
+| Number of permutations | 10000 | modes 1, 2 | `--permutations N` |
+| p-value threshold | 0.05 | modes 1, 2 | `--p-value-threshold P` (0 < P < 1) |
+| Number of bootstrap samples | 15000 | modes 1, 3 | `--bootstrap-samples N` |
+| Bootstrapping: 1 bar level, 2 trade level | 2 | modes 1, 3 | `--bootstrap-type bar\|trade` |
+| Same-day exits: 1 no, 2 yes | no | always | `--same-day-exits yes\|no` |
+| Maximum holding period, long and short (bars; 0 = unlimited) | 8, 8 | always | `--max-hold-long N`, `--max-hold-short N`, or `--max-hold N` for both |
+| Validation method: 1 Masters, 2 Romano-Wolf, 3 Benjamini-Hochberg, 4 Unadjusted | 4 | modes 1, 2 | `--method masters\|romano-wolf\|benjamini-hochberg\|unadjusted` |
+| False discovery rate | 0.10 | Benjamini-Hochberg | `--false-discovery-rate Q` (alias `--fdr`; 0 < Q < 1) |
+| Partitioning: by direction (or none) / by detailed family | 1 | Masters, Romano-Wolf, Benjamini-Hochberg | `--partition-by-family yes\|no` (no: by direction for Masters and Romano-Wolf, none for Benjamini-Hochberg) |
+| Permutation-test policy (a numbered menu, in the order of the policy file's `enabled` list) | the policy file's `default` (number 1) | modes 1, 2, if `interactive_mode` is on | `--permutation-policy NAME\|default` |
+| Risk-free rate, % | 3 | modes 1, 3 | `--risk-free-rate PCT` |
+| Risk premium, % | 5 | modes 1, 3 | `--risk-premium PCT` |
 
-Then it prints a configuration summary and runs. Bootstrap-only mode always uses Unadjusted.
+The synthetic null model is never asked: `--null-model` (above), default N1.
+
+Then it prints a configuration summary and runs. The summary gives each setting's source in
+parentheses: the option (`--permutations`), `prompt`, or `prompt, default` (Enter). Bootstrap-only
+mode always uses Unadjusted. The risk-free rate and premium, used only by the bootstrap stage's
+meta-strategy, are not asked in permutation-only mode (until December 2026 they were).
 
 **Exit rules.** The validation exit rules are chosen here, in both modes; every test, filter and
 report trades the patterns with them. palvalidator's defaults (no same-day exits, 8 bars) are how
@@ -107,12 +114,17 @@ PalValidator QQQ_config.csv
 # Settings mode, after palsearch --setup
 PalValidator --settings ../QQQ_settings.json
 
-# Answers can be piped. Full pipeline, defaults, same-day exits yes, Unadjusted, default policy:
+# Options instead of answers. Full pipeline, same-day exits, Unadjusted, the default policy;
+# the questions not given (permutations, p-value, bootstrap, holding periods, risk) are asked:
+PalValidator --settings ../QQQ_settings.json --pipeline full --same-day-exits yes \
+    --method unadjusted --permutation-policy default
+
+# Answers can still be piped. Full pipeline, defaults, same-day exits yes, Unadjusted, default policy:
 printf '1\n\n\n\n\n2\n\n\n4\n\n\n\n' | PalValidator --settings ../QQQ_settings.json
 ```
 
 Count the lines of a piped run against the question table above: the questions depend on the
-answers.
+answers and on the options given.
 
 **Prices.** The data file is read with its prices exactly as given, never rounded, as palsetup and
 palsearch read it (DESIGN.md §5.11); only order prices (targets, stops) are rounded to the
@@ -156,7 +168,7 @@ Sharpe ratio, and so on (`libs/statistics`, `mkc_timeseries` namespace). All are
 ```
 
 Only `enabled`, `default` and `policy_settings` are used. With `interactive_mode` off, the default
-is used without a prompt. palvalidator finds the file in this order: `--permutation-policies`, the
+is used without a prompt. palvalidator finds the file in this order: `--permutation-policy-file`, the
 environment variable `PALVALIDATOR_PERMUTATION_POLICIES`, `./permutation_test_policies.json`, the
 installed copy in `<prefix>/share/palvalidator`, the copy next to the executable; built-in defaults
 if none is found. The old name `policies.json` is no longer read. A named but missing file, or one that does not load, is an error.
