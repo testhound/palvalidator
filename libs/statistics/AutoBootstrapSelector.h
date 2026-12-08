@@ -1863,6 +1863,24 @@ namespace palvalidator
       }
 
       /**
+       * @brief Applies the m-out-of-n excessive-bias haircut to a lower bound.
+       *
+       * select() applies it to the winner's lower bound when m-out-of-n wins with
+       * excessive_bias set; StrategyAutoBootstrap applies it again to the one-sided
+       * bound it reports for such a winner.
+       *
+       * @param lower      The lower bound to adjust.
+       * @param excessBias The candidate's excess bias: max(0, bias fraction − threshold).
+       * @return lower − |lower| · min(excessBias · kMOutOfNHaircutScale, kMOutOfNMaxHaircutFraction).
+       */
+      static double mOutOfNHaircutLowerBound(double lower, double excessBias)
+      {
+        const double raw     = excessBias * AutoBootstrapConfiguration::kMOutOfNHaircutScale;
+        const double haircut = std::min(raw, AutoBootstrapConfiguration::kMOutOfNMaxHaircutFraction);
+        return lower - std::abs(lower) * haircut;
+      }
+
+      /**
         * @brief Executes the selection tournament to find the best bootstrap method.
         *
         * REFACTORED VERSION: This method now orchestrates the selection process
@@ -1962,13 +1980,9 @@ namespace palvalidator
         if (pre_haircut_winner.getMethod() == MethodId::MOutOfN &&
             pre_haircut_winner.getExcessiveBias())
         {
-          const double lo      = num::to_double(pre_haircut_winner.getLower());
-          const double raw     = pre_haircut_winner.getExcessBias()
-                               * AutoBootstrapConfiguration::kMOutOfNHaircutScale;
-          const double haircut = std::min(raw,
-                               AutoBootstrapConfiguration::kMOutOfNMaxHaircutFraction);
-
-          const double lo_adjusted = lo - std::abs(lo) * haircut;
+          const double lo          = num::to_double(pre_haircut_winner.getLower());
+          const double lo_adjusted =
+            mOutOfNHaircutLowerBound(lo, pre_haircut_winner.getExcessBias());
           const Decimal lo_adjusted_d(lo_adjusted);
 
           // ---------------------------------------------------------------

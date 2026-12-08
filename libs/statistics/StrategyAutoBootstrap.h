@@ -882,9 +882,6 @@ namespace palvalidator
 	      }
 	  }
 
-	std::vector<Candidate> candidates;
-	candidates.reserve(6);
-
 	if (returns.size() < 2)
 	  {
 	    throw std::invalid_argument(
@@ -898,29 +895,6 @@ namespace palvalidator
 	// owner, the pool remains live for the entire run().
 	m_factory.setSharedExecutor(m_exec);
 
-	const std::size_t blockSize         = m_bootstrapConfiguration.getBlockSize();
-	const double      cl                = m_bootstrapConfiguration.getConfidenceLevel();
-	const std::size_t B_single          = m_bootstrapConfiguration.getNumBootStrapReplications();
-	const std::uint64_t stageTag        = m_bootstrapConfiguration.getStageTag();
-	const std::uint64_t fold            = m_bootstrapConfiguration.getFold();
-	const std::size_t B_outer_percentileT =
-	  m_bootstrapConfiguration.getPercentileTNumOuterReplications();
-
-	// B_inner = B_outer / kPercentileTInnerRatio.
-	// The PercentileTBootstrap engine's adaptive early stopping means actual
-	// inner work is typically ~180 iterations per outer replicate regardless
-	// of this budget; the ratio governs the maximum spend when stopping takes
-	// longer (high-skew or borderline-stable SE*).
-	// No upper cap is applied in getPercentileTNumInnerReplications — see its
-	// doc comment for the full rationale.
-	constexpr double kPercentileTInnerRatio = 10.0;
-	const std::size_t B_inner_percentileT =
-	  m_bootstrapConfiguration.getPercentileTNumInnerReplications(kPercentileTInnerRatio);
-
-	// Shared resampler for percentile-like / Percentile-t engines.
-	// Bar-level resamplers are constructed with a block size; IIDResampler
-	// (used at trade level) is a zero-argument struct.
-	Resampler resampler = makeResampler(blockSize);
 
 	        typename Selector::ScoringWeights weights;
 
@@ -953,310 +927,12 @@ namespace palvalidator
 		  << ")\n";
 	  }
 
-	// 1) Normal bootstrap
-	if (m_algorithmsConfiguration.enableNormal())
-	  {
-	    try
-	      {
-		auto [engine, crn] =
-		  m_factory.template makeNormal<Decimal, Sampler, Resampler, Executor, SampleType>(
-										       B_single,
-										       cl,
-										       resampler,
-										       m_strategy,
-										       stageTag,
-										       static_cast<uint64_t>(blockSize),
-										       fold,
-										       m_interval_type);
-
-		// USE CONFIGURED SAMPLER INSTANCE
-		auto res = engine.run(returns, m_sampler_instance, crn); 
-		candidates.push_back(
-				     Selector::template summarizePercentileLike(
-										MethodId::Normal, engine, res));
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] NormalBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	  }
-
-	// 2) Basic bootstrap
-	if (m_algorithmsConfiguration.enableBasic())
-	  {
-	    try
-	      {
-		auto [engine, crn] =
-		  m_factory.template makeBasic<Decimal, Sampler, Resampler, Executor, SampleType>(
-										      B_single,
-										      cl,
-										      resampler,
-										      m_strategy,
-										      stageTag,
-										      static_cast<uint64_t>(blockSize),
-										      fold,
-										      m_interval_type);
-
-		// USE CONFIGURED SAMPLER INSTANCE
-		auto res = engine.run(returns, m_sampler_instance, crn);
-		candidates.push_back(
-				     Selector::template summarizePercentileLike(
-										MethodId::Basic, engine, res));
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] BasicBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	  }
-
-	// 3) Percentile bootstrap
-	if (m_algorithmsConfiguration.enablePercentile())
-	  {
-	    try
-	      {
-		auto [engine, crn] =
-		  m_factory.template makePercentile<Decimal, Sampler, Resampler, Executor, SampleType>(
-											   B_single,
-											   cl,
-											   resampler,
-											   m_strategy,
-											   stageTag,
-											   static_cast<uint64_t>(blockSize),
-											   fold,
-											   m_interval_type);
-
-		// USE CONFIGURED SAMPLER INSTANCE
-		auto res = engine.run(returns, m_sampler_instance, crn);
-		candidates.push_back(
-				     Selector::template summarizePercentileLike(
-										MethodId::Percentile, engine, res));
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] PercentileBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	  }
-
-	// 4) M-out-of-N Percentile bootstrap
-	if (m_algorithmsConfiguration.enableMOutOfN())
-	  {
-	    try
-	      {
-		// Extract rescaling flag from configuration
-		const bool rescaleMOutOfN = m_bootstrapConfiguration.getRescaleMOutOfN();
-
-		// if constexpr is required here rather than a runtime if.
-		//
-		// Both branches are instantiated by the compiler regardless of which
-		// is executed at runtime.  The bar-level branch constructs an engine
-		// with SampleType=Decimal and calls engine.run(returns,...) where
-		// returns is vector<SampleType>.  When SampleType=Trade<Decimal> those
-		// types don't match — a compile error — even though the branch is
-		// never reached at runtime.  if constexpr discards the non-matching
-		// branch entirely so only the active branch is instantiated.
-		//
-		// The isTradeLevelBootstrappingEnabled() flag is structurally redundant
-		// with the compile-time SampleType check; it is preserved in
-		// BootstrapConfiguration for documentation and external inspection but
-		// cannot drive the MOutOfN dispatch here.
-		if constexpr (std::is_same_v<SampleType, Decimal>)
-		  {
-		    // Bar-level path: use adaptive ratio policy (TailVolatilityAdaptivePolicy).
-		    // makeAdaptiveMOutOfN intentionally does not expose SampleType — adaptive
-		    // mode is bar-level only (enforced by static_assert in the class).
-		    auto [engine, crn] =
-		      m_factory.template makeAdaptiveMOutOfN<Decimal, Sampler, Resampler, Executor>(
-								    B_single,
-								    cl,
-								    resampler,
-								    m_strategy,
-								    stageTag,
-								    static_cast<uint64_t>(blockSize),
-								    fold,
-								    rescaleMOutOfN,
-								    m_interval_type);
-
-		    auto res = engine.run(returns, m_sampler_instance, crn);
-		    candidates.push_back(
-		      Selector::template summarizePercentileLike(MethodId::MOutOfN, engine, res));
-		  }
-		else
-		  {
-		    // Trade-level path: adaptive ratio computation requires ~8+ scalar
-		    // observations for reliable Hill/skewness estimates and is blocked
-		    // by a static_assert inside MOutOfNPercentileBootstrap. Use a fixed
-		    // subsample ratio instead. 0.75 is a conservative default for the
-		    // small trade populations typical in backtesting.
-		    constexpr double TRADE_LEVEL_MOUTOFN_RATIO = 0.75;
-
-		    const std::size_t n_trades = returns.size();
-
-		    // BUG-2 FIX: Require at least 8 trades so the subsample is a
-		    // genuine subsample.  At n=6 or n=7 the n^(2/3)/n floor reaches
-		    // or exceeds 0.75, which combined with the min_m6_floor drives
-		    // trade_ratio to 1.0 — the engine then clamps m_sub to n-1,
-		    // yielding near-full resampling with no variance-reduction benefit.
-		    // Skipping at n < 8 is consistent with the guard's intent: prevent
-		    // degenerate subsamples that provide no subsampling benefit.
-		    if (n_trades < 8)
-		      {
-			if (os)
-			  (*os) << "   [AutoCI] MOutOfNPercentileBootstrap skipped: "
-				   "fewer than 8 trades (n=" << n_trades << ")\n";
-		      }
-		    else
-		      {
-			const double n23_floor    = std::pow(static_cast<double>(n_trades), 2.0/3.0)
-			                  / static_cast<double>(n_trades);
-			const double min_m6_floor = 6.0 / static_cast<double>(n_trades);
-
-			// Defensive floors ensure at least 6-obs subsamples at tiny N.
-			// Cap at 1.0: a ratio > 1.0 means oversampling, not subsampling.
-			// TRADE_LEVEL_MOUTOFN_RATIO (0.75) dominates at all N >= 9.
-			const double trade_ratio = std::min(1.0,
-			  std::max({TRADE_LEVEL_MOUTOFN_RATIO, n23_floor, min_m6_floor}));
-
-			auto [engine, crn] =
-			  m_factory.template makeMOutOfN<Decimal, Sampler, Resampler, Executor, SampleType>(
-							      B_single,
-							      cl,
-							      trade_ratio,
-							      resampler,
-							      m_strategy,
-							      stageTag,
-							      static_cast<uint64_t>(blockSize),
-							      fold,
-							      rescaleMOutOfN,
-							      m_interval_type);
-
-			auto res = engine.run(returns, m_sampler_instance, crn, 0, os);
-			candidates.push_back(
-			  Selector::template summarizePercentileLike(MethodId::MOutOfN, engine, res));
-		      }
-		  }
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] MOutOfNPercentileBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	  }
-
-	// 5) Percentile-T bootstrap (double bootstrap)
-	if (m_algorithmsConfiguration.enablePercentileT())
-	  {
-	    // Pre-run sample size gate.
-	    //
-	    // CandidateGateKeeper::isCommonCandidateValid() in AutoBootstrapScoring.h
-	    // unconditionally rejects any PercentileT candidate where
-	    //   n < AutoBootstrapConfiguration::kPercentileTMinSampleSize (= 20).
-	    //
-	    // Without this guard the full double bootstrap still runs:
-	    //   B_outer (25 000) x MIN_INNER (100) = 2.5 M statistic evaluations
-	    // per strategy, only for the result to be silently discarded.  When the
-	    // median sample size is 13 and the minimum is 9, this is wasted work for
-	    // the majority of strategies in the tournament.
-	    //
-	    // returns.size() is in SampleType units (bars at bar-level, trades at
-	    // trade-level), matching exactly what PercentileTBootstrap::run_impl
-	    // stores in Result::n and what the gate subsequently reads via getN().
-	    if (returns.size() < AutoBootstrapConfiguration::kPercentileTMinSampleSize)
-	      {
-		if (os)
-		  (*os) << "   [AutoCI] PercentileTBootstrap skipped: n="
-			<< returns.size()
-			<< " < kPercentileTMinSampleSize="
-			<< AutoBootstrapConfiguration::kPercentileTMinSampleSize
-			<< "\n";
-	      }
-	    else
-	      {
-	    try
-	      {
-		auto [engine, crn] =
-		  m_factory.template makePercentileT<Decimal, Sampler, Resampler, Executor, SampleType>(
-											    B_outer_percentileT,
-											    B_inner_percentileT,
-											    cl,
-											    resampler,
-											    m_strategy,
-											    stageTag,
-											    static_cast<uint64_t>(blockSize),
-											    fold,
-											    m_interval_type);
-
-		// USE CONFIGURED SAMPLER INSTANCE
-		auto res = engine.run(returns, m_sampler_instance, crn);
-		candidates.push_back(
-				     Selector::template summarizePercentileT(engine, res, os));
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] PercentileTBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	      } // end else (n >= kPercentileTMinSampleSize)
-	  }
-
-	// 6) BCa (Bias-Corrected and Accelerated)
-	if (m_algorithmsConfiguration.enableBCa())
-	  {
-	    try
-	      {
-		// Wrap the configured statistic instance in a typed std::function.
-		// When SampleType = Decimal this is identical to the original bar-level
-		// signature. When SampleType = Trade<Decimal> the lambda accepts a
-		// vector of trades, and the factory's overload resolution selects the
-		// trade-level makeBCa overload from the vector<Trade<Decimal>> first arg.
-		Sampler capturedStat = m_sampler_instance;
-		std::function<Decimal(const std::vector<SampleType>&)> statFn =
-		  [capturedStat](const std::vector<SampleType>& r) { return capturedStat(r); };
-
-		auto bcaEngine =
-		  m_factory.template makeBCa<Decimal, Resampler, Executor>(
-								    returns,
-								    B_single,
-								    cl,
-								    statFn,
-								    resampler,
-								    m_strategy,
-								    stageTag,
-								    static_cast<uint64_t>(blockSize),
-								    fold,
-								    m_interval_type);
-
-        // BCaBootstrap computes its statistics during construction; no run() needed.
-        // Pass through optional logging stream so summarizeBCa may emit debug output
-        // to the caller-provided stream when non-null.
-        candidates.push_back(Selector::template summarizeBCa(bcaEngine, weights, os));
-	      }
-	    catch (const std::exception& e)
-	      {
-		if (os)
-		  {
-		    (*os) << "   [AutoCI] BCaBootstrap failed: "
-			  << e.what() << "\n";
-		  }
-	      }
-	  }
+	// Score every candidate on its two-sided interval at the configured level: the
+	// tournament's length, centering and ordering measures are designed for two-sided
+	// intervals. A one-sided run then reports the winner's one-sided bound
+	// (withReportedBounds below).
+	std::vector<Candidate> candidates =
+	  buildCandidates(returns, IntervalType::TWO_SIDED, weights, std::nullopt, os);
 
 	if (candidates.empty())
 	  {
@@ -1266,6 +942,8 @@ namespace palvalidator
 
 	const StatisticSupport support = m_sampler_instance.support();
 	Result result = Selector::select(candidates, weights, support);
+	if (m_interval_type != IntervalType::TWO_SIDED)
+	  result = withReportedBounds(result, returns, weights);
 
 	if (os)
 	  {
@@ -1468,6 +1146,408 @@ namespace palvalidator
       }
       
     private:
+      /**
+       * @brief Runs the enabled bootstrap engines and summarizes each as a tournament candidate.
+       *
+       * @param returns      The sample (bars or trades).
+       * @param intervalType The interval every engine computes.
+       * @param weights      The scoring weights (BCa's stability penalty uses them).
+       * @param onlyMethod   If set, only this method is run (when enabled).
+       * @param os           Optional log stream; engine failures are logged to it.
+       * @return One candidate per engine that succeeded, in the fixed method order.
+       */
+      std::vector<Candidate> buildCandidates(const std::vector<SampleType>& returns,
+                                             IntervalType intervalType,
+                                             const typename Selector::ScoringWeights& weights,
+                                             const std::optional<MethodId>& onlyMethod,
+                                             std::ostream* os)
+      {
+	std::vector<Candidate> candidates;
+	candidates.reserve(6);
+
+	auto wanted = [&onlyMethod](MethodId m) { return !onlyMethod || *onlyMethod == m; };
+
+	const std::size_t blockSize         = m_bootstrapConfiguration.getBlockSize();
+	const double      cl                = m_bootstrapConfiguration.getConfidenceLevel();
+	const std::size_t B_single          = m_bootstrapConfiguration.getNumBootStrapReplications();
+	const std::uint64_t stageTag        = m_bootstrapConfiguration.getStageTag();
+	const std::uint64_t fold            = m_bootstrapConfiguration.getFold();
+	const std::size_t B_outer_percentileT =
+	  m_bootstrapConfiguration.getPercentileTNumOuterReplications();
+
+	// B_inner = B_outer / kPercentileTInnerRatio.
+	// The PercentileTBootstrap engine's adaptive early stopping means actual
+	// inner work is typically ~180 iterations per outer replicate regardless
+	// of this budget; the ratio governs the maximum spend when stopping takes
+	// longer (high-skew or borderline-stable SE*).
+	// No upper cap is applied in getPercentileTNumInnerReplications — see its
+	// doc comment for the full rationale.
+	constexpr double kPercentileTInnerRatio = 10.0;
+	const std::size_t B_inner_percentileT =
+	  m_bootstrapConfiguration.getPercentileTNumInnerReplications(kPercentileTInnerRatio);
+
+	// Shared resampler for percentile-like / Percentile-t engines.
+	// Bar-level resamplers are constructed with a block size; IIDResampler
+	// (used at trade level) is a zero-argument struct.
+	Resampler resampler = makeResampler(blockSize);
+
+	// 1) Normal bootstrap
+	if (m_algorithmsConfiguration.enableNormal() && wanted(MethodId::Normal))
+	  {
+	    try
+	      {
+		auto [engine, crn] =
+		  m_factory.template makeNormal<Decimal, Sampler, Resampler, Executor, SampleType>(
+										       B_single,
+										       cl,
+										       resampler,
+										       m_strategy,
+										       stageTag,
+										       static_cast<uint64_t>(blockSize),
+										       fold,
+										       intervalType);
+
+		// USE CONFIGURED SAMPLER INSTANCE
+		auto res = engine.run(returns, m_sampler_instance, crn); 
+		candidates.push_back(
+				     Selector::template summarizePercentileLike(
+										MethodId::Normal, engine, res));
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] NormalBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	  }
+
+	// 2) Basic bootstrap
+	if (m_algorithmsConfiguration.enableBasic() && wanted(MethodId::Basic))
+	  {
+	    try
+	      {
+		auto [engine, crn] =
+		  m_factory.template makeBasic<Decimal, Sampler, Resampler, Executor, SampleType>(
+										      B_single,
+										      cl,
+										      resampler,
+										      m_strategy,
+										      stageTag,
+										      static_cast<uint64_t>(blockSize),
+										      fold,
+										      intervalType);
+
+		// USE CONFIGURED SAMPLER INSTANCE
+		auto res = engine.run(returns, m_sampler_instance, crn);
+		candidates.push_back(
+				     Selector::template summarizePercentileLike(
+										MethodId::Basic, engine, res));
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] BasicBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	  }
+
+	// 3) Percentile bootstrap
+	if (m_algorithmsConfiguration.enablePercentile() && wanted(MethodId::Percentile))
+	  {
+	    try
+	      {
+		auto [engine, crn] =
+		  m_factory.template makePercentile<Decimal, Sampler, Resampler, Executor, SampleType>(
+											   B_single,
+											   cl,
+											   resampler,
+											   m_strategy,
+											   stageTag,
+											   static_cast<uint64_t>(blockSize),
+											   fold,
+											   intervalType);
+
+		// USE CONFIGURED SAMPLER INSTANCE
+		auto res = engine.run(returns, m_sampler_instance, crn);
+		candidates.push_back(
+				     Selector::template summarizePercentileLike(
+										MethodId::Percentile, engine, res));
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] PercentileBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	  }
+
+	// 4) M-out-of-N Percentile bootstrap
+	if (m_algorithmsConfiguration.enableMOutOfN() && wanted(MethodId::MOutOfN))
+	  {
+	    try
+	      {
+		// Extract rescaling flag from configuration
+		const bool rescaleMOutOfN = m_bootstrapConfiguration.getRescaleMOutOfN();
+
+		// if constexpr is required here rather than a runtime if.
+		//
+		// Both branches are instantiated by the compiler regardless of which
+		// is executed at runtime.  The bar-level branch constructs an engine
+		// with SampleType=Decimal and calls engine.run(returns,...) where
+		// returns is vector<SampleType>.  When SampleType=Trade<Decimal> those
+		// types don't match — a compile error — even though the branch is
+		// never reached at runtime.  if constexpr discards the non-matching
+		// branch entirely so only the active branch is instantiated.
+		//
+		// The isTradeLevelBootstrappingEnabled() flag is structurally redundant
+		// with the compile-time SampleType check; it is preserved in
+		// BootstrapConfiguration for documentation and external inspection but
+		// cannot drive the MOutOfN dispatch here.
+		if constexpr (std::is_same_v<SampleType, Decimal>)
+		  {
+		    // Bar-level path: use adaptive ratio policy (TailVolatilityAdaptivePolicy).
+		    // makeAdaptiveMOutOfN intentionally does not expose SampleType — adaptive
+		    // mode is bar-level only (enforced by static_assert in the class).
+		    auto [engine, crn] =
+		      m_factory.template makeAdaptiveMOutOfN<Decimal, Sampler, Resampler, Executor>(
+								    B_single,
+								    cl,
+								    resampler,
+								    m_strategy,
+								    stageTag,
+								    static_cast<uint64_t>(blockSize),
+								    fold,
+								    rescaleMOutOfN,
+								    intervalType);
+
+		    auto res = engine.run(returns, m_sampler_instance, crn);
+		    candidates.push_back(
+		      Selector::template summarizePercentileLike(MethodId::MOutOfN, engine, res));
+		  }
+		else
+		  {
+		    // Trade-level path: adaptive ratio computation requires ~8+ scalar
+		    // observations for reliable Hill/skewness estimates and is blocked
+		    // by a static_assert inside MOutOfNPercentileBootstrap. Use a fixed
+		    // subsample ratio instead. 0.75 is a conservative default for the
+		    // small trade populations typical in backtesting.
+		    constexpr double TRADE_LEVEL_MOUTOFN_RATIO = 0.75;
+
+		    const std::size_t n_trades = returns.size();
+
+		    // BUG-2 FIX: Require at least 8 trades so the subsample is a
+		    // genuine subsample.  At n=6 or n=7 the n^(2/3)/n floor reaches
+		    // or exceeds 0.75, which combined with the min_m6_floor drives
+		    // trade_ratio to 1.0 — the engine then clamps m_sub to n-1,
+		    // yielding near-full resampling with no variance-reduction benefit.
+		    // Skipping at n < 8 is consistent with the guard's intent: prevent
+		    // degenerate subsamples that provide no subsampling benefit.
+		    if (n_trades < 8)
+		      {
+			if (os)
+			  (*os) << "   [AutoCI] MOutOfNPercentileBootstrap skipped: "
+				   "fewer than 8 trades (n=" << n_trades << ")\n";
+		      }
+		    else
+		      {
+			const double n23_floor    = std::pow(static_cast<double>(n_trades), 2.0/3.0)
+			                  / static_cast<double>(n_trades);
+			const double min_m6_floor = 6.0 / static_cast<double>(n_trades);
+
+			// Defensive floors ensure at least 6-obs subsamples at tiny N.
+			// Cap at 1.0: a ratio > 1.0 means oversampling, not subsampling.
+			// TRADE_LEVEL_MOUTOFN_RATIO (0.75) dominates at all N >= 9.
+			const double trade_ratio = std::min(1.0,
+			  std::max({TRADE_LEVEL_MOUTOFN_RATIO, n23_floor, min_m6_floor}));
+
+			auto [engine, crn] =
+			  m_factory.template makeMOutOfN<Decimal, Sampler, Resampler, Executor, SampleType>(
+							      B_single,
+							      cl,
+							      trade_ratio,
+							      resampler,
+							      m_strategy,
+							      stageTag,
+							      static_cast<uint64_t>(blockSize),
+							      fold,
+							      rescaleMOutOfN,
+							      intervalType);
+
+			auto res = engine.run(returns, m_sampler_instance, crn, 0, os);
+			candidates.push_back(
+			  Selector::template summarizePercentileLike(MethodId::MOutOfN, engine, res));
+		      }
+		  }
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] MOutOfNPercentileBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	  }
+
+	// 5) Percentile-T bootstrap (double bootstrap)
+	if (m_algorithmsConfiguration.enablePercentileT() && wanted(MethodId::PercentileT))
+	  {
+	    // Pre-run sample size gate.
+	    //
+	    // CandidateGateKeeper::isCommonCandidateValid() in AutoBootstrapScoring.h
+	    // unconditionally rejects any PercentileT candidate where
+	    //   n < AutoBootstrapConfiguration::kPercentileTMinSampleSize (= 20).
+	    //
+	    // Without this guard the full double bootstrap still runs:
+	    //   B_outer (25 000) x MIN_INNER (100) = 2.5 M statistic evaluations
+	    // per strategy, only for the result to be silently discarded.  When the
+	    // median sample size is 13 and the minimum is 9, this is wasted work for
+	    // the majority of strategies in the tournament.
+	    //
+	    // returns.size() is in SampleType units (bars at bar-level, trades at
+	    // trade-level), matching exactly what PercentileTBootstrap::run_impl
+	    // stores in Result::n and what the gate subsequently reads via getN().
+	    if (returns.size() < AutoBootstrapConfiguration::kPercentileTMinSampleSize)
+	      {
+		if (os)
+		  (*os) << "   [AutoCI] PercentileTBootstrap skipped: n="
+			<< returns.size()
+			<< " < kPercentileTMinSampleSize="
+			<< AutoBootstrapConfiguration::kPercentileTMinSampleSize
+			<< "\n";
+	      }
+	    else
+	      {
+	    try
+	      {
+		auto [engine, crn] =
+		  m_factory.template makePercentileT<Decimal, Sampler, Resampler, Executor, SampleType>(
+											    B_outer_percentileT,
+											    B_inner_percentileT,
+											    cl,
+											    resampler,
+											    m_strategy,
+											    stageTag,
+											    static_cast<uint64_t>(blockSize),
+											    fold,
+											    intervalType);
+
+		// USE CONFIGURED SAMPLER INSTANCE
+		auto res = engine.run(returns, m_sampler_instance, crn);
+		candidates.push_back(
+				     Selector::template summarizePercentileT(engine, res, os));
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] PercentileTBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	      } // end else (n >= kPercentileTMinSampleSize)
+	  }
+
+	// 6) BCa (Bias-Corrected and Accelerated)
+	if (m_algorithmsConfiguration.enableBCa() && wanted(MethodId::BCa))
+	  {
+	    try
+	      {
+		// Wrap the configured statistic instance in a typed std::function.
+		// When SampleType = Decimal this is identical to the original bar-level
+		// signature. When SampleType = Trade<Decimal> the lambda accepts a
+		// vector of trades, and the factory's overload resolution selects the
+		// trade-level makeBCa overload from the vector<Trade<Decimal>> first arg.
+		Sampler capturedStat = m_sampler_instance;
+		std::function<Decimal(const std::vector<SampleType>&)> statFn =
+		  [capturedStat](const std::vector<SampleType>& r) { return capturedStat(r); };
+
+		auto bcaEngine =
+		  m_factory.template makeBCa<Decimal, Resampler, Executor>(
+								    returns,
+								    B_single,
+								    cl,
+								    statFn,
+								    resampler,
+								    m_strategy,
+								    stageTag,
+								    static_cast<uint64_t>(blockSize),
+								    fold,
+								    intervalType);
+
+        // BCaBootstrap computes its statistics during construction; no run() needed.
+        // Pass through optional logging stream so summarizeBCa may emit debug output
+        // to the caller-provided stream when non-null.
+        candidates.push_back(Selector::template summarizeBCa(bcaEngine, weights, os));
+	      }
+	    catch (const std::exception& e)
+	      {
+		if (os)
+		  {
+		    (*os) << "   [AutoCI] BCaBootstrap failed: "
+			  << e.what() << "\n";
+		  }
+	      }
+	  }
+
+	return candidates;
+      }
+
+      /**
+       * @brief Replaces the winner's bounds with the one-sided bounds this run was asked for.
+       *
+       * The tournament scores candidates on their two-sided intervals, which is what its
+       * length, centering and ordering measures are designed for. The winning method is then
+       * run again for the configured one-sided interval. Every engine's random streams are
+       * keyed by strategy, stage, method, block length and fold, not by interval type, so the
+       * second run uses the same replicates. When m-out-of-n wins with excessive bias, the
+       * reported lower bound gets the same haircut select() gave the two-sided one.
+       * The other candidates keep the two-sided bounds they were scored on.
+       *
+       * @param scored  The tournament result on two-sided intervals.
+       * @param returns The sample.
+       * @param weights The scoring weights.
+       * @return The result with the chosen candidate's bounds replaced.
+       * @throws std::runtime_error if the winning method fails when run again.
+       */
+      Result withReportedBounds(const Result& scored,
+                                const std::vector<SampleType>& returns,
+                                const typename Selector::ScoringWeights& weights)
+      {
+        const MethodId method = scored.getChosenMethod();
+        const std::vector<Candidate> reported =
+          buildCandidates(returns, m_interval_type, weights, method, nullptr);
+        if (reported.empty())
+          {
+            throw std::runtime_error(
+              std::string("StrategyAutoBootstrap::run: the selected method (")
+              + Result::methodIdToString(method)
+              + ") failed when run again for the one-sided interval.");
+          }
+
+        const Candidate& chosen = scored.getChosenCandidate();
+        Decimal lower = reported.front().getLower();
+        if (method == MethodId::MOutOfN && chosen.getExcessiveBias())
+          {
+            lower = Decimal(Selector::mOutOfNHaircutLowerBound(num::to_double(lower),
+                                                               chosen.getExcessBias()));
+          }
+        const Candidate reportedChosen = chosen.withBounds(lower, reported.front().getUpper());
+
+        std::vector<Candidate> all;
+        all.reserve(scored.getCandidates().size());
+        for (const Candidate& c : scored.getCandidates())
+          all.push_back(c.getCandidateId() == chosen.getCandidateId() ? reportedChosen : c);
+
+        return Result(method, reportedChosen, std::move(all), scored.getDiagnostics());
+      }
+
       // -----------------------------------------------------------------------
       // Resampler construction helper.
       //
