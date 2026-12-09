@@ -245,9 +245,18 @@ namespace palvalidator::filtering::stages
     // kPFBootstrapPriorStrength
     //
     // Prior strength used by the profit-factor statistic functor at both the
-    // bar-level and trade-level paths.  A value of 0.01 provides a weak
-    // regularising prior appropriate for small-sample trade data; both paths
-    // share this constant so they remain consistent.
+    // bar-level and trade-level paths (shared so they remain consistent).
+    //
+    // What it does: the denominator is L + 0.01 * fade * W (W, L = sums of
+    // positive and |negative| log bars; fade = k0 / (k0 + losing bars) <= 1).
+    //  - It caps PF at 1 / 0.01 = 100 (log PF = 4.6), reached when a sample has
+    //    no losing bars, so such samples give a finite value.
+    //  - Otherwise it lowers PF by the factor 1 / (1 + 0.01 * fade * PF): about 1%
+    //    near PF = 1, 2.4% at PF = 2.5;
+    //    PF > 1 needs W - L > 0.01 * fade * W rather than W > L.
+    //  - It does not bound PF from below: a sample with no winning bars gives
+    //    PF = 1e-6 / L (the numerator floor).
+    // It is a cap on all-win samples, not a shrinkage of small samples toward 1.
     // -----------------------------------------------------------------------
     constexpr double kPFBootstrapPriorStrength = 0.01;
 
@@ -1217,6 +1226,13 @@ namespace palvalidator::filtering::stages
   // for each Trade object via makeLogGrowthSeriesForTrades(), then bootstraps
   // using the same PFSampler type as the bar-level path.
   //
+  // Trades are the resampling unit, but the statistic is a profit factor over
+  // bars: PFSampler flattens each resample into its bars, so a losing bar
+  // inside a winning trade adds to the denominator, and the counts the
+  // denominator policy sees (N, loss_count) are bars, not trades. On a resample,
+  // log PF > 0 is (up to the prior) the same event as sum of log bars > 0, the
+  // event behind the GeoMean lower bound.
+  //
   // blockLength is accepted to match the dispatcher's call signature but is
   // unused (IID has no block structure).
   // ---------------------------------------------------------------------------
@@ -1275,7 +1291,7 @@ namespace palvalidator::filtering::stages
     try
       {
         // run() receives logTrades; PFSampler::operator()(vector<Trade>) flattens
-        // them and computes log(PF) directly.
+        // them into bars and computes log(PF) over those bars.
         AutoCI result = autoPF.run(logTrades, &os, "PF", mBcaAggregator);
         return populateAndLogPFResult(result, out, ctx, "trade-level PF", os);
       }
