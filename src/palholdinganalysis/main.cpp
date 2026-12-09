@@ -340,11 +340,20 @@ int main(int argc, char** argv)
     // ----------------------------------------------------------------
 
     std::cout << "\n=== OOS validation ===\n";
+    // The OOS returns are net of palvalidator's default trade cost model,
+    // estimated in-sample (DESIGN.md 9.7).
+    const auto costModel = std::make_shared<mkc_timeseries::TickAtrCostModel<Decimal>>(
+        mkc_timeseries::TickAtrCostModel<Decimal>::fromInSample(
+            *config->getSecurity()->getTimeSeries(),
+            config->getInsampleDateRange(),
+            config->getSecurity()->getTick()));
+    std::cout << "Trade costs: " << costModel->describe() << "\n";
     ValidationRequest validationRequest(
         config,
         opts.getBaselineHoldingPeriod(),
         longResult.getRecommendedHoldingPeriod(),
-        shortResult.getRecommendedHoldingPeriod());
+        shortResult.getRecommendedHoldingPeriod(),
+        costModel);
     ValidationOrchestrator orchestrator(validationRequest, std::cout);
     ValidationResult validationResult = orchestrator.run();
 
