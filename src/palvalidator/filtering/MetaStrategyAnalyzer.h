@@ -14,7 +14,6 @@
 #include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include "filtering/FilteringTypes.h"
 #include "filtering/MetaTradingHurdleCalculator.h"
-#include "filtering/CostStressUtils.h"
 #include "utils/ValidationTypes.h"
 #include "filtering/BootstrapSeeding.h"
 #include "filtering/ConfigSeeds.h"
@@ -24,16 +23,6 @@ namespace mkc_timeseries {
   template<typename Decimal> class BackTester;
   template<typename Decimal> class ClosedPositionHistory;
   template<typename Decimal> class Trade;
-}
-
-// Forward declaration for CostStressHurdlesT
-namespace palvalidator
-{
-  namespace filtering
-  {
-    template<typename Num>
-    struct CostStressHurdlesT;
-  }
 }
 
 namespace palvalidator
@@ -139,12 +128,14 @@ namespace palvalidator
        * @param riskParams Risk parameters including risk-free rate and premium
        * @param confidenceLevel Confidence level for BCa bootstrap analysis (e.g., 0.95)
        * @param numResamples Number of bootstrap resamples (e.g., 2000)
+       * @param costModel The trade cost model every meta-strategy return is net of (DESIGN.md 9.7)
        * @param masterSeed Every bootstrap's random stream comes from this seed, the meta-strategy's
        *                   patterns and the place in the analysis (DESIGN.md 8.9)
        */
       MetaStrategyAnalyzer(const RiskParameters& riskParams,
 			   const Num& confidenceLevel,
 			   unsigned int numResamples,
+			   std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel,
 			   bool performTradeLevelBootstrapping = false,
 			   std::uint64_t masterSeed = palvalidator::config::kDefaultCrnMasterSeed);
 
@@ -163,7 +154,6 @@ namespace palvalidator
        * @param timeFrame Time frame for analysis
        * @param outputStream Output stream for logging (typically a TeeStream)
        * @param validationMethod Validation method for reporting purposes
-       * @param oosSpreadStats Optional OOS spread statistics for cost calibration
        * @param inSampleDates In-sample date range (for reference and regime mix baseline)
        * @param sameDayExits Whether same-day stop/limit exits are enabled
        * @param metaStrategyOptions Strategy options carrying the user's max-holding-period
@@ -183,7 +173,6 @@ namespace palvalidator
           TimeFrame::Duration timeFrame,
           std::ostream& outputStream,
           ValidationMethod validationMethod,
-          std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
           bool sameDayExits = false,
           const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
@@ -222,21 +211,6 @@ namespace palvalidator
       }
 
     private:
-      /**
-     * @brief Auto-adjusts the slippage floor based on strategy characteristics.
-     * Targets and the threshold are in percent (MicroTargetSlippage.h).
-     * If the strategy targets very small moves (Profit Target < 0.75%), it is likely 
-     * trading a Low Volatility instrument (Currency, Bonds). In this case, the 
-     * default "Stress Test" slippage floor of 10 bps (0.10%) is artificially high.
-     * * This method detects that condition and relaxes the floor to allow the 
-     * actual OOS spread statistics to drive the cost hurdle.
-     */
-    std::optional<Num> determineEffectiveSlippageFloor(
-        const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
-        const std::optional<Num>& currentConfiguredSlippage,
-        const std::optional<palvalidator::filtering::OOSSpreadStats>& oosSpreadStats,
-        std::ostream& outputStream) const;
-
       void performBlockLengthSensitivity(const std::vector<Num>& metaReturns,
 					 std::size_t calculatedL,
 					 double annualizationFactor,
@@ -256,7 +230,6 @@ namespace palvalidator
        * @param timeFrame Time frame for analysis
        * @param outputStream Output stream for logging
        * @param validationMethod Validation method for reporting purposes
-       * @param oosSpreadStats Optional OOS spread statistics
        * @param inSampleDates In-sample date range for regime mix baseline
        * @param sameDayExits Whether same-day stop/limit exits are enabled
        * @param metaStrategyOptions Strategy options carrying max-holding-period configuration;
@@ -270,7 +243,6 @@ namespace palvalidator
           TimeFrame::Duration timeFrame,
           std::ostream& outputStream,
           ValidationMethod validationMethod,
-          std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
           const DateRange& inSampleDates,
           bool sameDayExits = false,
           const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
@@ -346,7 +318,7 @@ namespace palvalidator
       {
       public:
         PyramidGateResults(bool regularPass, bool multiSplitPass, bool metaSelectionPass,
-                          const BootstrapResults& bootResults, const CostStressHurdlesT<Num>& hurdles,
+                          const BootstrapResults& bootResults, const meta::MetaCostHurdles& hurdles,
                           double keff, std::size_t lMeta, const Num& metaAnnTrades,
                           const RegimeMixResult& regimeMixResult)
           : mRegularBootstrapPass(regularPass),
@@ -370,7 +342,7 @@ namespace palvalidator
         
         // Key Data
         const BootstrapResults& getBootstrapResults() const { return mBootstrapResults; }
-        const CostStressHurdlesT<Num>& getHurdles() const { return mHurdles; }
+        const meta::MetaCostHurdles& getHurdles() const { return mHurdles; }
         const RegimeMixResult& getRegimeMixResult() const { return mRegimeMixResult; }
         double getKeff() const { return mKeff; }
         std::size_t getLMeta() const { return mLMeta; }
@@ -384,7 +356,7 @@ namespace palvalidator
         bool mAllGatesPassed;
 
         BootstrapResults mBootstrapResults;
-        CostStressHurdlesT<Num> mHurdles;
+        meta::MetaCostHurdles mHurdles;
         double mKeff;
         std::size_t mLMeta;
         Num mMetaAnnualizedTrades;
@@ -431,8 +403,7 @@ namespace palvalidator
 					 const mkc_timeseries::Security<Num> *baseSecurity,
 					 mkc_timeseries::TimeFrame::Duration  timeFrame,
 					 const mkc_timeseries::BackTester<Num>* bt,
-					 std::ostream                        &os,
-					 std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats) const;
+					 std::ostream                        &os) const;
       
 
       // Trade-Level Overload: Slice Bootstrapper
@@ -451,8 +422,7 @@ namespace palvalidator
 					 const mkc_timeseries::Security<Num>* baseSecurity,
 					 mkc_timeseries::TimeFrame::Duration timeFrame,
 					 const mkc_timeseries::BackTester<Num>* bt,
-					 std::ostream& os,
-					 std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats) const;
+					 std::ostream& os) const;
 
       // Helper methods for analyzeMetaStrategyUnified
       std::shared_ptr<PalMetaStrategy<Num>> createMetaStrategy(
@@ -543,7 +513,6 @@ namespace palvalidator
 			       std::shared_ptr<Security<Num>> baseSecurity,
 			       const DateRange& oosBacktestingDates,
 			       TimeFrame::Duration timeFrame,
-			       std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 			       std::ostream& outputStream,
 			       const DateRange& inSampleDates) const;
 
@@ -571,7 +540,6 @@ namespace palvalidator
 			       const DateRange& oosBacktestingDates,
 			       TimeFrame::Duration timeFrame,
 			       std::ostream& outputStream,
-			std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 			const DateRange& inSampleDates,
 			bool sameDayExits = false) const;
       
@@ -585,8 +553,7 @@ namespace palvalidator
          std::size_t Lmeta,
          double annualizationFactor,
          const mkc_timeseries::BackTester<Num>* bt,  // for annualized trades in hurdle
-         std::ostream& os,
-         std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats
+         std::ostream& os
          ) const;
 
       /**
@@ -675,16 +642,6 @@ namespace palvalidator
 						double annualizationFactor,
 						std::ostream& outputStream) const;
       
-      struct CostHurdleResults {
-          Num riskFreeHurdle;
-          Num costBasedRequiredReturn;
-          Num finalRequiredReturn;
-      };
-      
-      CostHurdleResults calculateCostHurdles(
-          const Num& annualizedTrades,
-          std::ostream& outputStream) const;
-      
     private:
       palvalidator::filtering::meta::MetaTradingHurdleCalculator mHurdleCalculator; ///< Calculator for trading hurdles
       Num mConfidenceLevel;                      ///< Confidence level for BCa bootstrap
@@ -702,7 +659,11 @@ namespace palvalidator
           .with_tags({palvalidator::seeding::kMetaStrategyDomain, mMetaIdentity, site});
       }
       Num mRequiredReturn;                       ///< Last calculated required return
-      std::optional<Num> mEffectiveSlippageFloor;
+      std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> mCostModel;  ///< The costs every meta-strategy return is net of
+
+      /// The base and stress hurdles of a meta-strategy backtest: its trades per year and the mean
+      /// round-trip cost of its trades under mCostModel (DESIGN.md 9.7).
+      meta::MetaCostHurdles costHurdles(const mkc_timeseries::BackTester<Num>& bt) const;
 
       // Fixed algorithmic budgets for drawdown BCa — intentionally decoupled from
       // mNumResamples because drawdown quantile CIs converge much faster than

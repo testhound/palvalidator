@@ -38,16 +38,6 @@ namespace palvalidator
     using RobustnessChecksConfig = palvalidator::analysis::RobustnessChecksConfig<Num>;
     using FragileEdgePolicy = palvalidator::analysis::FragileEdgePolicy;
 
-    template <typename NumT>
-    struct OOSSpreadStatsT
-    {
-      NumT mean;  // proportional, e.g. 0.008 = 0.8%
-      NumT qn;    // robust Qn scale in same units
-    };
-
-    // Project-wide alias for your Num
-    using OOSSpreadStats = OOSSpreadStatsT<Num>;
-
     /**
      * @brief Summary statistics for performance filtering results
      */
@@ -380,10 +370,7 @@ namespace palvalidator
      */
     struct HurdleAnalysisResult
     {
-      // Minimal hurdle result needed by pipeline stages.
-      // We avoid including CostStressUtils.h here to prevent circular includes;
-      // stages that need the full CostStressHurdles should call makeCostStressHurdles()
-      // and keep the full struct locally.
+      // Minimal hurdle result needed by pipeline stages (HurdleAnalysisStage, DESIGN.md 9.7).
       Num annualizedTrades;
       Num meanRoundTripCost;   ///< Mean round-trip cost of the strategy's trades under the cost model
       Num finalRequiredReturn;

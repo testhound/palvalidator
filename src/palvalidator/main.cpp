@@ -207,7 +207,7 @@ void filterMetaStrategy(
     std::ostream& os,
     unsigned int numResamples,
     ValidationMethod validationMethod,
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel,
     const DateRange& inSampleDates,
     bool performTradeLevelBootstrapping = false,
     bool sameDayExits = false,
@@ -221,15 +221,15 @@ void filterMetaStrategy(
     os << "META-STRATEGY ANALYSIS" << std::endl;
     os << std::string(80, '=') << std::endl;
  
-    // The MetaStrategyAnalyzer might need to be updated as well, but for now,
-    // we will pass a default-constructed RiskParameters object.
+    // The meta-strategy's returns are net of the run's cost model; its hurdles are the risk-free
+    // rate plus the premium, and that plus the costs once more (DESIGN.md 9.7).
     MetaStrategyAnalyzer analyzer(getRiskParameters(), confidenceLevel, numResamples,
+                                  costModel,
                                   performTradeLevelBootstrapping,
                                   palvalidator::config::kDefaultCrnMasterSeed);
     analyzer.analyzeMetaStrategy(survivingStrategies, baseSecurity,
                                  backtestingDates, theTimeFrame,
                                  os, validationMethod,
-                                 oosSpreadStats,
                                  inSampleDates,
                                  sameDayExits,
                                  metaStrategyOptions,
@@ -282,76 +282,6 @@ void writeDetailedRejectedPatternsFile(const std::string& securitySymbol,
 
 
 // ---- Core Logic ----
-
-// Helper function for bid/ask spread analysis
-template<typename Num>
-std::tuple<Num, Num> computeBidAskSpreadAnalysis(std::shared_ptr<ValidatorConfiguration<Num>> config,
-                                                 unsigned int numBootstrapSamples,
-                                                 std::ostream& logStream)
-{
-    logStream << "\n=== Bid/Ask Spread Analysis ===" << std::endl;
-    
-    try {
-        // Extract out-of-sample time series
-        auto timeSeries = config->getSecurity()->getTimeSeries();
-        auto oosTimeSeries = FilterTimeSeries(*timeSeries, config->getOosDateRange());
-        
-        logStream << "Out-of-sample period: " << config->getOosDateRange().getFirstDateTime()
-                  << " to " << config->getOosDateRange().getLastDateTime() << std::endl;
-        logStream << "Out-of-sample entries: " << oosTimeSeries.getNumEntries() << std::endl;
-        
-        // Check if we have sufficient data for spread calculation
-        if (oosTimeSeries.getNumEntries() < 2) {
-            logStream << "Warning: Insufficient data for bid/ask spread calculation (need at least 2 entries)" << std::endl;
-            return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
-        }
-        
-        // Calculate bid/ask spreads using Corwin-Schultz method
-
-	using CorwinSchultzCalc = mkc_timeseries::CorwinSchultzSpreadCalculator<Num>;
-	auto spreads = CorwinSchultzCalc::calculateProportionalSpreadsVector(oosTimeSeries,
-									     config->getSecurity()->getTick(),
-									     CorwinSchultzCalc::NegativePolicy::Epsilon);
-        
-        logStream << "Calculated " << spreads.size() << " bid/ask spread measurements" << std::endl;
-        
-        if (spreads.empty()) {
-            logStream << "Warning: No valid spread calculations could be performed" << std::endl;
-            return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
-        }
-        
-        // Calculate basic statistics
-        auto actualMean = mkc_timeseries::StatUtils<Num>::computeMean(spreads);
-	auto actualMedian = mkc_timeseries::MedianOfVec(spreads);
-	mkc_timeseries::RobustQn<Num> qnCalc;
-	const Num spreadQn = qnCalc.getRobustQn(spreads);
-        
-        logStream << "Raw spread statistics:" << std::endl;
-        logStream << "  Mean: " << actualMean << std::endl;
-	logStream << "  Median: " << actualMedian << std::endl;
-        logStream << "  Robust Qn: " << spreadQn << std::endl;
-        
-        
-        // Convert to percentage terms for easier interpretation (multiply by 100)
-        auto meanPercent = actualMean * DecimalConstants<Num>::DecimalOneHundred;
-	auto medianPercent = actualMedian * DecimalConstants<Num>::DecimalOneHundred;
-        auto spreadQnPercent = spreadQn * DecimalConstants<Num>::DecimalOneHundred;
-        
-        logStream << "Results in percentage terms:" << std::endl;
-        logStream << "  Mean: " << meanPercent << "%" << std::endl;
-	logStream << "  Median: " << medianPercent << "%" << std::endl;
-        logStream << "  Robust Qn: " << spreadQnPercent << "%" << std::endl;
-        logStream << "  (Current slippage estimate assumption: 0.10%)" << std::endl;
-        
-        logStream << "=== End Bid/Ask Spread Analysis ===" << std::endl;
-        
-        return std::make_tuple(actualMedian, spreadQn);
-        
-    } catch (const std::exception& e) {
-        logStream << "Error in bid/ask spread analysis: " << e.what() << std::endl;
-        return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
-    }
-}
 
 // The run's trade cost model (DESIGN.md 9.7), from the settings and the in-sample bars, written
 // to the bootstrap log.
@@ -442,13 +372,6 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
             << inSampleRange.getFirstDateTime() << " to " << inSampleRange.getLastDateTime() << ")" << std::endl;
     bootlog << "Exit rules: " << runOptions.describeExitRules() << std::endl;
  
-    // Perform bid/ask spread analysis on out-of-sample data
-    [[maybe_unused]] auto [spreadMedian, spreadQn] = computeBidAskSpreadAnalysis<Num>(config, numBootstrapSamples, bootlog);
- 
-    // Bundle as optional stats to pass down the pipeline
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats;
-    oosSpreadStats.emplace(palvalidator::filtering::OOSSpreadStats{ spreadMedian, spreadQn });
-
     // The trade cost model every bootstrap return is net of
     const auto costModel = makeTradeCostModel(config, bootlog);
  
@@ -484,7 +407,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 bootlog,
                                 numBootstrapSamples,
                                 validationMethod,
-                                oosSpreadStats,
+                                costModel,
                                 config->getInsampleDateRange(),
                                 tradeLevelBootstrapping,
                                 sameDayExits,

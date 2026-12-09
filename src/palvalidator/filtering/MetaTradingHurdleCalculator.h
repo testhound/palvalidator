@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ostream>
+
 #include "number.h"
 #include "filtering/FilteringTypes.h"
 
@@ -9,43 +11,130 @@ namespace palvalidator
   {
     namespace meta
     {
+      using Num = num::DefaultNumber;
 
       /**
-       * Legacy hurdle calculator kept specifically for Meta strategies.
-       * This preserves the higher bar: max(risk-free + premium, buffered cost).
+       * @brief The meta-strategy's two hurdles (DESIGN.md 9.7), with what they were built from.
        *
-       * API intentionally mirrors the pre-redesign TradingHurdleCalculator so that
-       * MetaStrategyAnalyzer.cpp does not need functional rewrites.
+       * The meta-strategy's returns are net of the trade cost model. Its annualized lower bound
+       * must exceed the base hurdle, the risk-free rate plus the premium, and the stress hurdle,
+       * that plus the annualized cost of its trades once more: twice the model's costs in all.
+       *
+       * @param baseHurdle The risk-free rate plus the premium.
+       * @param stressHurdle The base hurdle plus annualizedTrades × meanRoundTripCost.
+       * @param annualizedTrades The meta-strategy's trades per year.
+       * @param meanRoundTripCost The mean round-trip cost of its trades under the model.
+       */
+      class MetaCostHurdles
+      {
+      public:
+        /**
+         * @brief Holds the hurdles.
+         * @param baseHurdle The risk-free rate plus the premium.
+         * @param stressHurdle The base hurdle plus the annualized costs once more.
+         * @param annualizedTrades Trades per year.
+         * @param meanRoundTripCost The mean round-trip cost, a fraction.
+         */
+        MetaCostHurdles(const Num& baseHurdle, const Num& stressHurdle, const Num& annualizedTrades,
+                        const Num& meanRoundTripCost)
+          : mBaseHurdle(baseHurdle),
+            mStressHurdle(stressHurdle),
+            mAnnualizedTrades(annualizedTrades),
+            mMeanRoundTripCost(meanRoundTripCost)
+        {}
+
+        /**
+         * @brief The risk-free rate plus the premium.
+         * @return The base hurdle, annualized.
+         */
+        const Num& getBaseHurdle() const { return mBaseHurdle; }
+
+        /**
+         * @brief The base hurdle plus the annualized cost of the trades once more.
+         * @return The stress hurdle, annualized.
+         */
+        const Num& getStressHurdle() const { return mStressHurdle; }
+
+        /**
+         * @brief The trades per year the stress hurdle was built from.
+         * @return λ.
+         */
+        const Num& getAnnualizedTrades() const { return mAnnualizedTrades; }
+
+        /**
+         * @brief The mean round-trip cost the stress hurdle was built from.
+         * @return A fraction.
+         */
+        const Num& getMeanRoundTripCost() const { return mMeanRoundTripCost; }
+
+        /**
+         * @brief Whether a lower bound clears both hurdles.
+         * @param lbAnnualized The annualized lower bound, net of costs.
+         * @return lbAnnualized > base and > stress.
+         */
+        bool passes(const Num& lbAnnualized) const
+        {
+          return lbAnnualized > mBaseHurdle && lbAnnualized > mStressHurdle;
+        }
+
+        /**
+         * @brief Logs the hurdles, the lower bound and the decision.
+         * @param os The stream.
+         * @param lbAnnualized The annualized lower bound, net of costs.
+         * @param context A label: "Meta", "Slices".
+         */
+        void print(std::ostream& os, const Num& lbAnnualized, const char* context) const;
+
+      private:
+        Num mBaseHurdle;
+        Num mStressHurdle;
+        Num mAnnualizedTrades;
+        Num mMeanRoundTripCost;
+      };
+
+      /**
+       * @brief The meta-strategy's hurdles from the risk parameters and the trade costs
+       *        (DESIGN.md 9.7).
+       *
+       * @param riskParams The risk-free rate and the risk premium.
        */
       class MetaTradingHurdleCalculator
       {
       public:
-	using Num = num::DefaultNumber;
+        /**
+         * @brief Creates the calculator.
+         * @param riskParams The risk-free rate and the risk premium.
+         */
+        explicit MetaTradingHurdleCalculator(const RiskParameters& riskParams);
 
-	MetaTradingHurdleCalculator(const RiskParameters& riskParams,
-				    const Num& costBufferMultiplier = Num("1.5"),
-				    const Num& slippagePerSide = Num("0.001"));
+        /**
+         * @brief The risk-free rate plus the premium.
+         * @return The base hurdle (0.08 with the defaults).
+         */
+        Num calculateRiskFreeHurdle() const;
 
-	// Legacy API preserved for Meta usage:
-	Num calculateFinalRequiredReturnWithPerSideSlippage(const Num& annualizedTrades,
-							    const Num& perSideSlippage) const;
-	Num calculateRiskFreeHurdle() const;
-	Num calculateCostBasedRequiredReturn(const Num& annualizedTrades) const;
-	Num calculateFinalRequiredReturn(const Num& annualizedTrades) const;
+        /**
+         * @brief The base and stress hurdles for a meta-strategy.
+         * @param annualizedTrades Its trades per year.
+         * @param meanRoundTripCost The mean round-trip cost of its trades under the cost model.
+         * @return Base: risk-free + premium. Stress: that + annualizedTrades × meanRoundTripCost.
+         */
+        MetaCostHurdles calculateHurdles(const Num& annualizedTrades, const Num& meanRoundTripCost) const;
 
-	const Num& getRiskFreeRate() const { return mRiskParams.riskFreeRate; }
-	const Num& getRiskPremium()  const { return mRiskParams.riskPremium; }
-	const Num& getCostBufferMultiplier() const { return mCostBufferMultiplier; }
-	const Num& getSlippagePerSide() const { return mSlippagePerSide; }
+        /**
+         * @brief The risk-free rate.
+         * @return A fraction.
+         */
+        const Num& getRiskFreeRate() const { return mRiskParams.riskFreeRate; }
+
+        /**
+         * @brief The risk premium.
+         * @return A fraction.
+         */
+        const Num& getRiskPremium() const { return mRiskParams.riskPremium; }
 
       private:
-	Num calculateAnnualizedCostHurdle(const Num& annualizedTrades) const;
-
-      private:
-	RiskParameters mRiskParams;
-	Num mCostBufferMultiplier;
-	Num mSlippagePerSide;
-	Num mSlippagePerRoundTrip;
+        RiskParameters mRiskParams;
       };
     } // namespace meta
   } // namespace filtering

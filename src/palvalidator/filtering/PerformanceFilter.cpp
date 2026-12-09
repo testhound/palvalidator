@@ -13,7 +13,6 @@
 #include "RegimeMixStress.h"
 #include "filtering/RegimeMixStressRunner.h"
 #include "BarAlignedSeries.h"
-#include "CostStressUtils.h"
 #include "filtering/FilteringPipeline.h"
 #include "ParallelExecutors.h"
 #include "TradingBootstrapFactory.h"
@@ -26,7 +25,6 @@ namespace palvalidator
   namespace filtering
   {
 
-    using palvalidator::filtering::makeCostStressHurdles;
 
     constexpr std::size_t kRegimeVolWindow = 20;
     PerformanceFilter::PerformanceFilter(const Num& confidenceLevel,

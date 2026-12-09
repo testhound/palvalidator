@@ -2288,3 +2288,117 @@ Not used in this run (profile): nullModel
    would be a separate change.
 8. No `PALVALIDATOR_PROFILE` environment variable and no default profile, so a run without
    `--profile` is exactly today's.
+
+### 9.7 The trade cost model (decided)
+
+palvalidator's bootstrap stages judge strategies on returns net of trading costs. Until this
+change the costs were:
+
+- **Bootstrap returns:** 0.10% per side on entries, stops and time exits, profit targets exempt,
+  on the trade-level returns only; the bar-level returns (bar bootstrap, the advisory stages, the
+  meta-strategy's bar returns) carried none.
+- **Single-strategy hurdle (advisory):** trades per year × the median of a 20-bar Corwin–Schultz
+  spread over the out-of-sample bars, with negative estimates replaced by one tick.
+- **Meta-strategy gates:** max(risk-free + premium, 1.5 × trades per year × 2 × max(0.10%,
+  median / 2)), a second gate at median + 1·Qn, gross meta-strategy returns, and a 2 bps floor
+  (MicroTargetSlippage) for small profit targets.
+
+Three findings made these unusable (the scratch studies of the spread-estimator review):
+
+1. **Daily-bar spread estimators do not measure these markets' spreads.** On simulated prices
+   with a one-cent spread at $100 (one tick, 0.01%) and 1.2% daily volatility, the EDGE
+   estimator (Ardia, Guidotti and Kroencke 2024), now matching its reference implementation,
+   gives 2.9× the true spread over 4000 days, with ±2.4× between replications. Its 21-bar rolling
+   median gives 12×, and half its windows are negative. With 0.15% volatility it is within 15%.
+   With a 0.10% or wider spread it is accurate. Daily bars carry about a cent of spread
+   information against a dollar of price noise.
+2. **The old hurdle was a floor, not an estimate.** The 20-bar Corwin–Schultz series was
+   replaced by tick ÷ close on 83–100% of the bars in every market tested, so its median was one
+   tick (SPY 0.0080% in-sample; the 0.0053% seen in an earlier run is one cent at about $190).
+3. **The real costs of these ETFs are a tick, not tenths of a percent.** In-sample EDGE:
+
+   | Market | one tick ÷ price | EDGE, full in-sample | EDGE, 21-bar median |
+   |---|---|---|---|
+   | SPY | 0.0077% | 0.369% | 0.283% |
+   | QQQ | 0.0176% | 0.481% | 0.362% |
+   | IEF | 0.0099% | 0.102% | 0.124% |
+   | IEI | 0.0083% | 0.095% | 0.071% |
+   | TLT | 0.0090% | 0.170% | 0.245% |
+   | GOVT | 0.0400% | 0.197% | 0.109% |
+
+   SPY, QQQ and the Treasury ETFs trade at a one-cent quoted spread almost all day. The EDGE
+   values are 10–100× that: the noise of finding 1, not a cost.
+
+**The model.** Costs depend on how each side is filled, not on an estimate from bars:
+
+| Side | Order | Cost (fraction of fill price) | Why |
+|---|---|---|---|
+| Entry | market at the open | one tick ÷ entry price | crosses half the quoted spread, rounded up to a tick |
+| Time exit | market at the open | one tick ÷ exit price | the same |
+| Profit target | limit | none | filled at its price when the market trades through it |
+| Stop | stop | 5% of the in-sample average true range (as a fraction of the previous close) | slippage in a moving market; a stop gapped through fills at the open (TradingOrderManager), so the allowance covers only intrabar slippage |
+| Other (none recorded) | — | one tick ÷ exit price | as a market order |
+
+The average true range is the mean of max(high, previous close) − min(low, previous close),
+divided by the previous close, over the in-sample bars (SPY 2017–2026: 1.503%, so stops pay
+0.0752%; IEF: 0.516%, so 0.0258%). The tick is the security's. Everything is estimated in-sample,
+before the out-of-sample bars the bootstrap judges.
+
+A profit-target fill is not certain when the bar only touches the target. Among the accepted
+strategies' target exits filled at the target price, the bar went beyond it by less than one tick
+in 0.5% (SPY, 5 of 1038), 2.9% (IEF, 3 of 104) and 1.8% (IEF with same-day exits, 1 of 56). The
+model has no allowance for these.
+
+**One model everywhere it applies:**
+
+- The trade-level and bar-level bootstrap returns are net of it (BacktestingStage), and so the
+  advisory stages and the bar bootstrap use the same costs as the trade bootstrap.
+- **Single-strategy hurdle (advisory):** trades per year × the mean round-trip cost of the
+  strategy's own trades under the model. The bootstrap lower bound is already net of one round of
+  costs, so this asks it to cover them a second time: a cost-stress margin, logged and used by
+  the advisory stages only.
+- **Meta-strategy:** its trade and bar returns are net of the model. Its gates require the
+  annualized lower bound to exceed the risk-free rate plus the premium (3% + 5% = 8% by default),
+  and, as the stress gate, to exceed that plus trades per year × the mean round-trip cost
+  (twice the model's costs in all). The 1.5× buffer, the Qn stresses and MicroTargetSlippage are
+  gone.
+- **palholdinganalysis:** its out-of-sample paired return series (baseline and candidate holding
+  periods) are net of the same model, estimated from the same in-sample bars.
+- **EDGE is reported, not used:** the bootstrap log shows the in-sample EDGE estimate next to the
+  model, as a check on markets where it is reliable (spreads of 0.10% or more).
+
+The earlier model stays as an option: `costModel` `fixed` charges `costPerSidePercent` (default
+0.10) on every side, profit targets exempt, now on the bar-level returns too.
+
+**Where costs are not applied (unchanged):** the permutation tests, which rank a strategy against
+its own runs on permuted data on gross returns; palsearch; and palsetup's reports, which show the
+spread estimates.
+
+**Effect** (SPY 2017–2026 and IEF, bootstrap stage on the permutation survivors; accepted
+strategies, then their exits by type: target / stop / time):
+
+| Costs | SPY | IEF | IEF, same-day exits |
+|---|---|---|---|
+| 0.10% per side, targets exempt (before) | 71: 694 / 97 / 55 | 2: 18 / 3 / 3 | 1: 9 / 1 / 2 |
+| half the in-sample EDGE per side | 38: 385 / 43 / 27 | 7: 58 / 11 / 4 | 4: 33 / 5 / 4 |
+| one tick on every side | 124: 1141 / 198 / 99 | 12 | 7 |
+| none | 133 | 12: 111 / 27 / 7 | 8 |
+| **by exit type, stops 5% of ATR (this model)** | **111: 1038 / 175 / 93** | **11: 104 / 25 / 7** | **7: 56 / 10 / 6** |
+| by exit type, stops 10% of ATR | 95: 903 / 142 / 76 | 9: 74 / 14 / 6 | 6: 49 / 9 / 5 |
+
+All survivors' exits: SPY 3984 / 1613 / 449; IEF 440 / 202 / 24; IEF with same-day exits
+438 / 203 / 20. Stops are 27–31% of the survivors' exits but 13–18% of the accepted
+strategies' under this model: the stop allowance is what separates the by-exit-type rows.
+
+Meta-strategy gates, annualized geometric lower bound against the hurdles (pyramid levels 0 / 3).
+Before: gross returns, base = max(RF + premium, cost-based), second gate median + 1·Qn. After:
+net returns, base = RF + premium (8%), stress = base + trades per year × mean round trip.
+
+| Run | Before (tick/ATR survivors): LB vs base | After, tick/ATR: LB vs base / stress | After, fixed 0.10%: LB vs base / stress |
+|---|---|---|---|
+| SPY 2017–2026 | 36.7% vs 14.4% / 59.8% vs 24.5%: pass | 35.9% vs 8% / 8.70%; 58.4% vs 8% / 9.16%: pass | 24.2% vs 8% / 12.6%; 36.3% vs 8% / 15.7%: pass |
+| IEF | 3.7% / 4.9% vs 8%: fail | 3.4% / 4.5% vs 8% / 8.44–8.53%: fail | 0.83% vs 8% / 8.79%: fail |
+| IEF, same-day exits | 3.3% / 3.6% vs 8%: fail | 3.2% / 3.4% vs 8% / 8.25–8.27%: fail | 0.02% vs 8% / 8.44%: fail |
+
+Netting the costs lowers the lower bounds by 0.4–1.2 points (tick/ATR); the hurdle no longer
+scales with an assumed 0.10% side cost, so SPY's falls from 14–25% to 8.7–9.2%. No verdict changes.
