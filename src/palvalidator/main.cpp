@@ -682,7 +682,8 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
             params.permutations,
             runOptions.getSameDayExits(),
             runOptions.toStrategyOptions(),
-            params.nullModel);
+            params.nullModel,
+            params.permutationSeed);
         runValidationWorker(std::move(validation), config, params, ValidationMethod::Unadjusted, policyName,
                             numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
@@ -747,6 +748,10 @@ void usage()
     printf("                the other methods use) shuffles gaps and day shapes independently; N0\n");
     printf("                (N0_PairedDay) shuffles whole days; N2 (N2_BlockDays) shuffles blocks of days.\n");
     printf("                N0 and N2 are for robustness checks. Only with the Unadjusted method.\n");
+    printf("  --permutation-seed N      : The Unadjusted method's permutation master seed, decimal or 0x hex\n");
+    printf("                (default 0xbeefbeefc0ffee00, the bootstraps' master seed). Each strategy's\n");
+    printf("                permutations come from streams keyed on it and the pattern, so the results do\n");
+    printf("                not depend on the thread count or scheduling\n");
     printf("  --risk-free-rate PCT      : Full and bootstrap-only: risk-free rate in %% (default 3)\n");
     printf("  --risk-premium PCT        : Full and bootstrap-only: risk premium in %% (default 5)\n");
     printf("  --cost-model tick-atr|fixed : Full and bootstrap-only: the trade cost model the bootstrap\n");
@@ -1084,6 +1089,13 @@ int main(int argc, char **argv)
     if (permutationMode && validationMethod == ValidationMethod::Unadjusted && !settings.nullModel.isSet())
         settings.nullModel.set(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction, "default");
     params.nullModel = settings.nullModel.value.value_or(mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+
+    // The Unadjusted method's permutation seed (--permutation-seed; default the master seed the
+    // bootstraps use): its permutations do not depend on the thread count or scheduling (DESIGN.md 8.9).
+    if (permutationMode && validationMethod == ValidationMethod::Unadjusted && !settings.permutationSeed.isSet())
+        settings.permutationSeed.set(palvalidator::config::kDefaultCrnMasterSeed, "default");
+    if (permutationMode && validationMethod == ValidationMethod::Unadjusted)
+        params.permutationSeed = settings.permutationSeed.value;
 
     // Risk parameters, asked in the bootstrap modes only: only the meta-strategy uses them
     // (DESIGN.md 9.6, decision 6).

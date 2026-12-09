@@ -26,6 +26,9 @@
 #include <tuple>
 #include <type_traits>  // for std::is_same
 #include <utility>      // for std::declval
+#include <cstdint>
+#include <optional>
+#include <vector>
 #include "number.h"
 #include "DecimalConstants.h"
 #include "PalStrategy.h"
@@ -268,15 +271,24 @@ namespace mkc_timeseries
      * @param sameDayExits    Whether to enable same-day stop/limit evaluation on the entry bar.
      * @param strategyOptions Strategy-construction options applied to every PalStrategy
      *                        created during permutation testing (max holding period, etc.).
-     * @throw std::invalid_argument if numPermutations is zero (via base class constructor).
+     * @param permutationSeed The permutations' master seed (DESIGN.md 8.9), given to every
+     *                        strategy's MCPT so its p-value does not depend on the thread count or
+     *                        on scheduling; std::nullopt (the default) for unseeded permutations.
+     * @throw std::invalid_argument if numPermutations is zero (via base class constructor), or if
+     *        a seed is given and McptType takes none.
      */
     explicit PALMonteCarloValidation(unsigned long numPermutations,
                                      bool sameDayExits,
-                                     const StrategyOptions& strategyOptions)
+                                     const StrategyOptions& strategyOptions,
+                                     std::optional<std::uint64_t> permutationSeed = std::nullopt)
       : Base(numPermutations),
         mSameDayExits(sameDayExits),
-        mStrategyOptions(strategyOptions)
+        mStrategyOptions(strategyOptions),
+        mPermutationSeed(permutationSeed)
     {
+        if constexpr (!kMcptTakesSeed)
+          if (permutationSeed)
+            throw std::invalid_argument("PALMonteCarloValidation: this MCPT type takes no permutation seed");
         if constexpr (supports_observer_pattern) {
             mStatisticsCollector = std::make_unique<PermutationStatisticsCollector<Decimal>>();
         }
@@ -418,8 +430,10 @@ namespace mkc_timeseries
         vecPatterns.push_back(*it);
 
 
-      // Run MCPT for all strategies and add to policy
-      std::mutex strategyMutex;
+      // Run MCPT for all strategies; each result is kept at its pattern's position and given to
+      // the policy in that order afterwards, so strategies with equal p-values keep the pattern
+      // file's order whatever order the tasks finish in (DESIGN.md 8.9).
+      std::vector<std::optional<std::pair<ResultType, StrategyPtr>>> results(vecPatterns.size());
       std::atomic<size_t> completedCount{0};
       Executor executor;
       size_t total = vecPatterns.size();
@@ -446,7 +460,7 @@ namespace mkc_timeseries
           bt->addStrategy(strategy);
 
           // Create MCPT instance and conditionally attach observer for statistics collection
-          McptType mcpt(bt, this->mNumPermutations, pValueSignificanceLevel);
+          McptType mcpt = makeMcpt(bt, pValueSignificanceLevel);
           
           // Attach statistics collector to MCPT for observer pattern (only if supported)
           if constexpr (supports_observer_pattern) {
@@ -473,10 +487,13 @@ namespace mkc_timeseries
             }
           }
 
-          std::lock_guard<std::mutex> lock(strategyMutex);
-          this->mStrategySelectionPolicy.addStrategy(res, strategy);
+          results[idx].emplace(res, strategy);
         },
 	chunkHintOneStrategyPerTask);
+
+      for (auto& result : results)
+        if (result)
+          this->mStrategySelectionPolicy.addStrategy(result->first, result->second);
 
       // 4) Apply multiple testing correction (with family partitioning if requested)
       // All policies now support the partitionByFamily parameter
@@ -498,10 +515,25 @@ namespace mkc_timeseries
     }
 
   private:
+    static constexpr bool kMcptTakesSeed =
+      std::is_constructible_v<McptType, std::shared_ptr<BackTester<Decimal>>, uint32_t, const Decimal&,
+                              std::optional<std::uint64_t>>;
+
+    // One strategy's MCPT, seeded when this validation has a permutation seed.
+    McptType makeMcpt(std::shared_ptr<BackTester<Decimal>> bt, const Decimal& pValueSignificanceLevel) const
+    {
+      if constexpr (kMcptTakesSeed)
+        return McptType(bt, static_cast<uint32_t>(this->mNumPermutations), pValueSignificanceLevel,
+                        mPermutationSeed);
+      else
+        return McptType(bt, this->mNumPermutations, pValueSignificanceLevel);
+    }
+
     // Observer for collecting granular permutation statistics (only if MCPT supports observer pattern)
     std::unique_ptr<PermutationStatisticsCollector<Decimal>> mStatisticsCollector;
     bool mSameDayExits;
     StrategyOptions mStrategyOptions;
+    std::optional<std::uint64_t> mPermutationSeed;
 
     static std::shared_ptr<PalStrategy<Decimal>> makeStrategy(
       size_t                              idx,

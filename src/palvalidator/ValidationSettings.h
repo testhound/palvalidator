@@ -10,6 +10,7 @@
 //
 // The permutation-test policy question stays in main (PolicySelector); its option is parsed here.
 
+#include <cstdint>
 #include <istream>
 #include <optional>
 #include <ostream>
@@ -73,6 +74,8 @@ namespace palvalidator
     /// An enabled class name, or "default" (the policy file's default); resolved in main.
     Setting<std::string> permutationPolicy;
     Setting<mkc_timeseries::SyntheticNullModel> nullModel;
+    /// The Unadjusted method's permutation master seed (--permutation-seed; DESIGN.md 8.9).
+    Setting<std::uint64_t> permutationSeed;
     Setting<double> riskFreeRatePercent;
     Setting<double> riskPremiumPercent;
     Setting<CostModelKind> costModel;

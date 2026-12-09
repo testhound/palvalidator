@@ -28,6 +28,8 @@
 #include <mutex>
 #include <thread>
 #include <iostream>
+#include <optional>
+#include <cstdint>
 #include "number.h"
 #include "DecimalConstants.h"
 #include "BackTester.h"
@@ -41,6 +43,7 @@
 #include "SyntheticCache.h"
 #include "ParallelExecutors.h"
 #include "ParallelFor.h"
+#include "RngUtils.h"
 
 namespace mkc_timeseries
 {
@@ -320,6 +323,10 @@ namespace mkc_timeseries
   // DefaultPermuteMarketChangesPolicy
   // ============================================================================
 
+  /// The tag after the master seed in a seeded permutation stream's key ("PERMUTAT"); the
+  /// bootstrap streams use other tags (DESIGN.md 8.9).
+  inline constexpr std::uint64_t kPermutationDomain = 0x5045524d55544154ull;
+
   /**
    * @class DefaultPermuteMarketChangesPolicy
    * @brief Performs a hypothesis test via Monte-Carlo permutation testing of a trading strategy.
@@ -413,7 +420,25 @@ namespace mkc_timeseries
 
     using ReturnType = typename _PermutationTestResultPolicy::ReturnType;
 
+    /**
+     * @brief An unseeded policy: each worker thread's generator is seeded from run-time entropy,
+     *        so the draws depend on the thread and on the order strategies reach it.
+     */
     DefaultPermuteMarketChangesPolicy()
+    {}
+
+    /**
+     * @brief A seeded policy (DESIGN.md 8.9): permutation i of a strategy is drawn from the key
+     *        (master seed, kPermutationDomain, the strategy's deterministicHashCode(), i), so a
+     *        strategy sees the same permutations however many threads run and in any order.
+     *        For a PalStrategy the identity is its pattern's hash. Exact for daily data, whose
+     *        synthetic series are drawn afresh from the original factors on every permutation;
+     *        intraday series are shuffled in place and still depend on the thread's history.
+     *        With a pool Executor, early stopping may stop at a different permutation count.
+     * @param masterSeed The master seed; std::nullopt gives the unseeded policy.
+     */
+    explicit DefaultPermuteMarketChangesPolicy(std::optional<std::uint64_t> masterSeed)
+      : mMasterSeed(masterSeed)
     {}
 
     ~DefaultPermuteMarketChangesPolicy()
@@ -494,11 +519,18 @@ namespace mkc_timeseries
       // parameterised for ThresholdEarlyStoppingPolicy.
       EarlyStoppingPolicy earlyStop{};
 
+      // Seeded: each permutation's stream from (master seed, domain, strategy, permutation).
+      std::optional<rng_utils::CRNKey> permutationKey;
+      if (mMasterSeed)
+        permutationKey.emplace(*mMasterSeed,
+                               std::vector<std::uint64_t>{kPermutationDomain,
+                                                          static_cast<std::uint64_t>(aStrategy->deterministicHashCode())});
+
       // ---- Work lambda: TLS cache/portfolio/bt, one per worker thread ----
       auto work = [=,
                    &validPerms, &extremeCount, &failedPerms,
                    &shouldStopFlag, &earlyStop,
-                   &testStatCollector, &testStatMutex](uint32_t /*permIndex*/)
+                   &testStatCollector, &testStatMutex](uint32_t permIndex)
       {
         // Honour a stop signal set by a previous iteration on this thread.
         // With SingleThreadExecutor this is checked at the top of every
@@ -530,6 +562,8 @@ namespace mkc_timeseries
         try
         {
           // 1) Build synthetic series into the reusable per-thread Security.
+          if (permutationKey)
+            tls_rng.seed_u64(permutationKey->make_seed_for(permIndex));
           auto& synSec = tls_cache->shuffleAndRebuild(tls_rng);
 
           // 2) Swap that Security into the per-thread portfolio.
@@ -647,6 +681,9 @@ namespace mkc_timeseries
       return _PermutationTestResultPolicy::createReturnValue(
           pValue, summaryTestStat, baseLineTestStat);
     }
+
+  private:
+    std::optional<std::uint64_t> mMasterSeed;
   };
 
 } // namespace mkc_timeseries

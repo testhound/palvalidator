@@ -51,6 +51,9 @@ namespace palvalidator
       os << "Permutations: " << s.permutations.value.value_or(10000) << sourceSuffix(s.permutations) << "\n";
       os << "Synthetic Null Model: " << utils::describeNullModel(method, nullModel) << sourceSuffix(s.nullModel)
          << "\n";
+      if (method == ValidationMethod::Unadjusted && s.permutationSeed.isSet())
+        os << "Permutation Seed: " << config::seedText(*s.permutationSeed.value) << sourceSuffix(s.permutationSeed)
+           << "\n";
       os << "P-Value Threshold: " << Num(s.pValueThreshold.value.value_or(0.05)) << sourceSuffix(s.pValueThreshold)
          << "\n";
       if (method == ValidationMethod::BenjaminiHochberg)

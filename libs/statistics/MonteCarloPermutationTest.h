@@ -18,6 +18,9 @@
 
 #include <exception>
 #include <string>
+#include <cstdint>
+#include <optional>
+#include <type_traits>
 #include <boost/date_time.hpp>
 #include "number.h"
 #include "PalAst.h"
@@ -151,19 +154,29 @@ namespace mkc_timeseries
      * @param backtester            Backtester preloaded with exactly one strategy and one security.
      * @param numPermutations       Number of synthetic permutations to run. Must be >= 10.
      * @param pValueSignificalLevel Significance threshold for the p-value (default: SignificantPValue).
+     * @param masterSeed            The permutations' master seed (DESIGN.md 8.9), given to a
+     *                              computation policy constructible from it; std::nullopt (the
+     *                              default) for an unseeded policy.
      *
-     * @throws MonteCarloPermutationException If numPermutations is 0 or < 10, or if
-     *         the backtester does not contain exactly one strategy.
+     * @throws MonteCarloPermutationException If numPermutations is 0 or < 10, if the backtester
+     *         does not contain exactly one strategy, or if a seed is given and the computation
+     *         policy takes none.
      */
     MonteCarloPermuteMarketChanges (std::shared_ptr<BackTester<Decimal>> backtester,
                                     uint32_t numPermutations,
-				    const Decimal& pValueSignificalLevel = DecimalConstants<Decimal>::SignificantPValue)
+				    const Decimal& pValueSignificalLevel = DecimalConstants<Decimal>::SignificantPValue,
+                                    std::optional<std::uint64_t> masterSeed = std::nullopt)
       : MonteCarloPermutationTest<Decimal, ReturnType>(),
         mBackTester (backtester),
         mNumPermutations(numPermutations),
         mBaseLineTestStat(DecimalConstants<Decimal>::DecimalZero),
-	mPValueSignificalLevel(pValueSignificalLevel)
+	mPValueSignificalLevel(pValueSignificalLevel),
+        mMasterSeed(masterSeed)
     {
+      if constexpr (!std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>>)
+        if (masterSeed)
+          throw MonteCarloPermutationException("MonteCarloPermuteMarketChanges: the computation policy takes no seed");
+
       if (numPermutations == 0)
         throw MonteCarloPermutationException("MonteCarloPermuteMarketChanges: num of permuations must be greater than zero");
 
@@ -214,7 +227,7 @@ namespace mkc_timeseries
       //std::cout << "Baseline test stat. for original  strategy equals: " <<  mBaseLineTestStat << ", baseline # trades:" << this->getNumClosedTrades (mBackTester) <<  std::endl << std::endl;
 
       // Create instance of computation policy for observer support
-      _ComputationPolicy computationPolicy;
+      _ComputationPolicy computationPolicy = makeComputationPolicy();
       
       // Chain attached observers to the computation policy (pass-through Subject design)
       {
@@ -230,11 +243,21 @@ namespace mkc_timeseries
     }
 
   private:
+    // The computation policy, seeded when it takes a seed (the constructor rejects a seed it
+    // does not take).
+    _ComputationPolicy makeComputationPolicy() const
+    {
+      if constexpr (std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>>)
+        return _ComputationPolicy(mMasterSeed);
+      else
+        return _ComputationPolicy();
+    }
+
     std::shared_ptr<BackTester<Decimal>> mBackTester;
     uint32_t mNumPermutations;
     Decimal mBaseLineTestStat;
     Decimal  mPValueSignificalLevel;
-    
+    std::optional<std::uint64_t> mMasterSeed;
   };
 
 

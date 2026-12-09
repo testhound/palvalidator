@@ -5,6 +5,8 @@
 #include "ValidationInterface.h"
 #include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include "SyntheticNullModel.h"   // mkc_timeseries::SyntheticNullModel
+#include <cstdint>
+#include <optional>
 #include <memory>
 #include <functional>
 #include <stdexcept>
@@ -91,6 +93,11 @@ public:
      *                         created during permutation testing. Defaults to
      *                         mkc_timeseries::defaultStrategyOptions, which preserves the
      *                         legacy symmetric 8-bar holding period configuration.
+     * @param nullModel        The synthetic null model (how the permuted series are shuffled).
+     * @param permutationSeed  The permutations' master seed (DESIGN.md 8.9; --permutation-seed):
+     *                         every strategy's permutations then come from streams keyed on it and
+     *                         the strategy's pattern, independent of threads and scheduling.
+     *                         std::nullopt (the default) for unseeded permutations.
      * @return Unique pointer to ValidationInterface
      * @throws std::invalid_argument if policy not found or not registered
      */
@@ -99,7 +106,8 @@ public:
         unsigned long permutations,
         bool sameDayExits = false,
         const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions,
-        mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+        mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
+        std::optional<std::uint64_t> permutationSeed = std::nullopt);
     
     /**
      * @brief Register a policy for Masters validation
@@ -156,10 +164,11 @@ public:
         unadjustedFactories_[policyName] = [](unsigned long permutations,
                                               bool sameDayExits,
                                               const mkc_timeseries::StrategyOptions& strategyOptions,
-                                              mkc_timeseries::SyntheticNullModel nullModel)
+                                              mkc_timeseries::SyntheticNullModel nullModel,
+                                              std::optional<std::uint64_t> permutationSeed)
             -> std::unique_ptr<ValidationInterface> {
             return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits, strategyOptions,
-                                                                 nullModel);
+                                                                 nullModel, permutationSeed);
         };
     }
     
@@ -229,7 +238,8 @@ private:
         std::unique_ptr<ValidationInterface>(unsigned long,
                                              bool,
                                              const mkc_timeseries::StrategyOptions&,
-                                             mkc_timeseries::SyntheticNullModel)>;
+                                             mkc_timeseries::SyntheticNullModel,
+                                             std::optional<std::uint64_t>)>;
     
     // Static factory registries for each validation method
     static std::unordered_map<std::string, MastersFactoryFunction> mastersFactories_;
@@ -253,7 +263,8 @@ private:
         unsigned long permutations,
         bool sameDayExits,
         const mkc_timeseries::StrategyOptions& strategyOptions,
-        mkc_timeseries::SyntheticNullModel nullModel);
+        mkc_timeseries::SyntheticNullModel nullModel,
+        std::optional<std::uint64_t> permutationSeed);
 };
 
 /**

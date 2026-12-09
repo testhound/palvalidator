@@ -2,6 +2,8 @@
 
 #include "number.h"
 #include "SyntheticNullModel.h"
+#include <cstdint>
+#include <optional>
 #include <string>
 
 namespace palvalidator
@@ -43,6 +45,9 @@ struct ValidationParameters
     /// The Unadjusted method's synthetic null model (--null-model); the other methods always use
     /// N1_MaxDestruction.
     mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction;
+    /// The Unadjusted method's permutation master seed (--permutation-seed; DESIGN.md 8.9); none for
+    /// the other methods, whose permutations are not seeded.
+    std::optional<std::uint64_t> permutationSeed;
     /// The run's settings as reported (DESIGN.md 9.6): the profile line and every setting with its
     /// source (SettingsReport). Written at the head of the detailed surviving-patterns report and the
     /// bootstrap log; empty when the caller does not give it (the reports then keep their old lines).

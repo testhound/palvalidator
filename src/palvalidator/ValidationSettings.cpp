@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -45,6 +46,20 @@ namespace palvalidator
       if (n < minimum || n > maximum)
         throw ValidationSettingsError(badValue(label, value, expected));
       return n;
+    }
+
+    // A 64-bit seed: a whole number, in decimal or with 0x in hexadecimal.
+    std::uint64_t parseSeed(const std::string& label, const std::string& value)
+    {
+      const std::string expected = "a whole number from 0 to 2^64-1 (decimal, or hexadecimal with 0x)";
+      const bool hex = value.size() > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X');
+      const char* first = value.data() + (hex ? 2 : 0);
+      const char* last = value.data() + value.size();
+      std::uint64_t seed = 0;
+      const auto [ptr, ec] = std::from_chars(first, last, seed, hex ? 16 : 10);
+      if (first == last || ec != std::errc() || ptr != last)
+        throw ValidationSettingsError(badValue(label, value, expected));
+      return seed;
     }
 
     // A finite number strictly between `low` and `high`.
@@ -135,6 +150,9 @@ namespace palvalidator
       f(s.nullModel, "nullModel",
         Use{true, false, false, isUnadjusted,
             "to the Unadjusted method's permutation test (the other methods always use N1_MaxDestruction)"});
+      f(s.permutationSeed, "permutationSeed",
+        Use{true, false, false, isUnadjusted,
+            "to the Unadjusted method's permutation test (the other methods' permutations are not seeded)"});
       f(s.riskFreeRatePercent, "riskFreeRatePercent", bootstrap);
       f(s.riskPremiumPercent, "riskPremiumPercent", bootstrap);
       f(s.costModel, "costModel", bootstrap);
@@ -161,7 +179,7 @@ namespace palvalidator
     const char* const kSettingKeys[] = {
       "pipeline", "survivorFile", "permutations", "pValueThreshold", "bootstrapSamples", "bootstrapType",
       "sameDayExits", "maxHoldingBarsLong", "maxHoldingBarsShort", "method", "falseDiscoveryRate",
-      "partitionByFamily", "permutationPolicy", "nullModel", "riskFreeRatePercent", "riskPremiumPercent",
+      "partitionByFamily", "permutationPolicy", "nullModel", "permutationSeed", "riskFreeRatePercent", "riskPremiumPercent",
       "costModel", "costPerSidePercent"};
 
     // The option for each profile key, for the shared value checks.
@@ -182,6 +200,7 @@ namespace palvalidator
         {"partitionByFamily", "--partition-by-family"},
         {"permutationPolicy", "--permutation-policy"},
         {"nullModel", "--null-model"},
+        {"permutationSeed", "--permutation-seed"},
         {"riskFreeRatePercent", "--risk-free-rate"},
         {"riskPremiumPercent", "--risk-premium"},
         {"costModel", "--cost-model"},
@@ -280,6 +299,8 @@ namespace palvalidator
                                                 "(N2_BlockDays); got " + value + ".");
         setOnce(s.nullModel, *model, label, source);
       }
+      else if (option == "--permutation-seed")
+        setOnce(s.permutationSeed, parseSeed(label, value), label, source);
       else if (option == "--risk-free-rate")
         setOnce(s.riskFreeRatePercent,
                 parseNumber(label, value, -100.0, 100.0, "a percentage between -100 and 100"), label, source);
@@ -394,10 +415,10 @@ namespace palvalidator
     std::vector<std::string> missing;
     forEachSetting(s, [&](const auto& setting, const char* key, const Use& use) {
       const std::string k = key;
-      // Not questions without an answer: the policy file's default, the null model's default, and
-      // the cost model's (tick/ATR; the fixed model's 0.10%).
-      if (setting.isSet() || k == "permutationPolicy" || k == "nullModel" || k == "costModel" ||
-          k == "costPerSidePercent")
+      // Not questions without an answer: the policy file's default, the null model's and the
+      // permutation seed's defaults, and the cost model's (tick/ATR; the fixed model's 0.10%).
+      if (setting.isSet() || k == "permutationPolicy" || k == "nullModel" || k == "permutationSeed" ||
+          k == "costModel" || k == "costPerSidePercent")
         return;
       if (k == "method" && pipeline == PipelineMode::BootstrapOnly)
         return;
