@@ -179,8 +179,8 @@ namespace palvalidator
           mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
       /**
-       * @brief Check if the last analyzed meta-strategy passed performance criteria
-       * @return True if meta-strategy passed, false otherwise
+       * @brief Whether the last analyzed meta-strategy passed: level 0's verdict (DESIGN.md 9.10)
+       * @return True if pyramid level 0 passed every gate, false otherwise
        */
       bool didMetaStrategyPass() const
       {
@@ -193,8 +193,8 @@ namespace palvalidator
       }
       
       /**
-       * @brief Get the annualized lower bound from the last meta-strategy analysis
-       * @return Annualized geometric mean lower bound for the portfolio
+       * @brief Get the annualized lower bound of level 0 from the last meta-strategy analysis
+       * @return Level 0's annualized geometric mean lower bound; zero when level 0 was not analyzed
        */
       const Num& getAnnualizedLowerBound() const
       {
@@ -202,8 +202,8 @@ namespace palvalidator
       }
 
       /**
-       * @brief Get the required return hurdle from the last meta-strategy analysis
-       * @return Required return hurdle for the portfolio
+       * @brief Get level 0's required return (base hurdle) from the last meta-strategy analysis
+       * @return Level 0's base hurdle; zero when level 0 was not analyzed
        */
       const Num& getRequiredReturn() const
       {
@@ -592,21 +592,13 @@ namespace palvalidator
           std::ostream& outputStream) const;
       
       /**
-       * @brief Select the best passing pyramid configuration based on MAR ratio and performance metrics
-       *
-       * Selection criteria (in priority order):
-       * 1. Primary: Conservative MAR ratio (annualized LB / drawdown UB) - higher is better
-       * 2. Fallback: Highest annualized lower bound (when drawdown UB missing/invalid)
-       * 3. Tiebreaker: Larger margin (LB - requiredReturn)
-       *
-       * @param allResults All pyramid analysis results
-       * @param outputStream Output stream for logging the selection
-       * @return Pointer to the best passing configuration, or nullptr if none passed
+       * @brief Writes the meta-strategy's verdict, which is level 0's (DESIGN.md 9.10).
+       * @param decisive The level-0 result, or nullptr when level 0 was not analyzed.
+       * @param os The stream.
+       * @param indent Prefix of each line.
        */
-      const PyramidResults* selectBestPassingConfiguration(
-          const std::vector<PyramidResults>& allResults,
-          std::ostream& outputStream) const;
-      
+      void writeMetaVerdict(const PyramidResults* decisive, std::ostream& os, const char* indent) const;
+
       DrawdownResults performDrawdownAnalysisForPyramid(
           const std::vector<Num>& metaReturns,
           uint32_t numTrades,

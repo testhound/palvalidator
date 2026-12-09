@@ -30,6 +30,7 @@
 #include "RegimeLabeler.h"
 #include "TradeResampling.h"
 #include "filtering/PositionSizingCalculator.h"
+#include "filtering/MetaVerdict.h"
 #include <fstream>
 
 namespace
@@ -41,6 +42,16 @@ namespace
   /// The same, for the comparison table across levels.
   constexpr const char* kPyramidSummaryNote =
     "Levels 1-3: annualization assumes every pyramided position is full size. Level 0 needs no such assumption.";
+
+  /// Level 0 alone decides the meta-strategy (DESIGN.md 9.10).
+  constexpr const char* kInformationOnlyNote =
+    "Information only: level 0 alone decides the meta-strategy's verdict, recommendation and sizing.";
+
+  /// Appended to the heading of a level that does not decide the verdict.
+  const char* informationOnlySuffix(unsigned int pyramidLevel)
+  {
+    return pyramidLevel == palvalidator::filtering::meta::kDecisivePyramidLevel ? "" : " [information only]";
+  }
 }
 
 namespace
@@ -225,17 +236,17 @@ namespace palvalidator
 		   << "  This validation ensures the meta-strategy analysis uses only out-of-sample data.";
 	  throw std::invalid_argument(errorMsg.str());
 	}
- 
+
       if (survivingStrategies.empty())
 	{
 	  outputStream << "\n[Meta] No surviving strategies to aggregate.\n";
 	  mMetaStrategyPassed = false;
 	  return;
 	}
- 
+
       outputStream << "\n[Meta] Building unified PalMetaStrategy from "
 		   << survivingStrategies.size() << " survivors...\n";
- 
+
       if (performTradeLevelBootstrapping())
         outputStream << "Performing trade level bootstrapping\n";
       else
@@ -280,8 +291,8 @@ namespace palvalidator
      * 2. Runs a full backtest and validation suite (`analyzeSinglePyramidLevel`)
      * for each configuration.
      * 3. Generates comprehensive performance reports.
-     * 4. Selects the "Best" configuration (canonical passer) based on risk-adjusted
-     * metrics (MAR ratio) to update the analyzer's final state.
+     * 4. Takes level 0's verdict as the meta-strategy's (DESIGN.md 9.10); levels 1-3 are
+     * reported for information only and nothing ranks the levels.
      *
      * Arguments:
      * (Same as analyzeMetaStrategy)
@@ -298,15 +309,15 @@ namespace palvalidator
 							  const StrategyOptions& metaStrategyOptions,
 							  mkc_timeseries::SyntheticNullModel nullModel)
     {
+      mMetaStrategyPassed   = false;
+      mAnnualizedLowerBound = DecimalConstants<Num>::DecimalZero;
+      mRequiredReturn       = DecimalConstants<Num>::DecimalZero;
+
       if (survivingStrategies.empty())
 	{
 	  outputStream << "\n[Meta] No surviving strategies to aggregate.\n";
-	  mMetaStrategyPassed = false;
 	  return;
 	}
- 
-      outputStream << "\n[Meta] Building unified PalMetaStrategy from "
-		   << survivingStrategies.size() << " survivors...\n";
 
       // The bootstraps' random streams are keyed on the set of patterns, not their order
       // (DESIGN.md 8.9).
@@ -352,27 +363,14 @@ namespace palvalidator
 	  writeComprehensivePerformanceReport(allResults, performanceFileName, outputStream);
 	  outputPyramidComparison(allResults, baseSecurity, outputStream);
  
-	  // 3) Choose the canonical "best" passing configuration
-	  //
-	  //    Primary key  : conservative MAR = (annualized LB GeoMean) / (drawdown UB)
-	  //    Fallback key : highest annualized LB (when drawdown UB missing/invalid)
-	  //    Tiebreaker   : larger (LB - requiredReturn)
-	  //
-	  //    This aligns the stored state with what you recommend in the printed summary.
-	  const PyramidResults* best = selectBestPassingConfiguration(allResults, outputStream);
- 
-	  mMetaStrategyPassed = (best != nullptr);
- 
-	  if (!mMetaStrategyPassed)
-	    {
-	      // No passer → keep legacy zeros for members
-	      // (writeComprehensivePerformanceReport already reflects per-level outcomes)
-	      return;
-	    }
- 
-	  // 4) Update canonical members so downstream reads match the recommendation
-	  mAnnualizedLowerBound = best->getAnnualizedLowerBound();
-	  mRequiredReturn       = best->getRequiredReturn();
+	  // 3) Level 0 alone decides (DESIGN.md 9.10); levels 1-3 are information only.
+	  const PyramidResults* decisive = meta::findDecisiveLevel(allResults);
+	  if (decisive == nullptr)
+	    return;
+
+	  mMetaStrategyPassed   = decisive->getPassed();
+	  mAnnualizedLowerBound = decisive->getAnnualizedLowerBound();
+	  mRequiredReturn       = decisive->getRequiredReturn();
 	}
       catch (const std::exception& e)
 	{
@@ -1582,9 +1580,11 @@ namespace palvalidator
       outputStream << "\n";
       
       if (gates.allGatesPassed())
-        outputStream << "      RESULT: ✓ Pyramid Level " << pyramidLevel << " PASSES\n";
+        outputStream << "      RESULT: ✓ Pyramid Level " << pyramidLevel << " PASSES"
+                     << informationOnlySuffix(pyramidLevel) << "\n";
       else
-        outputStream << "      RESULT: ✗ Pyramid Level " << pyramidLevel << " FAILS\n";
+        outputStream << "      RESULT: ✗ Pyramid Level " << pyramidLevel << " FAILS"
+                     << informationOnlySuffix(pyramidLevel) << "\n";
     }
 
 
@@ -1646,7 +1646,10 @@ namespace palvalidator
       using mkc_timeseries::DecimalConstants;
 
       outputStream << "\n[Meta] Pyramid Level " << config.getPyramidLevel()
-                  << " (" << config.getDescription() << "):\n";
+                  << " (" << config.getDescription() << ")"
+                  << informationOnlySuffix(config.getPyramidLevel()) << ":\n";
+      if (config.getPyramidLevel() != meta::kDecisivePyramidLevel)
+        outputStream << "      " << kInformationOnlyNote << "\n";
       if (config.getPyramidLevel() > 0)
         outputStream << "      " << kPyramidFullSizeNote << "\n";
       
@@ -2801,7 +2804,10 @@ namespace palvalidator
       for (const auto& result : allResults)
         {
           performanceFile << "=== Pyramid Level " << result.getPyramidLevel()
-                         << " (" << result.getDescription() << ") ===" << std::endl;
+                         << " (" << result.getDescription() << ")"
+                         << informationOnlySuffix(result.getPyramidLevel()) << " ===" << std::endl;
+          if (result.getPyramidLevel() != meta::kDecisivePyramidLevel)
+            performanceFile << kInformationOnlyNote << std::endl;
           if (result.getPyramidLevel() > 0)
             performanceFile << kPyramidFullSizeNote << std::endl;
           
@@ -2871,141 +2877,27 @@ namespace palvalidator
       performanceFile.fill(original_fill);
       performanceFile.precision(original_precision);
 
-      // Find and report best performance (passers only)
-      const PyramidResults* bestPasser = nullptr;
-      for (const auto& r : allResults)
-      {
-        if (r.getPassed())
-        {
-          if (!bestPasser || r.getAnnualizedLowerBound() > bestPasser->getAnnualizedLowerBound())
-            bestPasser = &r;
-        }
-      }
-
-      if (bestPasser != nullptr)
-        {
-          performanceFile << std::endl;
-          performanceFile << "Best Performance: Pyramid Level " << bestPasser->getPyramidLevel()
-                         << " (" << (bestPasser->getAnnualizedLowerBound() * DecimalConstants<Num>::DecimalOneHundred)
-                         << "% annualized lower bound)" << std::endl;
-          performanceFile << "Recommended Configuration: " << bestPasser->getDescription() << std::endl;
-        }
+      // Level 0 alone decides (DESIGN.md 9.10)
+      performanceFile << std::endl;
+      writeMetaVerdict(meta::findDecisiveLevel(allResults), performanceFile, "");
 
       performanceFile.close();
       outputStream << "\n      Comprehensive pyramiding analysis written to: " << performanceFileName << std::endl;
     }
 
-    /**
-     * @brief Selects the single best portfolio configuration (Canonical Passer).
-     *
-     * Objective:
-     * After testing all levels (0, 1, 2, 3...), this method picks the winner.
-     * Selection Logic:
-     * 1. **Filter:** Only consider levels that PASSED all gates.
-     * 2. **Primary Metric:** **MAR Ratio** (Annualized Return / Max Drawdown).
-     * We prioritize efficiency (return per unit of risk) over raw profit.
-     * 3. **Tie-Breaker:** If MARs are invalid or equal, prioritize raw
-     * Annualized Lower Bound.
-     *
-     * This ensures the system recommends the most robust, risk-efficient
-     * version of the portfolio, not just the one with the highest leverage.
-     *
-     * Returns:
-     * A pointer to the winning `PyramidResults` object (or nullptr if none passed).
-     */
-    const PyramidResults*
-    MetaStrategyAnalyzer::selectBestPassingConfiguration(
-        const std::vector<PyramidResults>& allResults,
-        std::ostream& outputStream) const
+    void MetaStrategyAnalyzer::writeMetaVerdict(const PyramidResults* decisive,
+                                                std::ostream& os,
+                                                const char* indent) const
     {
-      using mkc_timeseries::DecimalConstants;
-      
-      // Helper lambdas for selection criteria
-      auto hasValidDD = [](const PyramidResults& r) -> bool {
-        const auto& dd = r.getDrawdownResults();
-        return dd.hasResults() && dd.getUpperBound() > DecimalConstants<Num>::DecimalZero;
-      };
-
-      auto conservativeMAR = [&](const PyramidResults& r) -> Num {
-        if (!hasValidDD(r)) return DecimalConstants<Num>::DecimalZero;
-        return r.getAnnualizedLowerBound() / r.getDrawdownResults().getUpperBound();
-      };
-
-      auto margin = [&](const PyramidResults& r) -> Num {
-        return r.getAnnualizedLowerBound() - r.getRequiredReturn();
-      };
-
-      // Filter to passers
-      std::vector<const PyramidResults*> passers;
-      passers.reserve(allResults.size());
-      for (const auto& r : allResults)
-        if (r.getPassed()) passers.push_back(&r);
-
-      if (passers.empty())
-      {
-        return nullptr;
-      }
-
-      // Rank passers by MAR (if available), else by LB; then by margin
-      const PyramidResults* best = passers.front();
-      bool bestHasValidDD = hasValidDD(*best);
-      Num  bestMAR        = bestHasValidDD ? conservativeMAR(*best)
-        : DecimalConstants<Num>::DecimalZero;
-      Num  bestLB         = best->getAnnualizedLowerBound();
-      Num  bestMargin     = margin(*best);
-
-      for (std::size_t i = 1; i < passers.size(); ++i)
-      {
-        const PyramidResults* cand = passers[i];
-        const bool candValidDD = hasValidDD(*cand);
-        const Num  candMAR     = candValidDD ? conservativeMAR(*cand)
-          : DecimalConstants<Num>::DecimalZero;
-        const Num  candLB      = cand->getAnnualizedLowerBound();
-        const Num  candMargin  = margin(*cand);
-
-        bool better = false;
-
-        if (bestHasValidDD || candValidDD)
+      if (decisive == nullptr)
         {
-          // Prefer valid MAR; if both valid, compare MAR; if only candidate valid, candidate wins
-          if (!bestHasValidDD && candValidDD) {
-            better = true;
-          } else if (bestHasValidDD && candValidDD) {
-            if (candMAR > bestMAR) better = true;
-            else if (candMAR == bestMAR && candMargin > bestMargin) better = true;
-            else if (candMAR == bestMAR && candMargin == bestMargin && candLB > bestLB) better = true;
-          }
+          os << indent << "Meta-strategy verdict (level 0 decides): FAIL (level 0 was not analyzed)\n";
+          return;
         }
-        else
-        {
-          // Neither has valid DD → compare LB; tie-break by margin
-          if (candLB > bestLB) better = true;
-          else if (candLB == bestLB && candMargin > bestMargin) better = true;
-        }
-
-        if (better)
-        {
-          best           = cand;
-          bestHasValidDD = candValidDD;
-          bestMAR        = candMAR;
-          bestLB         = candLB;
-          bestMargin     = candMargin;
-        }
-      }
-
-      // Log the chosen configuration
-      outputStream << "      [Meta] Chosen configuration → Level "
-                   << best->getPyramidLevel()
-                   << " (" << best->getDescription() << "), "
-                   << "Ann LB=" << (best->getAnnualizedLowerBound() * DecimalConstants<Num>::DecimalOneHundred)
-                   << "%, Required=" << (best->getRequiredReturn() * DecimalConstants<Num>::DecimalOneHundred)
-                   << "%";
-      if (bestHasValidDD) {
-        outputStream << ", MAR=" << (bestMAR.getAsDouble());
-      }
-      outputStream << "\n";
-
-      return best;
+      os << indent << "Meta-strategy verdict (level 0 decides): "
+         << (decisive->getPassed() ? "PASS" : "FAIL") << "\n";
+      os << indent << "Configuration: Level " << decisive->getPyramidLevel()
+         << " (" << decisive->getDescription() << ")\n";
     }
 
     /**
@@ -3093,52 +2985,18 @@ namespace palvalidator
       outputStream.fill(original_fill);
       outputStream.precision(original_precision);
 
-      // Find and report best performance based on MAR ratio (passers only)
-      std::vector<const PyramidResults*> passers;
-      for (const auto& r : allResults)
-        if (r.getPassed()) passers.push_back(&r);
+      outputStream << "      " << kPyramidSummaryNote << "\n";
+      outputStream << "      Levels 1-3: " << kInformationOnlyNote << "\n\n";
 
-      const PyramidResults* bestPasser = nullptr;
-      if (!passers.empty())
-      {
-        bestPasser = *std::max_element(passers.begin(), passers.end(),
-          [](const PyramidResults* a, const PyramidResults* b) {
-            const auto& drawdownA = a->getDrawdownResults();
-            const auto& drawdownB = b->getDrawdownResults();
-
-            if (!drawdownA.hasResults() || drawdownA.getUpperBound() <= DecimalConstants<Num>::DecimalZero)
-              return true;
-            if (!drawdownB.hasResults() || drawdownB.getUpperBound() <= DecimalConstants<Num>::DecimalZero)
-              return false;
-
-            const Num marA = a->getAnnualizedLowerBound() / drawdownA.getUpperBound();
-            const Num marB = b->getAnnualizedLowerBound() / drawdownB.getUpperBound();
-            return marA < marB;
-          });
-      }
-
-      if (bestPasser != nullptr)
+      // Level 0 alone decides the verdict, the recommendation and the sizing (DESIGN.md 9.10)
+      const PyramidResults* decisive = meta::findDecisiveLevel(allResults);
+      writeMetaVerdict(decisive, outputStream, "      ");
+      if (decisive != nullptr && decisive->getPassed())
 	{
-	  const auto& bestDrawdown = bestPasser->getDrawdownResults();
-	  if (bestDrawdown.hasResults() && bestDrawdown.getUpperBound() > DecimalConstants<Num>::DecimalZero)
-	    {
-	      const Num bestMAR = bestPasser->getAnnualizedLowerBound() / bestDrawdown.getUpperBound();
-	      outputStream << "\n      Best Performance: Pyramid Level " << bestPasser->getPyramidLevel()
-			   << " (MAR ratio: " << std::fixed << std::setprecision(2) << bestMAR.getAsDouble() << ")\n";
-	    }
-	  else
-	    {
-	      outputStream << "\n      Best Performance: Pyramid Level " << bestPasser->getPyramidLevel()
-			   << " (" << std::fixed << std::setprecision(2) << (bestPasser->getAnnualizedLowerBound() * DecimalConstants<Num>::DecimalOneHundred).getAsDouble()
-			   << "% annualized lower bound)\n";
-	    }
-	  outputStream << "      Recommended Configuration: " << bestPasser->getDescription() << "\n";
-
 	  palvalidator::filtering::PositionSizingCalculator<Num>::recommendSizing(baseSecurity,
-										  *bestPasser,
+										  *decisive,
 										  outputStream,
 										  0.20);
-
 	}
 
       outputStream << "      Costs assumed: $0 commission; returns net of " << mCostModel->describe() << ".\n";
