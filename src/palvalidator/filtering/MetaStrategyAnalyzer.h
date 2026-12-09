@@ -218,7 +218,7 @@ namespace palvalidator
       void performBlockLengthSensitivity(const std::vector<Num>& metaReturns,
 					 std::size_t calculatedL,
 					 double annualizationFactor,
-					 const Num& hurdle,
+					 const meta::MetaCostHurdles& hurdles,
 					 std::ostream& outputStream) const;
 
       // Computes the observed longest losing streak and its (1 - alpha) bootstrap upper bound
@@ -588,7 +588,7 @@ namespace palvalidator
        * @param oosBacktestingDates OUT-OF-SAMPLE date range for regime labeling
        * @param backtestYears Back-test length in years; the gate annualizes with its series'
        *        observations per year (closed position-bars / years, DESIGN.md 9.9)
-       * @param requiredReturn Cost hurdle to compare against
+       * @param hurdles The base and stress hurdles; each mix's bound must clear both
        * @param blockLength Block length L for bootstrap resampling
        * @param outputStream Output stream for logging
        * @param inSampleDates In-sample date range for LongRun baseline calculation
@@ -599,7 +599,7 @@ namespace palvalidator
         const std::shared_ptr<Security<Num>>& baseSecurity,
         const DateRange& oosBacktestingDates,
         double backtestYears,
-        const Num& requiredReturn,
+        const meta::MetaCostHurdles& hurdles,
         std::size_t blockLength,
         std::ostream& outputStream,
         const DateRange& inSampleDates) const;

@@ -60,3 +60,18 @@ TEST_CASE("MetaCostHurdles::print shows the hurdles, the LB and the decision", "
   REQUIRE_THAT(os.str(), ContainsSubstring("Stress (+ costs again)=8.80000000%"));
   REQUIRE_THAT(os.str(), ContainsSubstring("PASS"));
 }
+
+TEST_CASE("MetaCostHurdles::getBindingHurdle is the hurdle equivalent to passes()", "[MetaHurdle]")
+{
+  const MetaCostHurdles h(Num("0.08"), Num("0.0870"), Num("18.6"), Num("0.00037"));
+  REQUIRE(h.getBindingHurdle() == Num("0.0870"));
+  // A bound between the base and the stress hurdle fails both ways of asking.
+  REQUIRE_FALSE(h.passes(Num("0.085")));
+  REQUIRE_FALSE(Num("0.085") > h.getBindingHurdle());
+  REQUIRE(h.passes(Num("0.09")));
+  REQUIRE(Num("0.09") > h.getBindingHurdle());
+
+  // Stress below base (no trades / no costs): the base binds.
+  const MetaCostHurdles noCost(Num("0.08"), Num("0.08"), Num("0"), Num("0"));
+  REQUIRE(noCost.getBindingHurdle() == Num("0.08"));
+}

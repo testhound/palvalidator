@@ -792,7 +792,7 @@ namespace palvalidator
      * bt:                  Backtester (source of high-res portfolio returns).
      * baseSecurity:        Source of volatility data (Close prices).
      * backtestYears:      Back-test length; the factor is the closed position-bars per year (DESIGN.md 9.9).
-     * requiredReturn:      The cost hurdle to clear.
+     * hurdles:             The base and stress hurdles; every mix must clear both (DESIGN.md 9.10).
      * inSampleDates:       Used to compute the asset's "Long Run" baseline regime mix.
      *
      * Returns:
@@ -804,11 +804,14 @@ namespace palvalidator
         const std::shared_ptr<Security<Num>>& baseSecurity,
         const DateRange& oosBacktestingDates,
         double backtestYears,
-        const Num& requiredReturn,
+        const meta::MetaCostHurdles& hurdles,
         std::size_t blockLength,
         std::ostream& outputStream,
         const DateRange& inSampleDates) const
     {
+      // Like the other gates, a mix's bound must clear the base and the stress hurdle, i.e. the
+      // larger of the two (DESIGN.md 9.10).
+      const Num& requiredReturn = hurdles.getBindingHurdle();
       /**
        * @brief The "All-Weather" Robustness Validator.
        *
@@ -1162,6 +1165,8 @@ namespace palvalidator
         }
       }
 
+      outputStream << "      [Meta Regime Mix] Hurdle = max(Base, Stress) = "
+                   << (100.0 * requiredReturn.getAsDouble()) << "%\n";
       outputStream << "      [Meta Regime Mix] Gate=AND (+forgiveness "
                    << margin_bps << "bps): stationary=" << (passStat ? "PASS" : "FAIL")
                    << " fixed-L=" << (passFixed ? "PASS" : "FAIL")
@@ -1501,7 +1506,7 @@ namespace palvalidator
 						 baseSecurity,
 						 oosBacktestingDates,
 						 backtestYears,
-						 H.getBaseHurdle(),
+						 H,
 						 Lmeta,
 						 outputStream,
 						 inSampleDates
@@ -1738,7 +1743,7 @@ namespace palvalidator
 					gates.getLMeta(), 
 					mkc_timeseries::computeObservationAnnualizationFactor(
 					  btResult.getMetaReturns().size(), gates.getBacktestYears()),
-					gates.getHurdles().getBaseHurdle(),
+					gates.getHurdles(),
 					outputStream
 					);
 	}      
@@ -2253,7 +2258,7 @@ namespace palvalidator
                                                              const std::vector<Num>& metaReturns,
                                                              std::size_t calculatedL,
                                                              double annualizationFactor,
-                                                             const Num& hurdle,
+                                                             const meta::MetaCostHurdles& hurdles,
                                                              std::ostream& outputStream) const
     {
       using mkc_timeseries::DecimalConstants;
@@ -2296,8 +2301,8 @@ namespace palvalidator
         // Run Bootstrap with new L
         auto results = performBootstrapAnalysis(metaReturns, annualizationFactor, newL, outputStream);
         
-        // Check vs Hurdle
-        bool pass = (results.lbGeoAnn > hurdle);
+        // Check vs the base and the stress hurdle, like the gates (DESIGN.md 9.10)
+        const bool pass = hurdles.passes(results.lbGeoAnn);
         
         outputStream << "      Sensitivity L=" << std::left << std::setw(4) << newL 
                      << " (" << std::fixed << std::setprecision(1) << mult << "x): "
