@@ -707,49 +707,6 @@ namespace palvalidator::filtering::stages
   }
 
   // ---------------------------------------------------------------------------
-  // Helper: BCa for arithmetic mean (kept intact)
-  // ---------------------------------------------------------------------------
-
-  BootstrapAnalysisStage::BCaMeanResult
-  BootstrapAnalysisStage::runBCaMeanBootstrap(const StrategyAnalysisContext& ctx,
-                                              double confidenceLevel,
-                                              double annualizationFactor,
-                                              std::size_t blockLength,
-                                              std::ostream& os) const
-  {
-    using BCaResampler = mkc_timeseries::StationaryBlockResampler<Num>;
-    BCaResampler bcaResampler(blockLength);
-
-    std::function<Num(const std::vector<Num>&)> meanFn =
-      &mkc_timeseries::StatUtils<Num>::computeMean;
-
-    auto bcaMean =
-      mBootstrapFactory.makeBCa<Num>(ctx.highResReturns,
-                                     mNumResamples,
-                                     confidenceLevel,
-                                     meanFn,
-                                     bcaResampler,
-                                     *ctx.clonedStrategy,
-                                     BootstrapStages::BCA_MEAN,
-                                     blockLength,
-                                     BootstrapStages::NO_FOLD);
-
-    const Num lbMean_BCa = bcaMean.getLowerBound();
-    const Num annualizedLB =
-      mkc_timeseries::BCaAnnualizer<Num>(bcaMean, annualizationFactor)
-        .getAnnualizedLowerBound();
-
-    os << "   [Bootstrap] BCa (Mean):"
-       << "  L=" << blockLength
-       << "  effB=" << mNumResamples
-       << "  LB(per)=" << lbMean_BCa
-       << "  LB(ann)=" << annualizedLB
-       << "\n";
-
-    return BCaMeanResult(lbMean_BCa, annualizedLB);
-  }
-
-  // ---------------------------------------------------------------------------
   // populateAndLogGeoResult
   //
   // Extracts the chosen candidate from an AutoCIResult, writes all geometric-
@@ -1357,8 +1314,6 @@ namespace palvalidator::filtering::stages
     // Initialize default / sentinel values
     result.lbGeoPeriod              = Num(0);
     result.annualizedLowerBoundGeo  = Num(0);
-    result.lbMeanPeriod             = Num(0);
-    result.annualizedLowerBoundMean = Num(0);
     result.lbProfitFactor           = std::nullopt;
     result.annFactorUsed            = qnan();
     result.blockLength              = 0;
@@ -1413,19 +1368,6 @@ namespace palvalidator::filtering::stages
 
     os << "BootstrapAnalysisStage::execute actual confidence interval = " << confLevel << std::endl;
     
-    // 3) Arithmetic mean via BCa (always uses bar-level highResReturns)
-    if (ctx.highResReturns.size() >= 2)
-      {
-        const auto bcaMean =
-          runBCaMeanBootstrap(ctx, confLevel, annParams.barsPerYear, blockLength, os);
-        result.lbMeanPeriod             = bcaMean.getLowerBoundPeriod();
-        result.annualizedLowerBoundMean = bcaMean.getLowerBoundAnnualized();
-      }
-    else
-      {
-        os << "   [Bootstrap] BCa (Mean): skipped (highResReturns n < 2).\n";
-      }
-
     // 4) Geometric mean (CAGR) via StrategyAutoBootstrap
     try
       {

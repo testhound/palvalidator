@@ -92,6 +92,33 @@ namespace palvalidator::filtering
 {
   using mkc_timeseries::DecimalConstants;
 
+  namespace
+  {
+    /**
+     * @brief Annualized arithmetic and geometric mean point estimates of per-bar returns.
+     * @param returns Per-bar returns (fractions).
+     * @param barsPerYear Annualization factor; non-positive leaves the per-bar values.
+     * @return (arithmetic, geometric), each as (1 + m)^barsPerYear - 1; zeros when empty.
+     */
+    std::pair<Num, Num> annualizedMeanPointEstimates(const std::vector<Num>& returns, double barsPerYear)
+    {
+      if (returns.empty())
+        return {Num(0), Num(0)};
+      double sum = 0.0, sumLog = 0.0;
+      for (const auto& r : returns)
+        {
+          const double x = num::to_double(r);
+          sum += x;
+          sumLog += std::log(std::max(1.0 + x, 1e-8));
+        }
+      const double n = static_cast<double>(returns.size());
+      const double am = sum / n;
+      const double gm = std::exp(sumLog / n) - 1.0;
+      const double k = (barsPerYear > 0.0) ? barsPerYear : 1.0;
+      return {Num(std::pow(1.0 + am, k) - 1.0), Num(std::pow(1.0 + gm, k) - 1.0)};
+    }
+  }
+
    FilteringPipeline::FilteringPipeline(const TradingHurdleCalculator& hurdleCalc,
                                         const Num& confidenceLevel,
                                         unsigned int numResamples,
@@ -345,11 +372,11 @@ using mkc_timeseries::DecimalConstants;
     if (runAdvisoryStages)
       {
 	// Stage 5: Robustness Analysis
+	// AM-GM divergence from the annualized point estimates of the bar returns
+	// (arithmetic and geometric means), not from bootstrap lower bounds.
+	const auto [amAnn, gmAnn] = annualizedMeanPointEstimates(ctx.highResReturns, bootstrap.annFactorUsed);
 	const auto divergence =
-	  palvalidator::analysis::DivergenceAnalyzer::assessAMGMDivergence(
-									   bootstrap.annualizedLowerBoundGeo,
-									   bootstrap.annualizedLowerBoundMean,
-									   0.05, 0.30);
+	  palvalidator::analysis::DivergenceAnalyzer::assessAMGMDivergence(gmAnn, amAnn, 0.05, 0.30);
 
 	const bool nearHurdle = false; // Set to false to remove this veto trigger for specialists
 	const bool smallN     = (ctx.highResReturns.size() < mRobustnessConfig.minTotalForSplit);
@@ -500,8 +527,7 @@ using mkc_timeseries::DecimalConstants;
     os << "\n";
 
     os << "   ↳ Lower bounds (annualized): "
-       << "GeoMean = " << (bootstrap.annualizedLowerBoundGeo * 100).getAsDouble() << "%, "
-       << "Mean = "  << (bootstrap.annualizedLowerBoundMean  * 100).getAsDouble() << "%";
+       << "GeoMean = " << (bootstrap.annualizedLowerBoundGeo * 100).getAsDouble() << "%";
     
     // Explicitly add Profit Factor if available
     if (bootstrap.lbProfitFactor.has_value())

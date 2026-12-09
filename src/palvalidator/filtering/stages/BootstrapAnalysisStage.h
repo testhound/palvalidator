@@ -43,7 +43,8 @@ namespace palvalidator::filtering::stages
    */
   namespace BootstrapStages
   {
-    /// BCa bootstrap for arithmetic mean (used in runBCaMeanBootstrap)
+    /// Formerly the BCa arithmetic-mean bootstrap, now removed. The tag stays
+    /// reserved so the other stages keep their random streams.
     constexpr std::uint64_t BCA_MEAN = 0;
     
     /// Auto-selection bootstrap for geometric mean / CAGR (used in runAutoGeoBootstrap)
@@ -211,22 +212,6 @@ namespace palvalidator::filtering::stages
       std::size_t mEffectiveB;
     };
 
-    class BCaMeanResult
-    {
-    public:
-      BCaMeanResult(const Num& lowerBoundPeriod, const Num& lowerBoundAnnualized)
-        : mLowerBoundPeriod(lowerBoundPeriod)
-        , mLowerBoundAnnualized(lowerBoundAnnualized)
-      {}
-
-      const Num& getLowerBoundPeriod() const { return mLowerBoundPeriod; }
-      const Num& getLowerBoundAnnualized() const { return mLowerBoundAnnualized; }
-
-    private:
-      Num mLowerBoundPeriod;
-      Num mLowerBoundAnnualized;
-    };
-
     class BCaGeoResult
     {
     public:
@@ -307,17 +292,6 @@ namespace palvalidator::filtering::stages
                                        std::ostream& os) const;
 
     /**
-     * Assemble final bootstrap results from individual components
-     */
-    void assembleFinalResults(const std::optional<SmallNResult>& smallNResult,
-                              const std::optional<PercentileTResult>& percentileTResult,
-                              const std::optional<BCaGeoResult>& bcaGeoResult,
-                              const BCaMeanResult& bcaMeanResult,
-                              const AnnualizationParams& annParams,
-                              BootstrapAnalysisResult& result,
-                              std::ostream& os) const;
-
-    /**
      * Analyze distribution characteristics and determine which bootstrap methods to run
      */
     DistributionDiagnostics analyzeDistribution(const StrategyAnalysisContext& ctx,
@@ -354,15 +328,6 @@ namespace palvalidator::filtering::stages
                                                               double confidenceLevel,
                                                               size_t blockLength,
                                                               std::ostream& os) const;
-
-    /**
-     * Run BCa bootstrap for mean statistic
-     */
-    BCaMeanResult runBCaMeanBootstrap(const StrategyAnalysisContext& ctx,
-                                      double confidenceLevel,
-                                      double annualizationFactor,
-                                      size_t blockLength,
-                                      std::ostream& os) const;
 
     /**
      * Run BCa bootstrap for geometric mean statistic

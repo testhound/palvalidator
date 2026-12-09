@@ -26,7 +26,6 @@ TEST_CASE("BootstrapAnalysisResult: validity check", "[FilteringTypes]")
 {
   BootstrapAnalysisResult r;
   r.annualizedLowerBoundGeo = Num(0);
-  r.annualizedLowerBoundMean = Num(0);
   REQUIRE_FALSE(r.isValid());
 
   r.annualizedLowerBoundGeo = Num("0.01");
