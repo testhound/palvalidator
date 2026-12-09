@@ -577,8 +577,35 @@ namespace mkc_timeseries
      */
     double getEstimatedAnnualizedTrades() const
     {
-      uint32_t total_trades = getNumTrades();
+      const double total_years = sumBacktestYears();
 
+      if (total_years <= 0.0)
+        throw BackTesterException("getEstimatedAnnualizedTrades: Total backtest duration must be positive across all ranges.");
+
+      return static_cast<double>(getNumTrades()) / total_years;
+    }
+
+    /**
+     * @brief The length of the back test in years, summed over all its date ranges.
+     *
+     * The same measure getEstimatedAnnualizedTrades() divides by: seconds between the
+     * first and last time of each range (dates when times are absent) over 365.25 days.
+     *
+     * @return The duration in years.
+     * @throws BackTesterException if the duration is not positive.
+     */
+    double getBacktestDurationYears() const
+    {
+      const double total_years = sumBacktestYears();
+      if (total_years <= 0.0)
+        throw BackTesterException("getBacktestDurationYears: Total backtest duration must be positive across all ranges.");
+      return total_years;
+    }
+
+  private:
+    /// Sum of the date ranges' durations in years (0 when none is positive).
+    double sumBacktestYears() const
+    {
       // Sum duration across ALL configured ranges using ptime when available.
       double total_years = 0.0;
 
@@ -608,12 +635,10 @@ namespace mkc_timeseries
                 total_years += static_cast<double>(days) / 365.25;
 	    }
 	}
-
-      if (total_years <= 0.0)
-        throw BackTesterException("getEstimatedAnnualizedTrades: Total backtest duration must be positive across all ranges.");
-
-      return static_cast<double>(total_trades) / total_years;
+      return total_years;
     }
+
+  public:
     
     /**
      * @brief Get the total number of bars across all trades (closed + open) for the first strategy

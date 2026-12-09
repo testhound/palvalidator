@@ -32,6 +32,40 @@
 #include "filtering/PositionSizingCalculator.h"
 #include <fstream>
 
+namespace
+{
+  /// Stated in the run log and the performance report for pyramid levels 1-3 (DESIGN.md 9.9).
+  constexpr const char* kPyramidFullSizeNote =
+    "Note: annualization assumes every pyramided position is full size (each open position is one full-capital observation per bar). Level 0, without pyramiding, needs no such assumption.";
+
+  /// The same, for the comparison table across levels.
+  constexpr const char* kPyramidSummaryNote =
+    "Levels 1-3: annualization assumes every pyramided position is full size. Level 0 needs no such assumption.";
+}
+
+namespace
+{
+  /**
+   * @brief Logs a meta gate's observation-count annualization factor.
+   * @param os Stream.
+   * @param gate Gate name.
+   * @param observations Observations in the gate's series.
+   * @param what What one observation is.
+   * @param years Back-test length in years.
+   * @param factor The resulting factor.
+   * @param calendarFactor The calendar bars per year, for the participation ratio; 0 omits it.
+   */
+  void logObservationFactor(std::ostream& os, const char* gate, std::size_t observations, const char* what,
+                            double years, double factor, double calendarFactor)
+  {
+    os << "      [Meta] Annualization (" << gate << "): " << observations << " " << what
+       << " over " << years << " years = " << factor << " per year";
+    if (calendarFactor > 0.0)
+      os << " (" << factor / calendarFactor << " x the calendar " << calendarFactor << ")";
+    os << "\n";
+  }
+}
+
 namespace palvalidator
 {
   namespace filtering
@@ -552,7 +586,7 @@ namespace palvalidator
      * survivingStrategies: The pool of components to resample.
      * backtestingDates:    Simulation window.
      * Lmeta:               Block length derived from the portfolio's serial dependence.
-     * annualizationFactor: The effective 'K' factor for scaling returns.
+     * backtestYears:      Back-test length in years; the factor is the series' bars per year (DESIGN.md 9.9).
      * bt:                  Backtester (used for trade frequency stats).
      *
      * Returns:
@@ -564,7 +598,7 @@ namespace palvalidator
     			 const mkc_timeseries::DateRange& oosBacktestingDates,
     			 mkc_timeseries::TimeFrame::Duration timeFrame,
     			 std::size_t Lmeta,
-    			 double annualizationFactor,
+    			 double backtestYears,
     			 const mkc_timeseries::BackTester<Num>* bt,
     			 std::ostream& os
     			 ) const
@@ -644,7 +678,10 @@ namespace palvalidator
       const std::size_t outerB = 2000;
       const double cl          = mConfidenceLevel.getAsDouble(); // keep 0.95 for this gate
       const std::size_t Lmean  = Lmeta;
-      const double ppy         = annualizationFactor;
+      // Its series is the date-aligned average of the components: one observation per bar on
+      // which at least one component is in the market.
+      const double ppy         = mkc_timeseries::computeObservationAnnualizationFactor(T, backtestYears);
+      logObservationFactor(os, "MetaSel", T, "date-aligned bars in the market", backtestYears, ppy, 0.0);
 
       palvalidator::analysis::MetaSelectionBootstrap<NumT, Rng> msb(outerB, cl, Lmean, ppy);
 
@@ -722,7 +759,7 @@ namespace palvalidator
      * Arguments:
      * bt:                  Backtester (source of high-res portfolio returns).
      * baseSecurity:        Source of volatility data (Close prices).
-     * annualizationFactor: For scaling the stress-test LBs.
+     * backtestYears:      Back-test length; the factor is the closed position-bars per year (DESIGN.md 9.9).
      * requiredReturn:      The cost hurdle to clear.
      * inSampleDates:       Used to compute the asset's "Long Run" baseline regime mix.
      *
@@ -734,7 +771,7 @@ namespace palvalidator
         const std::shared_ptr<BackTester<Num>>& bt,
         const std::shared_ptr<Security<Num>>& baseSecurity,
         const DateRange& oosBacktestingDates,
-        double annualizationFactor,
+        double backtestYears,
         const Num& requiredReturn,
         std::size_t blockLength,
         std::ostream& outputStream,
@@ -830,6 +867,12 @@ namespace palvalidator
       {
         metaReturns.push_back(ret);
       }
+
+      // Its series is the closed position-bars with dates (DESIGN.md 9.9).
+      const double annualizationFactor =
+        mkc_timeseries::computeObservationAnnualizationFactor(metaReturnsWithDates.size(), backtestYears);
+      logObservationFactor(outputStream, "RegimeMix", metaReturnsWithDates.size(), "position-bars in closed trades",
+                           backtestYears, annualizationFactor, 0.0);
 
       // Build OOS close series for regime labeling
       auto oosInstrumentTS = FilterTimeSeries(*baseSecurity->getTimeSeries(), oosBacktestingDates);
@@ -1289,18 +1332,13 @@ namespace palvalidator
       const unsigned int metaMedianHold = bt->getClosedPositionHistory().getMedianHoldingPeriod();
       const std::size_t Lmeta = calculateBlockLengthAdaptive(metaReturns, metaMedianHold, outputStream);
       const Num metaAnnualizedTrades = Num(bt->getEstimatedAnnualizedTrades());
-      const double annualizationFactor = calculateAnnualizationFactor(timeFrame, baseSecurity);
+      const double calendarFactor = calculateAnnualizationFactor(timeFrame, baseSecurity);
 
-      const double Keff = mkc_timeseries::computeEffectiveAnnualizationFactor(metaAnnualizedTrades,
-									      metaMedianHold,
-									      annualizationFactor,
-									      &outputStream);
-
-      const double p = (annualizationFactor > 0.0) ? (Keff / annualizationFactor) : 1.0;
-      if (p > 1.2 || p < 0.01) {
-	outputStream << "      [Meta] Warning: participation p=" << p
-		     << " looks unusual; verify estimated annualized trades / median hold.\n";
-      }
+      // Each gate annualizes with the observations per year of the series it bootstraps
+      // (DESIGN.md 9.9). The regular and multi-split gates bootstrap position-bars: one
+      // observation per open position per bar, so overlapping and pyramided positions each
+      // count.
+      const double backtestYears = bt->getBacktestDurationYears();
 
       // Compute standard per-period estimates for baseline context
       calculatePerPeriodEstimates(metaReturns, outputStream);
@@ -1308,20 +1346,28 @@ namespace palvalidator
       // --- GATE 2: Regular BCa Bootstrap (Branched via Overloading) ---
       BootstrapResults bootstrapResults;
       std::vector<mkc_timeseries::Trade<Num>> tradeReturns;
+      double positionBarFactor = 1.0;
 
       if (performTradeLevelBootstrapping())
 	{
 	  // Extract the meta-strategy from the backtester to get closed trades
 	  auto strat = *(bt->beginStrategies());
 	  tradeReturns = bt->getClosedTradeLevelNetReturns(strat.get(), *mCostModel);
+	  const std::size_t nObs = mkc_timeseries::countTradeObservations(tradeReturns);
+	  positionBarFactor = mkc_timeseries::computeObservationAnnualizationFactor(nObs, backtestYears);
+	  logObservationFactor(outputStream, "Regular/Multi-split", nObs, "position-bars in closed trades",
+			       backtestYears, positionBarFactor, calendarFactor);
       
 	  // Dispatch to Trade-Level overload (IID)
-	  bootstrapResults = performBootstrapAnalysis(tradeReturns, Keff, outputStream);
+	  bootstrapResults = performBootstrapAnalysis(tradeReturns, positionBarFactor, outputStream);
 	}
       else
 	{
+	  positionBarFactor = mkc_timeseries::computeObservationAnnualizationFactor(metaReturns.size(), backtestYears);
+	  logObservationFactor(outputStream, "Regular/Multi-split", metaReturns.size(), "position-bars",
+			       backtestYears, positionBarFactor, calendarFactor);
 	  // Dispatch to Bar-Level overload (Stationary Block)
-	  bootstrapResults = performBootstrapAnalysis(metaReturns, Keff, Lmeta, outputStream);
+	  bootstrapResults = performBootstrapAnalysis(metaReturns, positionBarFactor, Lmeta, outputStream);
 	}
 
       // The base hurdle (RF + premium) and the stress hurdle (the costs once more), DESIGN.md 9.7
@@ -1364,7 +1410,7 @@ namespace palvalidator
 				  oosBacktestingDates,
 				  timeFrame,
 				  Lmeta,
-				  Keff,
+				  backtestYears,
 				  bt.get(),
 				  outputStream);
 
@@ -1383,7 +1429,7 @@ namespace palvalidator
 	  ms = runMultiSplitGate(
 				 tradeReturns,
 				 K,
-				 Keff,
+				 positionBarFactor,
 				 baseSecurity.get(),
 				 timeFrame,
 				 bt.get(),
@@ -1400,7 +1446,7 @@ namespace palvalidator
 				 metaReturns,
 				 K,
 				 Lmeta,
-				 Keff,
+				 positionBarFactor,
 				 baseSecurity.get(),
 				 timeFrame,
 				 bt.get(),
@@ -1419,7 +1465,7 @@ namespace palvalidator
 						 bt,
 						 baseSecurity,
 						 oosBacktestingDates,
-						 Keff,
+						 backtestYears,
 						 H.getBaseHurdle(),
 						 Lmeta,
 						 outputStream,
@@ -1427,7 +1473,7 @@ namespace palvalidator
 						 );
 
       return PyramidGateResults(regularBootstrapPass, multiSplitPass, passMetaSelectionAware,
-				bootstrapResults, H, Keff, Lmeta, metaAnnualizedTrades, regimeResult);
+				bootstrapResults, H, backtestYears, Lmeta, metaAnnualizedTrades, regimeResult);
     }
 
     /**
@@ -1601,6 +1647,8 @@ namespace palvalidator
 
       outputStream << "\n[Meta] Pyramid Level " << config.getPyramidLevel()
                   << " (" << config.getDescription() << "):\n";
+      if (config.getPyramidLevel() > 0)
+        outputStream << "      " << kPyramidFullSizeNote << "\n";
       
       // --- Step 1: Run Backtest ---
       auto btResult = runPyramidBacktest(config, survivingStrategies, baseSecurity,
@@ -1646,9 +1694,12 @@ namespace palvalidator
       if (gates.allGatesPassed()) 
 	{
 	  // Only run sensitivity check if the strategy is a passer
+	  // Its series is all position-bars of the level (open positions included): annualize with
+	  // that series' observations per year.
 	  performBlockLengthSensitivity(btResult.getMetaReturns(), 
 					gates.getLMeta(), 
-					gates.getKeff(), 
+					mkc_timeseries::computeObservationAnnualizationFactor(
+					  btResult.getMetaReturns().size(), gates.getBacktestYears()),
 					gates.getHurdles().getBaseHurdle(),
 					outputStream
 					);
@@ -2041,7 +2092,7 @@ namespace palvalidator
      *
      * Arguments:
      * metaReturns:         Return series.
-     * annualizationFactor: The K-factor (or 252) for scaling.
+     * annualizationFactor: Observations per year of the series (DESIGN.md 9.9).
      * blockLength:         Stationary block length $L$.
      * outputStream:        Logging stream.
      *
@@ -2751,6 +2802,8 @@ namespace palvalidator
         {
           performanceFile << "=== Pyramid Level " << result.getPyramidLevel()
                          << " (" << result.getDescription() << ") ===" << std::endl;
+          if (result.getPyramidLevel() > 0)
+            performanceFile << kPyramidFullSizeNote << std::endl;
           
           // Write backtesting report for this pyramid level
           palvalidator::reporting::PerformanceReporter::writeBacktestReport(performanceFile, result.getBackTester());
@@ -2785,6 +2838,7 @@ namespace palvalidator
 
       // Write comparison summary
       performanceFile << "=== Pyramid Comparison Summary ===" << std::endl;
+      performanceFile << kPyramidSummaryNote << std::endl;
       performanceFile << "Level | Description              | Ann. Lower Bound | Future Ret LB | Max Loss Streak UB | Required Return | Pass/Fail | Trades/Year" << std::endl;
       performanceFile << "------|--------------------------|------------------|---------------|---------------------|-----------------|-----------|------------" << std::endl;
       

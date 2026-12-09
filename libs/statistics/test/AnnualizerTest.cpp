@@ -261,3 +261,20 @@ TEST_CASE("computeAnnualizationFactorForSeries throws for INTRADAY without serie
         computeAnnualizationFactorForSeries(TimeFrame::INTRADAY, nullTs),
         std::invalid_argument);
 }
+
+TEST_CASE("computeObservationAnnualizationFactor is observations per year", "[Annualizer][factor]")
+{
+    using mkc_timeseries::computeObservationAnnualizationFactor;
+
+    REQUIRE(computeObservationAnnualizationFactor(500, 2.0) == Catch::Approx(250.0));
+    // Overlapping positions count once per position: 3 positions x 100 bars over 1 year.
+    REQUIRE(computeObservationAnnualizationFactor(300, 1.0) == Catch::Approx(300.0));
+    REQUIRE(computeObservationAnnualizationFactor(171, 9.21) == Catch::Approx(171.0 / 9.21));
+    // Clamped to at least 1
+    REQUIRE(computeObservationAnnualizationFactor(0, 5.0) == 1.0);
+    REQUIRE(computeObservationAnnualizationFactor(2, 10.0) == 1.0);
+    REQUIRE_THROWS_AS(computeObservationAnnualizationFactor(10, 0.0), std::invalid_argument);
+    REQUIRE_THROWS_AS(computeObservationAnnualizationFactor(10, -1.0), std::invalid_argument);
+    REQUIRE_THROWS_AS(computeObservationAnnualizationFactor(10, std::numeric_limits<double>::infinity()),
+                      std::invalid_argument);
+}

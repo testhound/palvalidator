@@ -12,7 +12,9 @@
 #ifndef __ANNUALIZER_H
 #define __ANNUALIZER_H
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <stdexcept>
 #include <ostream>
@@ -123,6 +125,25 @@ namespace mkc_timeseries
 				      trading_hours_per_day);
   }
 
+
+  /**
+   * @brief Annualization factor equal to the number of return observations per year.
+   *
+   * A per-observation statistic (e.g. the geometric mean of a series) compounds to a year
+   * over as many observations as the series has per year. Counting the observations stays
+   * correct when positions overlap: a bar held by k positions is k observations.
+   *
+   * @param observations Number of observations in the series the statistic is computed on.
+   * @param years        Length of the period the series covers, in years.
+   * @return max(1, observations / years).
+   * @throws std::invalid_argument if years is not positive and finite.
+   */
+  inline double computeObservationAnnualizationFactor(std::size_t observations, double years)
+  {
+    if (!(years > 0.0) || !std::isfinite(years))
+      throw std::invalid_argument("computeObservationAnnualizationFactor: years must be positive and finite.");
+    return std::max(1.0, static_cast<double>(observations) / years);
+  }
 
   /**
    * @brief Computes a participation-weighted effective annualization factor.

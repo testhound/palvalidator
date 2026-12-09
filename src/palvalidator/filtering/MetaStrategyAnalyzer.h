@@ -319,7 +319,7 @@ namespace palvalidator
       public:
         PyramidGateResults(bool regularPass, bool multiSplitPass, bool metaSelectionPass,
                           const BootstrapResults& bootResults, const meta::MetaCostHurdles& hurdles,
-                          double keff, std::size_t lMeta, const Num& metaAnnTrades,
+                          double backtestYears, std::size_t lMeta, const Num& metaAnnTrades,
                           const RegimeMixResult& regimeMixResult)
           : mRegularBootstrapPass(regularPass),
             mMultiSplitPass(multiSplitPass),
@@ -328,7 +328,7 @@ namespace palvalidator
             mAllGatesPassed(regularPass && multiSplitPass && metaSelectionPass && regimeMixResult.passed),
             mBootstrapResults(bootResults),
             mHurdles(hurdles),
-            mKeff(keff),
+            mBacktestYears(backtestYears),
             mLMeta(lMeta),
             mMetaAnnualizedTrades(metaAnnTrades)
         {}
@@ -344,7 +344,9 @@ namespace palvalidator
         const BootstrapResults& getBootstrapResults() const { return mBootstrapResults; }
         const meta::MetaCostHurdles& getHurdles() const { return mHurdles; }
         const RegimeMixResult& getRegimeMixResult() const { return mRegimeMixResult; }
-        double getKeff() const { return mKeff; }
+        /// Length of the level's back test in years; with a series' observation count it gives
+        /// that series' annualization factor (DESIGN.md 9.9).
+        double getBacktestYears() const { return mBacktestYears; }
         std::size_t getLMeta() const { return mLMeta; }
         const Num& getMetaAnnualizedTrades() const { return mMetaAnnualizedTrades; }
 
@@ -357,7 +359,7 @@ namespace palvalidator
 
         BootstrapResults mBootstrapResults;
         meta::MetaCostHurdles mHurdles;
-        double mKeff;
+        double mBacktestYears;
         std::size_t mLMeta;
         Num mMetaAnnualizedTrades;
       };
@@ -551,7 +553,7 @@ namespace palvalidator
          const mkc_timeseries::DateRange& oosBacktestingDates,
          mkc_timeseries::TimeFrame::Duration timeFrame,
          std::size_t Lmeta,
-         double annualizationFactor,
+         double backtestYears,                        // with the series length, the annualization factor
          const mkc_timeseries::BackTester<Num>* bt,  // for annualized trades in hurdle
          std::ostream& os
          ) const;
@@ -561,7 +563,8 @@ namespace palvalidator
        * @param bt BackTester instance to get high-res returns with dates
        * @param baseSecurity Base security for regime labeling
        * @param oosBacktestingDates OUT-OF-SAMPLE date range for regime labeling
-       * @param annualizationFactor Keff for annualizing returns
+       * @param backtestYears Back-test length in years; the gate annualizes with its series'
+       *        observations per year (closed position-bars / years, DESIGN.md 9.9)
        * @param requiredReturn Cost hurdle to compare against
        * @param blockLength Block length L for bootstrap resampling
        * @param outputStream Output stream for logging
@@ -572,7 +575,7 @@ namespace palvalidator
         const std::shared_ptr<BackTester<Num>>& bt,
         const std::shared_ptr<Security<Num>>& baseSecurity,
         const DateRange& oosBacktestingDates,
-        double annualizationFactor,
+        double backtestYears,
         const Num& requiredReturn,
         std::size_t blockLength,
         std::ostream& outputStream,
