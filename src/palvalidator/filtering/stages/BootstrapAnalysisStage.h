@@ -275,7 +275,8 @@ namespace palvalidator::filtering::stages
     {
       size_t blockLength;
       unsigned int medianHoldBars;
-      double barsPerYear;
+      double meanHoldBars;     ///< Mean bars per closed position (unrounded)
+      double barsPerYear;      ///< λ × meanHoldBars: in-market bars per year
       double lambdaTradesPerYear;
       double baseAnnFactor;
     };
