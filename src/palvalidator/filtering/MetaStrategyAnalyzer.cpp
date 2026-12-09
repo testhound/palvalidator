@@ -1683,12 +1683,13 @@ namespace palvalidator
       //
       // Implication: When trade-level bootstrapping is enabled, Gates 2 and 4
       // test the IID trade distribution while Gate 3 tests the bar-level
-      // return distribution. These are testing related but distinct properties:
-      // Gate 3 captures selection bias in the time domain; Gates 2 and 4
-      // capture the edge distribution across trades. This asymmetry is
-      // intentional and documented here to prevent future refactoring that
-      // inadvertently removes the bar-level gate under the mistaken assumption
-      // that trade-level bootstrapping should be applied uniformly.
+      // return distribution of the survivors' date-aligned average.
+      //
+      // What it does not do (DESIGN.md 9.11): it rebuilds the component average
+      // in each replicate but does not redo the selection of the survivors, so it
+      // does not correct for having selected them on the out-of-sample data. Nor
+      // does it follow the meta-strategy's own construction (one position at a
+      // time, both sides skipped, pyramiding).
       //
       // Future work: A trade-level selection-aware gate would require building
       // a sparse trade matrix aligned to a common timestamp index and

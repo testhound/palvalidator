@@ -1,10 +1,11 @@
 /**
  * @file MetaSelectionBootstrap.h
- * @brief Meta-level bootstrap for selection-bias-corrected confidence intervals.
+ * @brief Meta-level bootstrap of a meta-strategy rebuilt from its component series.
  *
- * Implements a two-layer bootstrap: the outer layer resamples strategies from
- * a pool, and the inner layer estimates the selected statistic, producing a
- * bias-corrected confidence interval that accounts for strategy selection effects.
+ * Each replicate resamples the components' series with one shared stationary block path,
+ * rebuilds the meta with the caller's builder and takes its geometric mean; the result is a
+ * percentile lower bound. It does not resample or re-select the components, so it does not
+ * correct for how they were selected (palvalidator DESIGN.md 9.11).
  *
  * Copyright (C) MKC Associates, LLC — All Rights Reserved.
  */
