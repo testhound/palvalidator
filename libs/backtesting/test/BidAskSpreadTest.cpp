@@ -246,27 +246,27 @@ TEST_CASE("EdgeSpreadCalculator::calculateProportionalSpreadsVector", "[BidAskSp
     series.addEntry(*entry3);
     series.addEntry(*entry4);
 
-    SECTION("Default 30-day window: emits one value per day once at least one valid pair exists")
+    // Windows count bars, as in the reference implementation: a window of n bars has n-1 pairs,
+    // and an estimate needs at least 3 bars and two pairs with tau = 1.
+
+    SECTION("A window longer than the series emits nothing")
     {
-        // With default window_len=30, there are 3 possible (t-1,t) days.
-        // The last pair (t2,t3) is invalid (H==L==C_{t-1}), but earlier valid pairs
-        // remain in the window, so we still emit a value for day t3.
-        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(series);
-        REQUIRE(spreads.size() == 3);
-        for (const auto& s : spreads) {
-            REQUIRE(s >= DecimalType(0.0)); // S = sqrt(S^2) is non-negative by construction
-        }
+        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(series); // default 30 bars
+        REQUIRE(spreads.empty());
     }
 
-    SECTION("Window size = 1: skips days where the current pair is invalid")
+    SECTION("A window covering all four bars emits one non-negative spread")
     {
-        // With window_len=1, the third day (t3) has an invalid pair (no-trade),
-        // and no earlier pairs are retained. Expect only the two earlier outputs.
-        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(series, /*window_len=*/1);
-        REQUIRE(spreads.size() == 2);
-        for (const auto& s : spreads) {
-            REQUIRE(s >= DecimalType(0.0));
-        }
+        // Pairs (t0,t1) and (t1,t2) have tau = 1; (t2,t3) is a no-trade pair with tau = 0.
+        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(series, /*window_len=*/4);
+        REQUIRE(spreads.size() == 1);
+        REQUIRE(spreads[0] >= DecimalType(0.0)); // S = sqrt(|S^2|) is non-negative
+    }
+
+    SECTION("Windows of fewer than three bars emit nothing")
+    {
+        REQUIRE(EdgeCalc::calculateProportionalSpreadsVector(series, /*window_len=*/1).empty());
+        REQUIRE(EdgeCalc::calculateProportionalSpreadsVector(series, /*window_len=*/2).empty());
     }
 
     SECTION("Series with less than 2 entries returns empty vector")
@@ -277,27 +277,29 @@ TEST_CASE("EdgeSpreadCalculator::calculateProportionalSpreadsVector", "[BidAskSp
         REQUIRE(spreads.empty());
     }
 
-    SECTION("Constant-price two-day series (no-trade) yields empty vector")
+    SECTION("Constant-price series (no-trade) yields empty vector")
     {
         OHLCSeries flat(TimeFrame::DAILY, TradingVolume::SHARES);
         flat.addEntry(*createEquityEntry("20240102", "100", "100", "100", "100", 1000));
         flat.addEntry(*createEquityEntry("20240103", "100", "100", "100", "100", 1000));
-        // Pair (t-1,t) has H_t == L_t == C_{t-1} → filtered out; window stays empty.
-        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(flat); 
+        flat.addEntry(*createEquityEntry("20240104", "100", "100", "100", "100", 1000));
+        // Every pair has H_t == L_t == C_{t-1}, so tau = 0 and there is no estimate.
+        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(flat, /*window_len=*/3);
         REQUIRE(spreads.empty());
     }
 
-    SECTION("Minimal viable two-day series produces one non-negative spread")
+    SECTION("Minimal viable three-day series produces one non-negative spread")
     {
-        OHLCSeries two(TimeFrame::DAILY, TradingVolume::SHARES);
-        two.addEntry(*createEquityEntry("20240102", "100", "103", "99", "101", 1000));
-        two.addEntry(*createEquityEntry("20240103", "101", "104", "100", "103", 1000));
-        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(two);
+        OHLCSeries three(TimeFrame::DAILY, TradingVolume::SHARES);
+        three.addEntry(*createEquityEntry("20240102", "100", "103", "99", "101", 1000));
+        three.addEntry(*createEquityEntry("20240103", "101", "104", "100", "103", 1000));
+        three.addEntry(*createEquityEntry("20240104", "102", "105", "101", "102", 1000));
+        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(three, /*window_len=*/3);
         REQUIRE(spreads.size() == 1);
         REQUIRE(spreads[0] >= DecimalType(0.0));
     }
 
-    SECTION("Larger, realistic month-long series (default window)")
+    SECTION("Larger, realistic month-long series: one value per full window")
     {
         OHLCSeries monthSeries(TimeFrame::DAILY, TradingVolume::SHARES);
         monthSeries.addEntry(*createEquityEntry("20230301", "150.1", "152.3", "149.8", "152.1", 1.2e6));
@@ -323,23 +325,10 @@ TEST_CASE("EdgeSpreadCalculator::calculateProportionalSpreadsVector", "[BidAskSp
         monthSeries.addEntry(*createEquityEntry("20230329", "158.0", "161.0", "157.8", "160.8", 2.1e6));
         monthSeries.addEntry(*createEquityEntry("20230330", "160.9", "162.5", "160.5", "162.2", 1.9e6));
 
-        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(monthSeries); // default window 30
-        REQUIRE(spreads.size() == 21); // 22 entries → up to 21 outputs when pairs are valid
-
-        bool hasPositive = false;
-        for (const auto& s : spreads) {
+        // 22 bars and a 21-bar window: windows end at bars 21 and 22.
+        auto spreads = EdgeCalc::calculateProportionalSpreadsVector(monthSeries, /*window_len=*/21);
+        REQUIRE(spreads.size() == 2);
+        for (const auto& s : spreads)
             REQUIRE(s >= DecimalType(0.0));
-            if (s > DecimalType(0.0)) hasPositive = true;
-        }
-        REQUIRE(hasPositive); // Expect at least some positive spreads
-    }
-
-    SECTION("Window-size sensitivity: smaller window (5) still emits non-negative values")
-    {
-        auto spreads5 = EdgeCalc::calculateProportionalSpreadsVector(series, /*window_len=*/5);
-        REQUIRE(spreads5.size() >= 2); // at least for first two valid pairs
-        for (const auto& s : spreads5) {
-            REQUIRE(s >= DecimalType(0.0));
-        }
     }
 }

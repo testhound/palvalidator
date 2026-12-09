@@ -7,9 +7,12 @@
 #include <numeric>
 #include <vector>
 #include <deque>
+#include <limits>
+#include <optional>
 #include "TimeSeries.h"
 #include "decimal_math.h"
 #include "DecimalConstants.h"
+#include "number.h"
 
 namespace mkc_timeseries
 {
@@ -434,33 +437,385 @@ namespace mkc_timeseries
         DecimalConstants<Decimal>::DecimalThree - DecimalConstants<Decimal>::DecimalTwo * DecimalSqrtConstants<Decimal>::getSqrt(2);
 
   /**
-   * @class EdgeSpreadCalculator
-   * @brief Implements the Ardia, Guidotti, and Kroencke (2022) EDGE bid-ask spread estimator.
+   * @class OhlcPriceVectors
+   * @brief The open, high, low and close prices of a time series as vectors of double.
    *
    * @details
-   * This class provides a static method to calculate a time series of the estimated
-   * bid-ask spread using all four Open, High, Low, and Close (OHLC) prices. The
-   * implementation is based on the research paper:
+   * The spread estimators work on products of log returns, which for liquid ETFs are of
+   * order 1e-8 to 1e-12. A fixed-point Decimal with 8 places (num::DefaultNumber) rounds
+   * these to zero, so the estimators compute in double. This class extracts the prices
+   * once, in time order. A price that is not strictly positive is stored as NaN, which the
+   * estimators treat as missing, as the reference implementation does.
    *
-   * **"Efficient Estimation of Bid-Ask Spreads from Open, High, Low, and Close Prices"**
-   * by David Ardia, Emanuele Guidotti, and Tim A. Kroencke.
+   * @param series The OHLC time series whose prices are extracted.
+   */
+  class OhlcPriceVectors
+  {
+  public:
+    /**
+     * @brief Extracts the prices of a time series.
+     * @param series The OHLC time series, any Decimal type convertible by num::to_double.
+     */
+    template <class Decimal, class LookupPolicy>
+    explicit OhlcPriceVectors(const OHLCTimeSeries<Decimal, LookupPolicy>& series)
+    {
+      const std::size_t n = series.getNumEntries();
+      mOpen.reserve(n);
+      mHigh.reserve(n);
+      mLow.reserve(n);
+      mClose.reserve(n);
+      for (auto it = series.beginSortedAccess(); it != series.endSortedAccess(); ++it)
+        {
+          mOpen.push_back(positiveOrNaN(num::to_double(it->getOpenValue())));
+          mHigh.push_back(positiveOrNaN(num::to_double(it->getHighValue())));
+          mLow.push_back(positiveOrNaN(num::to_double(it->getLowValue())));
+          mClose.push_back(positiveOrNaN(num::to_double(it->getCloseValue())));
+        }
+    }
+
+    /**
+     * @brief Builds the vectors from prices already in double.
+     * @param open Open prices in ascending time order.
+     * @param high High prices, same length.
+     * @param low Low prices, same length.
+     * @param close Close prices, same length.
+     * @throws std::invalid_argument if the lengths differ.
+     */
+    OhlcPriceVectors(std::vector<double> open, std::vector<double> high,
+                     std::vector<double> low, std::vector<double> close)
+      : mOpen(std::move(open)), mHigh(std::move(high)), mLow(std::move(low)), mClose(std::move(close))
+    {
+      if (mHigh.size() != mOpen.size() || mLow.size() != mOpen.size() || mClose.size() != mOpen.size())
+        throw std::invalid_argument("OhlcPriceVectors: open, high, low and close must have the same length");
+    }
+
+    /** @brief @return The open prices. */
+    const std::vector<double>& getOpen() const { return mOpen; }
+    /** @brief @return The high prices. */
+    const std::vector<double>& getHigh() const { return mHigh; }
+    /** @brief @return The low prices. */
+    const std::vector<double>& getLow() const { return mLow; }
+    /** @brief @return The close prices. */
+    const std::vector<double>& getClose() const { return mClose; }
+    /** @brief @return The number of bars. */
+    std::size_t size() const { return mOpen.size(); }
+
+  private:
+    static double positiveOrNaN(double x)
+    {
+      return x > 0.0 ? x : std::numeric_limits<double>::quiet_NaN();
+    }
+
+    std::vector<double> mOpen;
+    std::vector<double> mHigh;
+    std::vector<double> mLow;
+    std::vector<double> mClose;
+  };
+
+  /**
+   * @class EdgeSpreadEstimator
+   * @brief The EDGE bid-ask spread estimator of Ardia, Guidotti and Kroencke (2024), in double.
    *
-   * **Core Idea of the Algorithm:**
+   * @details
+   * "Efficient estimation of bid-ask spreads from open, high, low, and close prices",
+   * Journal of Financial Economics 161 (2024), https://doi.org/10.1016/j.jfineco.2024.103916.
    *
-   * The EDGE (Efficient Discrete Generalized Estimator) model is a sophisticated and
-   * statistically efficient estimator based on the Generalized Method of Moments (GMM).
+   * This follows the authors' reference implementation and pseudocode
+   * (https://github.com/eguidotti/bidask, MIT License, Copyright (c) 2024 Emanuele Guidotti)
+   * step for step, including its handling of missing prices (NaN), so the results agree with
+   * the reference to floating-point precision. libs/backtesting/test/BidAskSpreadReferenceTest.cpp
+   * checks that against values produced by the reference Python package.
    *
-   * It improves upon prior methods like Corwin-Schultz by:
-   * 1.  Using all available OHLC price information, not just High and Low.
-   * 2.  Constructing multiple "moment estimators" from the data.
-   * 3.  Optimally weighting these estimators to produce a final estimate with minimum variance.
+   * A window of n bars gives n-1 consecutive-bar pairs. An estimate is missing (std::nullopt)
+   * when the window has fewer than 3 bars, fewer than two pairs with tau = 1, or no open or
+   * close strictly inside the bar range (po = 0 or pc = 0). Unless sign is true the result is
+   * sqrt(|s^2|), so a negative squared spread is reported as a positive spread; with sign true
+   * it is returned with the sign of s^2.
    *
-   * This specific implementation computes the EDGE spread over a **rolling window**,
-   * providing a time-varying estimate of liquidity rather than a single static value.
-   * The spread for day `t` is estimated using data from the `window_len` preceding trading days.
+   * The class has only static methods.
+   */
+  class EdgeSpreadEstimator
+  {
+  public:
+    /**
+     * @brief Estimates the proportional spread over every bar of the input.
+     * @param prices The prices in ascending time order.
+     * @param sign Whether to return a signed estimate (negative when s^2 < 0).
+     * @return The spread (0.01 is 1%), or std::nullopt when it cannot be estimated.
+     */
+    static std::optional<double> estimate(const OhlcPriceVectors& prices, bool sign = false)
+    {
+      const LogPrices lp(prices);
+      return estimateRange(lp, 0, prices.size(), sign);
+    }
+
+    /**
+     * @brief Estimates the spread over each rolling window of width bars.
+     * @param prices The prices in ascending time order.
+     * @param width The number of bars in each window (the reference's width).
+     * @param sign Whether to return signed estimates.
+     * @return One entry per bar: the estimate for the window ending at that bar, or
+     *         std::nullopt for the first width-1 bars and for windows with no estimate.
+     * @throws std::invalid_argument if width is zero.
+     */
+    static std::vector<std::optional<double>>
+    rolling(const OhlcPriceVectors& prices, std::size_t width, bool sign = false)
+    {
+      if (width == 0)
+        throw std::invalid_argument("EdgeSpreadEstimator::rolling: width must be positive");
+      const LogPrices lp(prices);
+      std::vector<std::optional<double>> out(prices.size());
+      for (std::size_t last = width; last <= prices.size(); ++last)
+        out[last - 1] = estimateRange(lp, last - width, last, sign);
+      return out;
+    }
+
+  private:
+    /** Log prices and mid-range m = (h + l) / 2. */
+    class LogPrices
+    {
+    public:
+      explicit LogPrices(const OhlcPriceVectors& p)
+      {
+        const std::size_t n = p.size();
+        mO.resize(n);
+        mH.resize(n);
+        mL.resize(n);
+        mC.resize(n);
+        mM.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+          {
+            mO[i] = std::log(p.getOpen()[i]);
+            mH[i] = std::log(p.getHigh()[i]);
+            mL[i] = std::log(p.getLow()[i]);
+            mC[i] = std::log(p.getClose()[i]);
+            mM[i] = (mH[i] + mL[i]) / 2.0;
+          }
+      }
+
+      std::vector<double> mO, mH, mL, mC, mM;
+    };
+
+    /** Mean over the non-missing entries (numpy nanmean); NaN when all are missing. */
+    class NanMean
+    {
+    public:
+      void add(double x)
+      {
+        if (!std::isnan(x))
+          {
+            mSum += x;
+            ++mCount;
+          }
+      }
+      double mean() const { return mCount ? mSum / static_cast<double>(mCount) : std::nan(""); }
+      double sum() const { return mSum; }
+
+    private:
+      double mSum = 0.0;
+      std::size_t mCount = 0;
+    };
+
+    /** Indicator a != b, missing when either is missing. */
+    static double notEqual(double a, double b)
+    {
+      if (std::isnan(a) || std::isnan(b))
+        return std::nan("");
+      return a != b ? 1.0 : 0.0;
+    }
+
+    /** The estimate on bars [first, last). */
+    static std::optional<double>
+    estimateRange(const LogPrices& lp, std::size_t first, std::size_t last, bool sign)
+    {
+      if (last < first + 3)
+        return std::nullopt;
+
+      const std::size_t n = last - first - 1;   // number of pairs
+      std::vector<double> r1(n), r2(n), r3(n), r4(n), r5(n), tau(n);
+      NanMean mTau, mPo1, mPo2, mPc1, mPc2, mR1, mR3, mR5;
+      double tauSum = 0.0;
+
+      for (std::size_t k = 0; k < n; ++k)
+        {
+          const std::size_t i = first + k + 1;  // current bar; i - 1 is the previous bar
+          const double o = lp.mO[i], h = lp.mH[i], l = lp.mL[i], m = lp.mM[i];
+          const double h1 = lp.mH[i - 1], l1 = lp.mL[i - 1], c1 = lp.mC[i - 1], m1 = lp.mM[i - 1];
+
+          r1[k] = m - o;
+          r2[k] = o - m1;
+          r3[k] = m - c1;
+          r4[k] = c1 - m1;
+          r5[k] = o - c1;
+
+          tau[k] = (std::isnan(h) || std::isnan(l) || std::isnan(c1))
+            ? std::nan("") : ((h != l || l != c1) ? 1.0 : 0.0);
+          mTau.add(tau[k]);
+          if (!std::isnan(tau[k]))
+            tauSum += tau[k];
+          mPo1.add(tau[k] * notEqual(o, h));
+          mPo2.add(tau[k] * notEqual(o, l));
+          mPc1.add(tau[k] * notEqual(c1, h1));
+          mPc2.add(tau[k] * notEqual(c1, l1));
+          mR1.add(r1[k]);
+          mR3.add(r3[k]);
+          mR5.add(r5[k]);
+        }
+
+      const double pt = mTau.mean();
+      const double po = mPo1.mean() + mPo2.mean();
+      const double pc = mPc1.mean() + mPc2.mean();
+      if (tauSum < 2.0 || po == 0.0 || pc == 0.0)
+        return std::nullopt;
+
+      const double c1Mean = mR1.mean() / pt, c3Mean = mR3.mean() / pt, c5Mean = mR5.mean() / pt;
+      NanMean mX1, mX2, mX11, mX22;
+      for (std::size_t k = 0; k < n; ++k)
+        {
+          const double d1 = r1[k] - c1Mean * tau[k];
+          const double d3 = r3[k] - c3Mean * tau[k];
+          const double d5 = r5[k] - c5Mean * tau[k];
+          const double x1 = -4.0 / po * d1 * r2[k] + -4.0 / pc * d3 * r4[k];
+          const double x2 = -4.0 / po * d1 * r5[k] + -4.0 / pc * d5 * r4[k];
+          mX1.add(x1);
+          mX2.add(x2);
+          mX11.add(x1 * x1);
+          mX22.add(x2 * x2);
+        }
+
+      const double e1 = mX1.mean(), e2 = mX2.mean();
+      const double v1 = mX11.mean() - e1 * e1;
+      const double v2 = mX22.mean() - e2 * e2;
+      const double vt = v1 + v2;
+      const double s2 = vt > 0.0 ? (v2 * e1 + v1 * e2) / vt : (e1 + e2) / 2.0;
+      if (std::isnan(s2))
+        return std::nullopt;
+
+      double s = std::sqrt(std::abs(s2));
+      if (sign && s2 < 0.0)
+        s = -s;
+      return s;
+    }
+  };
+
+  /**
+   * @class CorwinSchultzEstimator
+   * @brief The Corwin and Schultz (2012) high-low spread estimator, in double, as in the
+   *        reference implementation.
    *
-   * @tparam Decimal The numeric type for price data (e.g., double, float).
-   * @tparam LookupPolicy The lookup policy used by the OHLCTimeSeries, required for template matching.
+   * @details
+   * "A Simple Way to Estimate Bid-Ask Spreads from Daily High and Low Prices", Journal of
+   * Finance 67(2), 2012. This follows the CS function of the bidask package
+   * (https://github.com/eguidotti/bidask, r/R/cs.R, MIT License, Copyright (c) 2024
+   * Emanuele Guidotti), including the paper's overnight adjustment: when the previous close
+   * lies outside the current bar's high-low range, the current high and low are shifted by
+   * the gap before the two-bar range is taken.
+   *
+   * Each pair of consecutive bars gives a two-day estimate S. Over a window the estimate is
+   * either the mean of the signed S (Variant::kSignedMean; its absolute value unless sign is
+   * true), or the mean after negative S are set to zero (Variant::kFlooredMean, the paper's
+   * monthly procedure). A window of n bars uses its n-1 pairs.
+   *
+   * The class has only static methods.
+   */
+  class CorwinSchultzEstimator
+  {
+  public:
+    /** How two-day estimates are combined over a window. */
+    enum class Variant { kSignedMean, kFlooredMean };
+
+    /**
+     * @brief The two-day estimate for each bar and its predecessor.
+     * @param prices The prices in ascending time order.
+     * @return One entry per bar; entry 0, and any entry with a missing price, is NaN.
+     */
+    static std::vector<double> twoDayEstimates(const OhlcPriceVectors& prices)
+    {
+      const std::size_t n = prices.size();
+      std::vector<double> s(n, std::nan(""));
+      const double k = 3.0 - 2.0 * std::sqrt(2.0);
+      for (std::size_t i = 1; i < n; ++i)
+        {
+          const double h = std::log(prices.getHigh()[i]), l = std::log(prices.getLow()[i]);
+          const double h1 = std::log(prices.getHigh()[i - 1]), l1 = std::log(prices.getLow()[i - 1]);
+          const double c1 = std::log(prices.getClose()[i - 1]);
+          // std::max and std::min do not propagate NaN, so check for missing prices first.
+          if (std::isnan(h) || std::isnan(l) || std::isnan(h1) || std::isnan(l1) || std::isnan(c1))
+            continue;
+          const double gap = std::max(0.0, c1 - h) + std::min(0.0, c1 - l);
+          const double ah = h + gap, al = l + gap;
+          const double b = (h - l) * (h - l) + (h1 - l1) * (h1 - l1);
+          const double g = (std::max(ah, h1) - std::min(al, l1)) * (std::max(ah, h1) - std::min(al, l1));
+          const double a = (std::sqrt(2.0 * b) - std::sqrt(b)) / k - std::sqrt(g / k);
+          s[i] = 2.0 * (std::exp(a) - 1.0) / (1.0 + std::exp(a));
+        }
+      return s;
+    }
+
+    /**
+     * @brief Estimates the spread over every bar of the input.
+     * @param prices The prices in ascending time order.
+     * @param variant How the two-day estimates are combined.
+     * @param sign For kSignedMean, whether to keep the sign of the mean.
+     * @return The spread, or std::nullopt with fewer than 2 bars or a missing price.
+     */
+    static std::optional<double>
+    estimate(const OhlcPriceVectors& prices, Variant variant, bool sign = false)
+    {
+      return combine(twoDayEstimates(prices), 1, prices.size(), variant, sign);
+    }
+
+    /**
+     * @brief Estimates the spread over each rolling window of width bars.
+     * @param prices The prices in ascending time order.
+     * @param width The number of bars in each window.
+     * @param variant How the two-day estimates are combined.
+     * @param sign For kSignedMean, whether to keep the sign of the mean.
+     * @return One entry per bar: the estimate for the window ending there, or std::nullopt.
+     * @throws std::invalid_argument if width is less than 2.
+     */
+    static std::vector<std::optional<double>>
+    rolling(const OhlcPriceVectors& prices, std::size_t width, Variant variant, bool sign = false)
+    {
+      if (width < 2)
+        throw std::invalid_argument("CorwinSchultzEstimator::rolling: width must be at least 2");
+      const std::vector<double> s = twoDayEstimates(prices);
+      std::vector<std::optional<double>> out(prices.size());
+      for (std::size_t last = width; last <= prices.size(); ++last)
+        out[last - 1] = combine(s, last - width + 1, last, variant, sign);
+      return out;
+    }
+
+  private:
+    /** Mean of s over [first, last); missing if any value is missing, as in the reference. */
+    static std::optional<double>
+    combine(const std::vector<double>& s, std::size_t first, std::size_t last, Variant variant, bool sign)
+    {
+      if (last <= first)
+        return std::nullopt;
+      double sum = 0.0;
+      for (std::size_t i = first; i < last; ++i)
+        {
+          if (std::isnan(s[i]))
+            return std::nullopt;
+          sum += (variant == Variant::kFlooredMean && s[i] < 0.0) ? 0.0 : s[i];
+        }
+      const double mean = sum / static_cast<double>(last - first);
+      return (variant == Variant::kSignedMean && !sign) ? std::abs(mean) : mean;
+    }
+  };
+
+  /**
+   * @class EdgeSpreadCalculator
+   * @brief Rolling EDGE spreads of an OHLC time series as Decimal values.
+   *
+   * @details
+   * A thin wrapper over EdgeSpreadEstimator, which computes in double and follows the
+   * reference implementation of Ardia, Guidotti and Kroencke (2024). See EdgeSpreadEstimator
+   * for the estimator and its references.
+   *
+   * @tparam Decimal The numeric type of the returned spreads.
+   * @tparam LookupPolicy The lookup policy of the OHLCTimeSeries.
    */
   template <class Decimal, class LookupPolicy = mkc_timeseries::LogNLookupPolicy<Decimal>>
   class EdgeSpreadCalculator
@@ -469,277 +824,58 @@ namespace mkc_timeseries
     enum class NegativePolicy { ClampToZero, Skip, Epsilon };
 
     /**
-     * @brief Calculates a vector of rolling proportional bid-ask spreads using the EDGE method.
+     * @brief Calculates rolling proportional spreads using the EDGE method.
      *
      * @details
-     * For each trading day `t` in the series (starting from the second day), this method
-     * estimates the proportional spread `S` by looking at a window of the preceding `window_len`
-     * valid trading day pairs. The result is a time series of spread estimates.
+     * One value is returned for each window of window_len bars (window_len - 1 consecutive
+     * pairs) that ends at a bar of the series and has an estimate; windows without an estimate
+     * (see EdgeSpreadEstimator) are left out. Values are |s| unless sign is true. A value that
+     * is not positive is handled by negPolicy: ClampToZero returns 0, Skip leaves it out, and
+     * Epsilon returns max(1e-8, tick / close) of the window's last bar.
      *
      * @param series The OHLC time series to analyze.
-     * @param window_len The number of trading days in the rolling window used for estimation.
-     * @param eps A small tolerance value for floating-point comparisons (e.g., checking if Open == High).
-     * @return A std::vector<Decimal> containing the proportional spread for each period. The vector
-     * will be shorter than the input series, as the first estimate is produced at t=2.
+     * @param window_len The number of bars in each window; at least 3 for any estimate.
+     * @param tick The instrument's tick; used only by NegativePolicy::Epsilon.
+     * @param negPolicy Handling of non-positive estimates.
+     * @param sign Whether to compute signed estimates.
+     * @return The proportional spreads (0.01 is 1%), in time order.
      */
     static std::vector<Decimal>
     calculateProportionalSpreadsVector(const OHLCTimeSeries<Decimal, LookupPolicy>& series,
-				       unsigned int window_len = 30,
-				       const Decimal& tick = DecimalConstants<Decimal>::DecimalZero,
-				       NegativePolicy negPolicy = NegativePolicy::ClampToZero,
-				       bool sign = false)
+                                       unsigned int window_len = 30,
+                                       const Decimal& tick = DecimalConstants<Decimal>::DecimalZero,
+                                       NegativePolicy negPolicy = NegativePolicy::ClampToZero,
+                                       bool sign = false)
     {
-      const std::size_t n = series.getNumEntries();
-      if (n < 2 || window_len == 0) {
-	return {};
-      }
-
-      // Decimal constants for the algorithm
-      const Decimal zero = DecimalConstants<Decimal>::DecimalZero;
-      const Decimal one  = DecimalConstants<Decimal>::DecimalOne;
-      const Decimal two  = DecimalConstants<Decimal>::DecimalTwo;
-      const Decimal four = two + two;
-      const Decimal neg_four = zero - four;
-
       std::vector<Decimal> spreads;
-      spreads.reserve(n - 1);
+      if (window_len == 0)
+        return spreads;
 
-      // Helpers for tolerance and epsilon
-      auto epsMin = []() -> Decimal {
-	return Decimal(1) / Decimal(100000000); // 1e-8
-      };
-      auto epsFromTick = [&](const Decimal& close_t) -> Decimal {
-	if (tick > zero && close_t > zero) {
-	  Decimal e = tick / close_t;                // ~proportional epsilon
-	  return (e > epsMin()) ? e : epsMin();      // floor at 1e-8
-	}
-	return epsMin();
-      };
-      auto almost_equal = [&](const Decimal& a, const Decimal& b, const Decimal& tol) -> bool {
-	const Decimal diff = DEC_NAMESPACE::abs(a - b);
-	return diff <= tol * (DEC_NAMESPACE::abs(a) + DEC_NAMESPACE::abs(b) + one);
-      };
+      const OhlcPriceVectors prices(series);
+      const auto estimates = EdgeSpreadEstimator::rolling(prices, window_len, sign);
+      const double tickValue = num::to_double(tick);
 
-      auto it = series.beginSortedAccess();
-      auto prev_it = it;
-      ++it;
-
-      // Holds per-day precomputed values
-      struct MomentData {
-	// rolling-means vector (34 entries)
-	std::vector<Decimal> x_values;
-      };
-
-      std::deque<MomentData> window_data;
-
-      for (; it != series.endSortedAccess(); ++it, ++prev_it)
-	{
-	  const auto& entry_t0 = *prev_it;
-	  const auto& entry_t1 = *it;
-
-	  // Extract OHLC prices
-	  const Decimal o0 = entry_t0.getOpenValue();
-	  const Decimal h0 = entry_t0.getHighValue();
-	  const Decimal l0 = entry_t0.getLowValue();
-	  const Decimal c0 = entry_t0.getCloseValue();
-
-	  const Decimal o1 = entry_t1.getOpenValue();
-	  const Decimal h1 = entry_t1.getHighValue();
-	  const Decimal l1 = entry_t1.getLowValue();
-	  const Decimal c1 = entry_t1.getCloseValue();
-
-	  // Basic price validity
-	  if (o0 <= zero || h0 <= zero || l0 <= zero || c0 <= zero ||
-	      o1 <= zero || h1 <= zero || l1 <= zero || c1 <= zero)
-	    {
-	      // Keep vector length consistent; policy: push literal zero for invalid prints
-	      spreads.push_back(zero);
-	      continue;
-	    }
-
-	  // Compute adaptive tolerance using current close
-	  const Decimal tol = epsFromTick(c1);
-
-	  // Compute log-prices
-	  const Decimal log_o0 = DEC_NAMESPACE::log(o0);
-	  const Decimal log_h0 = DEC_NAMESPACE::log(h0);
-	  const Decimal log_l0 = DEC_NAMESPACE::log(l0);
-	  const Decimal log_c0 = DEC_NAMESPACE::log(c0);
-	  const Decimal log_o1 = DEC_NAMESPACE::log(o1);
-	  const Decimal log_h1 = DEC_NAMESPACE::log(h1);
-	  const Decimal log_l1 = DEC_NAMESPACE::log(l1);
-	  const Decimal log_c1 = DEC_NAMESPACE::log(c1);
-
-	  const Decimal m0 = (log_h0 + log_l0) / two;
-	  const Decimal m1 = (log_h1 + log_l1) / two;
-
-	  // Log-returns
-	  const Decimal r1 = m1 - log_o1;
-	  const Decimal r2 = log_o1 - m0;
-	  const Decimal r3 = m1 - log_c0;
-	  const Decimal r4 = log_c0 - m0;
-	  const Decimal r5 = log_o1 - log_c0;
-
-	  // Indicator variables with tolerance tests
-	  const bool hl_diff = !almost_equal(log_h1, log_l1, tol);
-	  const bool lc_diff = !almost_equal(log_l1, log_c0, tol);
-	  const Decimal tau  = (hl_diff || lc_diff) ? one : zero;
-
-	  const Decimal po1 = tau * ( !almost_equal(log_o1, log_h1, tol) ? one : zero );
-	  const Decimal po2 = tau * ( !almost_equal(log_o1, log_l1, tol) ? one : zero );
-	  const Decimal pc1 = tau * ( !almost_equal(log_c0, log_h0, tol) ? one : zero );
-	  const Decimal pc2 = tau * ( !almost_equal(log_c0, log_l0, tol) ? one : zero );
-
-	  // Build the current moment vector (34 entries)
-	  MomentData current_data;
-	  current_data.x_values.resize(34);
-
-	  // Base products for rolling means
-	  current_data.x_values[0]  = r1 * r2;
-	  current_data.x_values[1]  = r3 * r4;
-	  current_data.x_values[2]  = r1 * r5;
-	  current_data.x_values[3]  = r4 * r5;
-	  current_data.x_values[4]  = tau;
-	  current_data.x_values[5]  = r1;
-	  current_data.x_values[6]  = tau * r2;
-	  current_data.x_values[7]  = r3;
-	  current_data.x_values[8]  = tau * r4;
-	  current_data.x_values[9]  = r5;
-
-	  // Squares & cross terms (as in the EDGE moment set)
-	  current_data.x_values[10] = pow(r1 * r2, 2);
-	  current_data.x_values[11] = pow(r3 * r4, 2);
-	  current_data.x_values[12] = pow(r1 * r5, 2);
-	  current_data.x_values[13] = pow(r4 * r5, 2);
-	  current_data.x_values[14] = (r1 * r2) * (r3 * r4);
-	  current_data.x_values[15] = (r1 * r5) * (r4 * r5);
-
-	  current_data.x_values[16] = (tau * r2) * r2;
-	  current_data.x_values[17] = (tau * r4) * r4;
-	  current_data.x_values[18] = (tau * r5) * r5;
-
-	  current_data.x_values[19] = (tau * r2) * (r1 * r2);
-	  current_data.x_values[20] = (tau * r4) * (r3 * r4);
-	  current_data.x_values[21] = (tau * r5) * (r1 * r5);
-	  current_data.x_values[22] = (tau * r4) * (r4 * r5);
-	  current_data.x_values[23] = (tau * r4) * (r1 * r2);
-	  current_data.x_values[24] = (tau * r2) * (r3 * r4);
-
-	  current_data.x_values[25] = (tau * r2) * r4;
-	  current_data.x_values[26] = (tau * r1) * (r4 * r5);
-	  current_data.x_values[27] = (tau * r5) * (r4 * r5);
-	  current_data.x_values[28] = (tau * r4) * r5;
-	  current_data.x_values[29] = tau * r5;
-
-	  // Open/Close boundary prob. components
-	  current_data.x_values[30] = po1;
-	  current_data.x_values[31] = po2;
-	  current_data.x_values[32] = pc1;
-	  current_data.x_values[33] = pc2;
-
-	  // Rolling window maintenance
-	  window_data.push_back(std::move(current_data));
-	  if (window_data.size() > window_len) {
-	    window_data.pop_front();
-	  }
-	  if (window_data.empty()) {
-	    continue;
-	  }
-
-	  // Rolling means m[0..33]
-	  std::vector<Decimal> m(34, zero);
-	  for (const auto& data : window_data) {
-	    for (size_t i = 0; i < 34; ++i) {
-	      m[i] += data.x_values[i];
-	    }
-	  }
-	  for (size_t i = 0; i < 34; ++i) {
-	    m[i] /= static_cast<Decimal>(window_data.size());
-	  }
-
-	  // Probabilities (means)
-	  const Decimal pt = m[4];
-	  const Decimal po = m[30] + m[31];
-	  const Decimal pc = m[32] + m[33];
-
-	  // Count of valid pairs in the window
-	  Decimal nt = zero;
-	  for (const auto& data : window_data) {
-	    nt += data.x_values[4];   // tau
-	  }
-
-	  // Gate: emit with ≥ 1 valid pair (not 2)
-	  if (nt < one) {
-	    continue;
-	  }
-
-	  // Safe denominators (avoid collapsing to exact zeros)
-	  const Decimal pt_safe = (pt > tol) ? pt : tol;
-	  const Decimal po_safe = (po > tol) ? po : tol;
-	  const Decimal pc_safe = (pc > tol) ? pc : tol;
-
-	  try {
-	    // Input vectors
-	    const Decimal a1  = neg_four / po_safe;
-	    const Decimal a2  = neg_four / pc_safe;
-	    const Decimal a3  = m[5]  / pt_safe;
-	    const Decimal a4  = m[8]  / pt_safe;
-	    const Decimal a5  = m[7]  / pt_safe;
-	    const Decimal a6  = m[9]  / pt_safe;
-
-	    const Decimal a12 = two * a1 * a2;
-	    const Decimal a11 = a1 * a1;
-	    const Decimal a22 = a2 * a2;
-	    const Decimal a33 = a3 * a3;
-	    const Decimal a55 = a5 * a5;
-	    const Decimal a66 = a6 * a6;
-
-	    // Expectations
-	    const Decimal e1 = a1 * (m[0] - a3 * m[6]) + a2 * (m[1] - a4 * m[7]);
-	    const Decimal e2 = a1 * (m[2] - a3 * m[29]) + a2 * (m[3] - a4 * m[9]);
-
-	    // Variances
-	    const Decimal v1 = -pow(e1, 2) + (a11 * (m[10] - two * a3 * m[19] + a33 * m[16]) +
-					      a22 * (m[11] - two * a5 * m[20] + a55 * m[17]) +
-					      a12 * (m[14] - a3 * m[24] - a5 * m[23] + a3 * a5 * m[25]));
-	    const Decimal v2 = -pow(e2, 2) + (a11 * (m[12] - two * a3 * m[21] + a33 * m[18]) +
-					      a22 * (m[13] - two * a6 * m[22] + a66 * m[17]) +
-					      a12 * (m[15] - a3 * m[27] - a6 * m[26] + a3 * a6 * m[28]));
-
-	    // Square spread s^2
-	    const Decimal vt = v1 + v2;
-	    Decimal s2;
-	    if (vt > zero) {
-	      s2 = (v2 * e1 + v1 * e2) / vt;
-	    } else {
-	      s2 = (e1 + e2) / two;
-	    }
-
-	    // Root and sign
-	    Decimal s = DEC_NAMESPACE::sqrt(DEC_NAMESPACE::abs(s2));
-	    if (sign) {
-	      s *= (s2 > zero) ? one : (zero - one);
-	    }
-
-	    // Apply NegativePolicy & near-zero handling
-	    if (s <= tol) {
-	      if (negPolicy == NegativePolicy::Skip) {
-		continue;   // drop degenerate obs
-	      } else if (negPolicy == NegativePolicy::Epsilon) {
-		spreads.push_back(epsFromTick(c1));
-		continue;
-	      } // ClampToZero: fall through to push literal zero
-	    }
-
-	    spreads.push_back(s);
-	  }
-	  catch (const std::domain_error& e) {
-	    // Preserve existing behavior—skip bad period, warn on stderr
-	    std::cerr << "Warning: Skipping a period in vector calculation due to math error: "
-		      << e.what() << std::endl;
-	  }
-	}
-
+      for (std::size_t i = 0; i < estimates.size(); ++i)
+        {
+          if (!estimates[i])
+            continue;
+          const double s = *estimates[i];
+          if (s > 0.0)
+            {
+              spreads.push_back(Decimal(s));
+              continue;
+            }
+          if (negPolicy == NegativePolicy::Skip)
+            continue;
+          if (negPolicy == NegativePolicy::Epsilon)
+            {
+              const double close = prices.getClose()[i];
+              const double e = (tickValue > 0.0 && close > 0.0) ? tickValue / close : 0.0;
+              spreads.push_back(Decimal(std::max(1e-8, e)));
+            }
+          else
+            spreads.push_back(DecimalConstants<Decimal>::DecimalZero);
+        }
       return spreads;
     }
   };
