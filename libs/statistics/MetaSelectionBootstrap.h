@@ -91,15 +91,19 @@ namespace palvalidator
        * @param confidenceLevel  Confidence level in (0, 1).
        * @param meanBlockLength  Mean block length L for the stationary bootstrap.
        * @param periodsPerYear   Annualisation factor (e.g., 252 for daily).
+       * @param winsorize        Whether the geometric mean winsorizes (GeoMeanStat's adaptive mode);
+       *                         the meta-strategy analysis passes false.
        */
       MetaSelectionBootstrap(std::size_t B,
 			     double confidenceLevel,
 			     std::size_t meanBlockLength,
-			     double periodsPerYear)
+			     double periodsPerYear,
+			     bool winsorize = true)
 	: mB(B),
 	  mCL(confidenceLevel),
 	  mL(meanBlockLength),
-	  mPPY(periodsPerYear)
+	  mPPY(periodsPerYear),
+	  mWinsorize(winsorize)
       {
 	if (mB < 400)
 	  throw std::invalid_argument("MetaSelectionBootstrap: B should be >= 400");
@@ -141,7 +145,7 @@ namespace palvalidator
 	// Statistic (log-aware geometric mean) with your ruin/winsor guards.
 	mkc_timeseries::GeoMeanStat<Num> geoStat(
 						 /*clip_ruin=*/true,
-						 /*winsor_small_n=*/true,
+						 /*winsor_small_n=*/mWinsorize,
 						 /*winsor_alpha=*/0.02,
 						 /*ruin_eps=*/1e-8   // double overload expected
 						 );
@@ -243,6 +247,7 @@ namespace palvalidator
       double      mCL;
       std::size_t mL;
       double      mPPY;
+      bool        mWinsorize;
     };
 
   }

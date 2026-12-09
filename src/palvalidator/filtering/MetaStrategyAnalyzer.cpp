@@ -31,6 +31,7 @@
 #include "TradeResampling.h"
 #include "filtering/PositionSizingCalculator.h"
 #include "filtering/MetaVerdict.h"
+#include "filtering/MetaGeoMean.h"
 #include <fstream>
 #include <boost/io/ios_state.hpp>
 
@@ -767,7 +768,7 @@ namespace palvalidator
       const double ppy         = mkc_timeseries::computeObservationAnnualizationFactor(T, backtestYears);
       logObservationFactor(os, "MetaSel", T, "date-aligned bars in the market", backtestYears, ppy, 0.0);
 
-      palvalidator::analysis::MetaSelectionBootstrap<NumT, Rng> msb(outerB, cl, Lmean, ppy);
+      palvalidator::analysis::MetaSelectionBootstrap<NumT, Rng> msb(outerB, cl, Lmean, ppy, meta::kMetaWinsorize);
 
       // Builder: for each bar t, average only components that are present at t:
       // meta[t] = sum_k values[k][t] / sum_k indicators[k][t], with k over 0..C-1.
@@ -1148,14 +1149,16 @@ namespace palvalidator
       RunnerStationary runnerStat(cfg, blockLength, mNumResamples,
                                    mConfidenceLevel.getAsDouble(),
                                    annualizationFactor, policy,
-                                   metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_STATIONARY));
+                                   metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_STATIONARY),
+                                   meta::kMetaWinsorize);
 
       auto resStat = runnerStat.run(metaReturns, compactLabels, outputStream);
 
       RunnerFixed runnerFixed(cfg, blockLength, mNumResamples,
                               mConfidenceLevel.getAsDouble(),
                               annualizationFactor, policy,
-                              metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_FIXED));
+                              metaSeedKey(palvalidator::seeding::MetaSite::REGIME_MIX_FIXED),
+                              meta::kMetaWinsorize);
 
       auto resFixed = runnerFixed.run(metaReturns, compactLabels, outputStream);
 
@@ -2131,7 +2134,7 @@ namespace palvalidator
         std::ostream& outputStream) const
     {
       const Num am = StatUtils<Num>::computeMean(metaReturns);
-      const Num gm = GeoMeanStat<Num>{}(metaReturns);
+      const Num gm = meta::makeMetaGeoMeanStat<Num>()(metaReturns);
       outputStream << "      Per-period point estimates (pre-annualization): "
                    << "Arithmetic mean =" << (am * DecimalConstants<Num>::DecimalOneHundred) << "%, "
                    << "Geometric mean =" << (gm * DecimalConstants<Num>::DecimalOneHundred) << "%\n";
@@ -2204,7 +2207,7 @@ namespace palvalidator
                                            .with_tags({seeding::kBarLevel, blockLength}));
 
       // Bootstrap portfolio series
-      GeoMeanStat<Num> statGeo;
+      GeoMeanStat<Num> statGeo = meta::makeMetaGeoMeanStat<Num>();
       BlockBCA metaGeo(metaReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, metaSampler,
                        geoStream);
       BlockBCA metaMean(metaReturns, mNumResamples, mConfidenceLevel.getAsDouble(),
@@ -2276,7 +2279,7 @@ namespace palvalidator
       const seeding::Provider meanStream(metaSeedKey(seeding::MetaSite::BOOTSTRAP_MEAN).with_tag(seeding::kTradeLevel));
       
       ResamplerT iidSampler;
-      GeoStat statGeo;
+      GeoStat statGeo = meta::makeMetaLogBarsGeoMeanStat<Num>();
 
       TradeBCA metaGeo(logTrades, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, iidSampler, geoStream);
       TradeBCA metaMean(tradeReturns, mNumResamples, mConfidenceLevel.getAsDouble(), statMean, iidSampler,
@@ -2418,7 +2421,7 @@ namespace palvalidator
 
 	  // BCa on per-period geometric mean with stationary block bootstrap
 	  
-	  GeoMeanStat<Num> statGeo;
+	  GeoMeanStat<Num> statGeo = meta::makeMetaGeoMeanStat<Num>();
 	  using ResamplerT = palvalidator::resampling::StationaryMaskValueResamplerAdapter<Num>;
 	  ResamplerT sampler(blockLength);
 	  using TradeT = Num;
@@ -2500,7 +2503,7 @@ namespace palvalidator
 	    }
 
 	  ResamplerT sampler;
-	  GeoStat statGeo;
+	  GeoStat statGeo = meta::makeMetaLogBarsGeoMeanStat<Num>();
 
 	  // Run IID BCa on the log-transformed slice
 	  TradeBCA bca(logTrades, numResamples, confidenceLevel, statGeo, sampler, sliceStream);

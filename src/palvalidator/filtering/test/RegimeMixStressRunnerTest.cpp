@@ -331,3 +331,28 @@ TEST_CASE("RegimeMixStressRunner: seeded streams give the same bounds on every r
     CHECK(bounds(42) == first);
     CHECK(bounds(43) != first);
 }
+
+TEST_CASE("RegimeMixStressRunner: winsorize=false keeps the loss tail in the bound",
+          "[RegimeMixRunner][Winsor]")
+{
+    using D = DecimalType;
+    const std::size_t L = 6;
+    const std::size_t N = 1200;
+    auto labels  = buildCyclicBlockLabels(N, L, /*S=*/3);
+    auto returns = buildEncodedReturns<D>(labels, "0.0010", "0.0015", "0.0020");
+    // 12 large losses: the winsorizer (24 per tail at this n) would replace them.
+    for (std::size_t i = 50; i < N; i += 100)
+        returns[i] = createDecimal("-0.10");
+    std::vector<RegimeMix> mixes = { RegimeMix("Equal", {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}) };
+    RegimeMixConfig cfg(mixes, 0.5, L + 5);
+    palvalidator::filtering::ValidationPolicy policy(createDecimal("0.0"));
+
+    auto bound = [&](bool winsorize) {
+        RegimeMixStressRunner<D> runner(cfg, L, 300, 0.90, 1.0, policy, testKey(7), winsorize);
+        std::ostringstream os;
+        return runner.run(returns, labels, os).perMix().front().annualizedLowerBound();
+    };
+
+    CHECK(bound(false) < bound(true));
+    CHECK(bound(false) < D(0));
+}
