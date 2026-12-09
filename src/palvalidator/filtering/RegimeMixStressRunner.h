@@ -61,6 +61,9 @@ namespace palvalidator
        * @param validationPolicy The policy containing the Cost Hurdle the strategy must clear.
        * @param seedKey The key of this runner's random streams; each mix's bootstrap uses the key
        *                and the mix's position (DESIGN.md 8.9).
+       * @param winsorize Whether the geometric mean winsorizes (GeoMeanStat's adaptive mode). The
+       *                single-strategy regime-mix stage keeps the default; the meta-strategy passes
+       *                false (DESIGN.md 9.11).
        */
       RegimeMixStressRunner(const RegimeMixConfig &config,
                             std::size_t L,
@@ -68,14 +71,16 @@ namespace palvalidator
                             double confidenceLevel,
                             double annualizationFactor,
                             const palvalidator::filtering::ValidationPolicy& validationPolicy,
-                            mkc_timeseries::rng_utils::CRNKey seedKey)
+                            mkc_timeseries::rng_utils::CRNKey seedKey,
+                            bool winsorize = true)
           : mConfig(config),
             mL(std::max<std::size_t>(2, L)),
             mNumResamples(numResamples),
             mConfidenceLevel(confidenceLevel),
             mAnnualizationFactor(annualizationFactor),
             mValidationPolicy(validationPolicy),
-            mSeedKey(std::move(seedKey))
+            mSeedKey(std::move(seedKey)),
+            mWinsorize(winsorize)
       {
       }
 
@@ -222,7 +227,7 @@ namespace palvalidator
 	       mConfig.minBarsPerRegime()
 	       );
 
-            GeoMeanStat<Num> statGeo;
+            GeoMeanStat<Num> statGeo(/*clip_ruin=*/true, /*winsor_small_n=*/mWinsorize);
             const ProviderT provider(mSeedKey.with_tag(static_cast<std::uint64_t>(mixIndex)));
             MixBCA bcaGeo(returns, mNumResamples, mConfidenceLevel, statGeo, sampler, provider);
 
@@ -260,6 +265,7 @@ namespace palvalidator
       double mAnnualizationFactor;
       const palvalidator::filtering::ValidationPolicy& mValidationPolicy;
       mkc_timeseries::rng_utils::CRNKey mSeedKey;
+      bool mWinsorize;
     };
 
   } // namespace analysis

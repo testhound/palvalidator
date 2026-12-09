@@ -58,3 +58,24 @@ TEST_CASE("MetaSelectionBootstrap — basic selection-aware CI on equal-weight m
   REQUIRE(res.lbAnnualized < 0.40);
   REQUIRE(res.lbAnnualized > -0.10);
 }
+
+TEST_CASE("MetaSelectionBootstrap — winsorize=false keeps the loss tail in the bound", "[MetaSel][Bootstrap][Winsor]") {
+  using Num = double;
+  using Rng = randutils::mt19937_rng;
+
+  // 400 bars of small gains with 3 large losses: the winsorizer (8 per tail at this n) replaces
+  // the losses in all but the rarest replicates.
+  const std::size_t n = 400;
+  std::vector<Num> comp(n, 0.002);
+  for (std::size_t i = 50; i < n; i += 150) comp[i] = -0.10;
+  typename MetaSelectionBootstrap<Num>::Matrix components{comp};
+  auto identity = [](const typename MetaSelectionBootstrap<Num>::Matrix& mats) { return mats.front(); };
+
+  auto bound = [&](bool winsorize) {
+    MetaSelectionBootstrap<Num> msb(800, 0.95, 4, 1.0, winsorize);
+    Rng rng(11u);
+    return msb.run(components, identity, rng).lbPerPeriod;
+  };
+
+  CHECK(bound(false) < bound(true) - 1e-4);
+}

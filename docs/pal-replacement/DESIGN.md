@@ -2737,3 +2737,56 @@ hurdles.
 **Effect** (SPY 2017–2026, SPY 2021–2025, IEF, IEF same-day exits): level-0 verdicts unchanged
 (pass, pass, fail, fail), no gate skipped. Every level-0 bound is unchanged; the regime-mix median
 over the hurdle falls by the stress − base gap (70, 30, 44, 25 bp).
+
+### 9.11 Meta-strategy: no winsorizing, a trade-level regime-mix gate, what the selection-aware gate does (done)
+
+**No winsorizing.** Every geometric mean of the meta-strategy analysis (the point estimate, the
+regular gate, the multi-split slices, the regime-mix gate and the selection-aware gate) is taken
+without winsorizing, as in the single-strategy stage. The library statistics winsorize by
+default, and on the meta's position-bars (n > 100) that clipped about 2% of the values per tail
+on every series: a fixed trim, not a small-sample guard, whose direction depended on which tail
+was heavier. `MetaGeoMean.h` builds the meta's statistics; `RegimeMixStressRunner` and
+`MetaSelectionBootstrap` take a `winsorize` constructor argument (default on, so the
+single-strategy regime-mix stage is unchanged).
+
+**Trade-level regime-mix gate** (trade-level mode). Each closed trade is labeled with the
+volatility regime (OOS volatility terciles, as before) of its entry date. For each of the same
+six mixes, a BCa bootstrap draws whole trades within regimes in the mix's proportions (largest
+remainder) and bounds the geometric mean of the drawn trades' position-bars, annualized by
+closed position-bars per year (§9.9). A mix passes when its bound clears the higher of the base
+and stress hurdles; the gate passes when at least 50% of the mixes do. There is one runner and no
+50 bp forgiveness (the forgiveness arbitrated between the stationary and fixed-block bar runners,
+which are gone). No bar of one trade is joined to a bar of another, which the bar-level gate did.
+
+- **Thin regimes.** If any regime the out-of-sample period visits has fewer than 10 trades, the
+  gate is SKIP with the reason (so level 0 is INSUFFICIENT DATA, §9.10). The regime is not
+  dropped, since dropping it would remove the stress the mixes put on it.
+- **Independence.** Resampling trades one at a time assumes they are independent. That holds at
+  level 0, which holds one position at a time; at pyramided levels positions overlap and are
+  correlated, so the gate there understates the spread. Levels 1–3 are information only (§9.10).
+- **Block-length sensitivity check.** It varied the bar bootstrap's block length; trade-level mode
+  has no block length, and it no longer runs there.
+- Bar-level mode keeps the bar-level regime-mix gate and the sensitivity check, without
+  winsorizing.
+
+**What the selection-aware gate does.** Kept as it is for now. It backtests each surviving
+strategy on its own over the out-of-sample period, takes the bars on which any survivor is in
+the market, averages the survivors present on each bar, and resamples those dates with one shared
+stationary block path (so concurrent bars stay together), giving a percentile lower bound of the
+geometric mean. It rebuilds this component average in each replicate but does **not** redo the
+selection of the survivors, so it does not correct for having selected them on the out-of-sample
+data; its name overstates it. It also ignores the meta-strategy's own construction (one position
+at a time, both sides skipped when long and short fire together, pyramiding), which is why it is
+the same at every level.
+
+**Effect** (level 0; today = master before this change, branch = this change):
+
+| Run | Regular LB | Multi-split LB | Selection-aware LB | Regime mix (median over hurdle; lowest mix) | Verdict |
+|---|---|---|---|---|---|
+| SPY 2017–2026 (hurdle 8.70) | 44.22 → 48.10 | 42.72 → 47.25 | 48.4 → 51.6 | bar 3664 bp → trade 4652 bp; 44.05 | PASS → PASS |
+| SPY 2021–2025 (8.30) | 16.82 → 17.41 | 14.09 → 13.87 | 20.3 → 20.7 | 719 → 949 bp; 13.07 | PASS → PASS |
+| IEF (8.44) | 5.66 → 5.89 | 3.03 → 3.05 | 7.8 → 7.9 | −267 → −192 bp; 5.47 | FAIL → FAIL |
+| IEF same-day exits (8.25) | 4.92 → 4.73 | 3.48 → 3.62 | 5.1 → 5.2 | −369 → −311 bp; 4.29 | FAIL → FAIL |
+
+No gate skipped: the thinnest regime had 17 trades (IEF same-day exits). The lowest trade-level
+mix is HighVolFav in all four runs.
