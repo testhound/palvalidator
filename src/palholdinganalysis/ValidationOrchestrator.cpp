@@ -97,27 +97,29 @@ namespace palholdinganalysis
     }
 
     /**
-     * Harvest the per-pattern dated returns from a completed backtest.
-     * This delegates to BackTester::getAllHighResReturnsWithDates which
-     * returns one (date, return) pair per in-position bar.
+     * Harvest the per-pattern dated returns from a completed backtest, net
+     * of the cost model. This delegates to
+     * BackTester::getAllHighResNetReturnsWithDates which returns one
+     * (date, return) pair per in-position bar.
      *
      * The returned vector may be empty for patterns that produced no
      * trades over the OOS period.
      */
     PatternDatedReturns harvestDatedReturns(
-        const std::shared_ptr<BackTester<Decimal>>& backtester)
+        const std::shared_ptr<BackTester<Decimal>>& backtester,
+        const mkc_timeseries::TradeCostModel<Decimal>& costModel)
     {
       // BackTester exposes the cloned strategy via its strategy list.
       // We use the first (and only) strategy because we built the
       // backtester with exactly one PalLongStrategy or PalShortStrategy.
-      // getAllHighResReturnsWithDates takes a raw BacktesterStrategy*
+      // getAllHighResNetReturnsWithDates takes a raw BacktesterStrategy*
       // (the StrategyPtr typedef), so we extract via .get().
       if (backtester->getNumStrategies() == 0)
         return {};
 
       auto stratIt = backtester->beginStrategies();
       const auto& strategyShared = *stratIt;
-      return backtester->getAllHighResReturnsWithDates(strategyShared.get());
+      return backtester->getAllHighResNetReturnsWithDates(strategyShared.get(), costModel);
     }
 
   } // anonymous namespace
@@ -162,7 +164,7 @@ namespace palholdinganalysis
       {
         auto backtester = runOnePatternBacktest(
             pattern, security, oosDates, timeFrame, hp, isLong);
-        result.push_back(harvestDatedReturns(backtester));
+        result.push_back(harvestDatedReturns(backtester, *mRequest.getCostModel()));
         ++patternCount;
       }
       catch (const std::exception& e)

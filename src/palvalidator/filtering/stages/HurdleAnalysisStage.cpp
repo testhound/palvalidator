@@ -1,6 +1,7 @@
 #include "filtering/stages/HurdleAnalysisStage.h"
 #include "filtering/FilteringTypes.h"
 #include "BackTester.h"
+#include "PalStrategy.h"
 #include <sstream>
 #include <iomanip>
 
@@ -34,36 +35,25 @@ namespace palvalidator::filtering::stages
     Num annualizedTrades = Num(lambdaTradesPerYear);
     R.annualizedTrades = annualizedTrades;
 
-    // ── 2) Compute the trading spread cost hurdle ─────────────────────────────
-    // Uses either configured per-side slippage or OOS mean round-trip,
-    // multiplied by λ (trades/year). Implementation is in TradingHurdleCalculator.
-    R.finalRequiredReturn = mHurdleCalculator.calculateTradingSpreadCost(
-									 annualizedTrades, ctx.oosSpreadStats);  // λ × roundTrip
-    // (see TradingHurdleCalculator::calculateTradingSpreadCost) :contentReference[oaicite:1]{index=1}
+    // ── 2) The mean round-trip cost of the strategy's trades under the cost model ──
+    const auto& costModel = effectiveCostModel(ctx);
+    Num meanRoundTrip = mkc_timeseries::DecimalConstants<Num>::DecimalZero;
+    if (ctx.clonedStrategy)
+      meanRoundTrip =
+        ctx.clonedStrategy->getStrategyBroker().getClosedPositionHistory().getMeanRoundTripCost(costModel);
+    R.meanRoundTripCost = meanRoundTrip;
 
-    // ── 3) Derive per-side used (for logging only) ────────────────────────────
-    // hurdle = λ * (2 * perSide)  ⇒  perSide = hurdle / (2 * λ)
-    const Num two = mkc_timeseries::DecimalConstants<Num>::DecimalTwo;
-    Num perSideUsed = mkc_timeseries::DecimalConstants<Num>::DecimalZero;
-
-    if (annualizedTrades > mkc_timeseries::DecimalConstants<Num>::DecimalZero) {
-      perSideUsed = R.finalRequiredReturn / (two * annualizedTrades);
-    }
-    else if (ctx.oosSpreadStats) {
-      // If λ is unavailable, fall back to OOS mean (round-trip)/2 for log clarity
-      perSideUsed = ctx.oosSpreadStats->mean / two;
-    }
-
-    const Num roundTrip = two * perSideUsed;
+    // ── 3) Hurdle = λ × mean round trip (DESIGN.md 9.7) ───────────────────────
+    R.finalRequiredReturn = mHurdleCalculator.calculateTradingCostHurdle(annualizedTrades, meanRoundTrip);
 
     // ── 4) Log summary (clarify that 'annualizedTrades' is λ) ─────────────────
     os << std::fixed << std::setprecision(8)
        << "   [HurdleAnalysis] Components: "
        << "tradesPerYear(λ)=" << annualizedTrades
-       << " perSide=" << perSideUsed
-       << " roundTrip=" << roundTrip
+       << " meanRoundTrip=" << meanRoundTrip
        << " hurdle=" << R.finalRequiredReturn
-       << " (" << (R.finalRequiredReturn * 100).getAsDouble() << "%)\n";
+       << " (" << (R.finalRequiredReturn * 100).getAsDouble() << "%)"
+       << " [cost stress: the returns are already net of one round trip]\n";
 
     // This stage only computes the hurdle; pass/fail happens later in the pipeline.
     return R;

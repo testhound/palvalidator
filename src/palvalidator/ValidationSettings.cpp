@@ -137,6 +137,8 @@ namespace palvalidator
             "to the Unadjusted method's permutation test (the other methods always use N1_MaxDestruction)"});
       f(s.riskFreeRatePercent, "riskFreeRatePercent", bootstrap);
       f(s.riskPremiumPercent, "riskPremiumPercent", bootstrap);
+      f(s.costModel, "costModel", bootstrap);
+      f(s.costPerSidePercent, "costPerSidePercent", bootstrap);
     }
 
     // Whether a run uses the setting; nothing if that depends on a method not known yet.
@@ -159,7 +161,8 @@ namespace palvalidator
     const char* const kSettingKeys[] = {
       "pipeline", "survivorFile", "permutations", "pValueThreshold", "bootstrapSamples", "bootstrapType",
       "sameDayExits", "maxHoldingBarsLong", "maxHoldingBarsShort", "method", "falseDiscoveryRate",
-      "partitionByFamily", "permutationPolicy", "nullModel", "riskFreeRatePercent", "riskPremiumPercent"};
+      "partitionByFamily", "permutationPolicy", "nullModel", "riskFreeRatePercent", "riskPremiumPercent",
+      "costModel", "costPerSidePercent"};
 
     // The option for each profile key, for the shared value checks.
     const char* optionForKey(const std::string& key)
@@ -180,7 +183,9 @@ namespace palvalidator
         {"permutationPolicy", "--permutation-policy"},
         {"nullModel", "--null-model"},
         {"riskFreeRatePercent", "--risk-free-rate"},
-        {"riskPremiumPercent", "--risk-premium"}};
+        {"riskPremiumPercent", "--risk-premium"},
+        {"costModel", "--cost-model"},
+        {"costPerSidePercent", "--cost-per-side"}};
       for (const auto& [k, option] : kKeys)
         if (key == k)
           return option;
@@ -281,6 +286,19 @@ namespace palvalidator
       else if (option == "--risk-premium")
         setOnce(s.riskPremiumPercent,
                 parseNumber(label, value, -100.0, 100.0, "a percentage between -100 and 100"), label, source);
+      else if (option == "--cost-model") {
+        CostModelKind kind;
+        if (v == "tick-atr")
+          kind = CostModelKind::kTickAtr;
+        else if (v == "fixed")
+          kind = CostModelKind::kFixedPerSide;
+        else
+          throw ValidationSettingsError(badValue(label, value, "tick-atr or fixed"));
+        setOnce(s.costModel, kind, label, source);
+      }
+      else if (option == "--cost-per-side")
+        setOnce(s.costPerSidePercent, parseNumber(label, value, -1e-300, 100.0, "a percentage from 0 to 100"), label,
+                source);
       else
         throw ValidationSettingsError("unknown validation option " + option);
     }
@@ -339,6 +357,11 @@ namespace palvalidator
         throw ValidationSettingsError(setting.source + " is not used by this run: it applies only " + use.where +
                                       ".");
     });
+    if (s.costPerSidePercent.fromCommandLine() && isBootstrapMode(pipeline) &&
+        costModelKind(s) != CostModelKind::kFixedPerSide)
+      throw ValidationSettingsError(s.costPerSidePercent.source +
+                                    " is not used by this run: it applies only with the fixed cost model "
+                                    "(--cost-model fixed).");
   }
 
   void dropUnusedProfileSettings(ValidationSettings& s, PipelineMode pipeline, std::optional<ValidationMethod> method)
@@ -352,6 +375,12 @@ namespace palvalidator
         s.notUsedProfileKeys.push_back(key);
       }
     });
+    if (s.costPerSidePercent.isSet() && s.costPerSidePercent.source == "profile" && isBootstrapMode(pipeline) &&
+        costModelKind(s) != CostModelKind::kFixedPerSide) {
+      s.costPerSidePercent.value.reset();
+      s.costPerSidePercent.source.clear();
+      s.notUsedProfileKeys.push_back("costPerSidePercent");
+    }
   }
 
   std::vector<std::string> missingSettings(const ValidationSettings& s)
@@ -365,8 +394,10 @@ namespace palvalidator
     std::vector<std::string> missing;
     forEachSetting(s, [&](const auto& setting, const char* key, const Use& use) {
       const std::string k = key;
-      // Not questions without an answer: the policy file's default, and the null model's default.
-      if (setting.isSet() || k == "permutationPolicy" || k == "nullModel")
+      // Not questions without an answer: the policy file's default, the null model's default, and
+      // the cost model's (tick/ATR; the fixed model's 0.10%).
+      if (setting.isSet() || k == "permutationPolicy" || k == "nullModel" || k == "costModel" ||
+          k == "costPerSidePercent")
         return;
       if (k == "method" && pipeline == PipelineMode::BootstrapOnly)
         return;
@@ -606,6 +637,19 @@ namespace palvalidator
     params.riskFreeRate = fraction(s.riskFreeRatePercent, "0.03");
     params.riskPremium = fraction(s.riskPremiumPercent, "0.05");
     return params;
+  }
+
+  CostModelKind costModelKind(const ValidationSettings& s)
+  {
+    return s.costModel.value.value_or(CostModelKind::kTickAtr);
+  }
+
+  num::DefaultNumber costPerSideFraction(const ValidationSettings& s)
+  {
+    using Num = num::DefaultNumber;
+    if (!s.costPerSidePercent.isSet())
+      return Num("0.001");
+    return Num(*s.costPerSidePercent.value / 100.0);
   }
 
   utils::StrategyRunOptions strategyRunOptions(const ValidationSettings& s)

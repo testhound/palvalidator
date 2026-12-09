@@ -1,67 +1,62 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <sstream>
 
 #include "filtering/MetaTradingHurdleCalculator.h"
 #include "filtering/FilteringTypes.h"
-#include "DecimalConstants.h"
 
+using palvalidator::filtering::meta::MetaCostHurdles;
 using palvalidator::filtering::meta::MetaTradingHurdleCalculator;
 using palvalidator::filtering::RiskParameters;
+using Catch::Matchers::ContainsSubstring;
 using Num = num::DefaultNumber;
 
-TEST_CASE("MetaTradingHurdleCalculator: RF+premium dominates when costs are small", "[MetaHurdle]")
+namespace
 {
-  RiskParameters rp;
-  rp.riskFreeRate = Num("0.03");   // 3%
-  rp.riskPremium  = Num("0.05");   // 5%  → RF hurdle = 8%
-
-  // Cost params: per-side 0.10%, buffer 1.5
-  const Num perSide = Num("0.001");
-  const Num buffer  = Num("1.5");
-
-  MetaTradingHurdleCalculator calc(rp, buffer, perSide);
-
-  // Low trading activity so cost-based hurdle is below 8%:
-  // round-trip = 2*0.001 = 0.002;  trades=10 → 0.002*10 = 0.02;  *1.5 = 0.03 (3%)
-  const Num annualizedTrades = Num("10");
-  const Num rf_hurdle = calc.calculateRiskFreeHurdle(); // 0.08
-  const Num cost_req  = calc.calculateCostBasedRequiredReturn(annualizedTrades); // 0.03
-  const Num final_req = calc.calculateFinalRequiredReturn(annualizedTrades);
-
-  REQUIRE(rf_hurdle == Num("0.08"));
-  REQUIRE(cost_req  == Num("0.03"));
-  REQUIRE(final_req == rf_hurdle); // max(0.08, 0.03) == 0.08
+  RiskParameters risk(const char* rf, const char* premium)
+  {
+    RiskParameters rp;
+    rp.riskFreeRate = Num(rf);
+    rp.riskPremium = Num(premium);
+    return rp;
+  }
 }
 
-TEST_CASE("MetaTradingHurdleCalculator: Costs dominate when activity is higher", "[MetaHurdle]")
+TEST_CASE("MetaTradingHurdleCalculator: base is RF + premium, stress adds the annualized costs again",
+          "[MetaHurdle]")
 {
-  RiskParameters rp;
-  rp.riskFreeRate = Num("0.03");
-  rp.riskPremium  = Num("0.05"); // 8%
+  const MetaTradingHurdleCalculator calc(risk("0.03", "0.05"));
+  REQUIRE(calc.calculateRiskFreeHurdle() == Num("0.08"));
 
-  // per-side 0.10%, buffer 1.5
-  MetaTradingHurdleCalculator calc(rp, Num("1.5"), Num("0.001"));
+  // 40 trades a year at a mean round trip of 0.02% (two ticks on SPY): 0.8% more.
+  const MetaCostHurdles h = calc.calculateHurdles(Num("40"), Num("0.0002"));
+  REQUIRE(h.getBaseHurdle() == Num("0.08"));
+  REQUIRE(h.getStressHurdle() == Num("0.088"));
+  REQUIRE(h.getAnnualizedTrades() == Num("40"));
+  REQUIRE(h.getMeanRoundTripCost() == Num("0.0002"));
 
-  // Higher trading → cost hurdle above 8%:
-  // 2*0.001 = 0.002; trades=50 → 0.002*50 = 0.10; *1.5 = 0.15 (15%)
-  const Num annualizedTrades = Num("50");
-  const Num final_req = calc.calculateFinalRequiredReturn(annualizedTrades);
-
-  REQUIRE(final_req == Num("0.15"));
-  REQUIRE(final_req > Num("0.08"));
+  REQUIRE(h.passes(Num("0.09")));
+  REQUIRE_FALSE(h.passes(Num("0.085")));   // above base, not above stress
+  REQUIRE_FALSE(h.passes(Num("0.08")));    // strictly above
 }
 
-TEST_CASE("MetaTradingHurdleCalculator: Per-side override path", "[MetaHurdle]")
+TEST_CASE("MetaTradingHurdleCalculator: without trades the stress hurdle is the base", "[MetaHurdle]")
 {
-  RiskParameters rp;
-  rp.riskFreeRate = Num("0.02");
-  rp.riskPremium  = Num("0.04"); // 6%
+  const MetaTradingHurdleCalculator calc(risk("0.02", "0.04"));
+  const MetaCostHurdles h = calc.calculateHurdles(Num("0"), Num("0.001"));
+  REQUIRE(h.getBaseHurdle() == Num("0.06"));
+  REQUIRE(h.getStressHurdle() == Num("0.06"));
+}
 
-  MetaTradingHurdleCalculator calc(rp, Num("1.5"), Num("0.0008")); // default per-side unused here
-
-  const Num trades = Num("40");
-  // Explicit per-side = 0.12% → round-trip 0.24%; *40 = 0.096; *1.5 = 0.144 (14.4%)
-  const Num perSideOverride = Num("0.0012");
-  const Num cost_req = calc.calculateFinalRequiredReturnWithPerSideSlippage(trades, perSideOverride);
-  REQUIRE(cost_req == Num("0.144"));
-  REQUIRE(cost_req > calc.calculateRiskFreeHurdle()); // > 6%
+TEST_CASE("MetaCostHurdles::print shows the hurdles, the LB and the decision", "[MetaHurdle]")
+{
+  const MetaTradingHurdleCalculator calc(risk("0.03", "0.05"));
+  const MetaCostHurdles h = calc.calculateHurdles(Num("40"), Num("0.0002"));
+  std::ostringstream os;
+  h.print(os, Num("0.10"), "Meta");
+  REQUIRE_THAT(os.str(), ContainsSubstring("[CostHurdle/Meta]"));
+  REQUIRE_THAT(os.str(), ContainsSubstring("Base (RF + premium)=8.00000000%"));
+  REQUIRE_THAT(os.str(), ContainsSubstring("Stress (+ costs again)=8.80000000%"));
+  REQUIRE_THAT(os.str(), ContainsSubstring("PASS"));
 }

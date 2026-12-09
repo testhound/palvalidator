@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "filtering/stages/HurdleAnalysisStage.h"
 #include "filtering/FilteringTypes.h"
@@ -9,35 +10,33 @@
 
 using namespace palvalidator::filtering;
 using namespace palvalidator::filtering::stages;
+using Catch::Matchers::ContainsSubstring;
 
-TEST_CASE("HurdleAnalysisStage: basic execution returns sensible trading-spread hurdle", "[HurdleAnalysis]")
+TEST_CASE("TradingHurdleCalculator: trades per year times the mean round trip", "[HurdleAnalysis]")
 {
-  // Simplified TradingHurdleCalculator (per-side slippage only; default 0.10% per side).
-  TradingHurdleCalculator calc;
+  const TradingHurdleCalculator calc;
+  REQUIRE(calc.calculateTradingCostHurdle(Num("40"), Num("0.0015")) == Num("0.06"));
+  REQUIRE(calc.calculateTradingCostHurdle(Num("0"), Num("0.0015")) == Num("0"));
+}
 
-  HurdleAnalysisStage stage(calc);
+TEST_CASE("HurdleAnalysisStage: without a backtest the hurdle is zero, and the log names the components",
+          "[HurdleAnalysis]")
+{
+  HurdleAnalysisStage stage{TradingHurdleCalculator()};
 
-  // Minimal context (no backtester needed for this smoke test).
   const boost::gregorian::date d1(2020, 1, 1);
   const boost::gregorian::date d2(2020, 12, 31);
   mkc_timeseries::DateRange isRange(d1, d2);
   mkc_timeseries::DateRange oosRange(d1, d2);
-  auto tf = mkc_timeseries::TimeFrame::DAILY;
 
-  StrategyAnalysisContext ctx(
-      /*backtester*/ nullptr,
-      /*baseSecurity*/ nullptr,
-      isRange,
-      oosRange,
-      tf,
-      /*oosSpreadStats*/ std::nullopt);
+  StrategyAnalysisContext ctx(nullptr, nullptr, isRange, oosRange, mkc_timeseries::TimeFrame::DAILY);
 
   std::ostringstream os;
-
-  // New API: execute(ctx, os) only (no BootstrapAnalysisResult parameter)
   const auto result = stage.execute(ctx, os);
 
-  // Sanity checks: hurdle is computed and non-negative; log has content.
-  REQUIRE(result.finalRequiredReturn >= Num(0));
-  REQUIRE(!os.str().empty());
+  REQUIRE(result.annualizedTrades == Num(0));
+  REQUIRE(result.meanRoundTripCost == Num(0));
+  REQUIRE(result.finalRequiredReturn == Num(0));
+  REQUIRE_THAT(os.str(), ContainsSubstring("[HurdleAnalysis] Components: tradesPerYear(λ)="));
+  REQUIRE_THAT(os.str(), ContainsSubstring("meanRoundTrip="));
 }

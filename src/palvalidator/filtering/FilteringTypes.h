@@ -6,6 +6,7 @@
 #include "DateRange.h"
 #include "TimeFrame.h"
 #include "TradeResampling.h"
+#include "TradeCostModel.h"
 #include <memory>
 #include <vector>
 #include <optional>
@@ -36,16 +37,6 @@ namespace palvalidator
     using RiskParameters = palvalidator::utils::RiskParameters;
     using RobustnessChecksConfig = palvalidator::analysis::RobustnessChecksConfig<Num>;
     using FragileEdgePolicy = palvalidator::analysis::FragileEdgePolicy;
-
-    template <typename NumT>
-    struct OOSSpreadStatsT
-    {
-      NumT mean;  // proportional, e.g. 0.008 = 0.8%
-      NumT qn;    // robust Qn scale in same units
-    };
-
-    // Project-wide alias for your Num
-    using OOSSpreadStats = OOSSpreadStatsT<Num>;
 
     /**
      * @brief Summary statistics for performance filtering results
@@ -265,7 +256,9 @@ namespace palvalidator
       mkc_timeseries::DateRange inSampleDates;
       mkc_timeseries::DateRange oosDates;
       mkc_timeseries::TimeFrame::Duration timeFrame;
-      std::optional<OOSSpreadStats> oosSpreadStats;
+      /// The trade cost model the returns are net of; null means the fixed 0.10% per side, profit
+      /// targets exempt (BacktestingStage).
+      std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel;
 
       // Populated during analysis
       std::shared_ptr<Portfolio<Num>> portfolio;
@@ -289,13 +282,13 @@ namespace palvalidator
         const mkc_timeseries::DateRange& inSample,
         const mkc_timeseries::DateRange& oos,
         mkc_timeseries::TimeFrame::Duration tf,
-        std::optional<OOSSpreadStats> spread = std::nullopt)
+        std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> cost = nullptr)
         : strategy(std::move(strat))
         , baseSecurity(std::move(sec))
         , inSampleDates(inSample)
         , oosDates(oos)
         , timeFrame(tf)
-        , oosSpreadStats(spread)
+        , costModel(std::move(cost))
       {}
 
       bool hasAnnualizationFactor() const
@@ -377,17 +370,30 @@ namespace palvalidator
      */
     struct HurdleAnalysisResult
     {
-      // Minimal hurdle result needed by pipeline stages.
-      // We avoid including CostStressUtils.h here to prevent circular includes;
-      // stages that need the full CostStressHurdles should call makeCostStressHurdles()
-      // and keep the full struct locally.
+      // Minimal hurdle result needed by pipeline stages (HurdleAnalysisStage, DESIGN.md 9.7).
       Num annualizedTrades;
+      Num meanRoundTripCost;   ///< Mean round-trip cost of the strategy's trades under the cost model
       Num finalRequiredReturn;
       bool passedBase{false};
       bool passed1Qn{false};
 
       bool passed() const { return passedBase && passed1Qn; }
     };
+
+    /**
+     * @brief The trade cost model of a strategy analysis: the context's, or without one the earlier
+     *        fixed 0.10% per side with profit targets exempt (DESIGN.md 9.7).
+     * @param ctx The strategy analysis context.
+     * @return The model; valid for the life of the context.
+     */
+    inline const mkc_timeseries::TradeCostModel<Num>& effectiveCostModel(const StrategyAnalysisContext& ctx)
+    {
+      static const mkc_timeseries::FixedPerSideCostModel<Num> kFixedDefault(
+        mkc_timeseries::DecimalConstants<Num>::DefaultEquitySlippage, true);
+      if (ctx.costModel)
+        return *ctx.costModel;
+      return kFixedDefault;
+    }
 
     /**
      * @brief Canonical filter decision returned by stages and pipeline

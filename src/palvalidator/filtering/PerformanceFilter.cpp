@@ -13,7 +13,6 @@
 #include "RegimeMixStress.h"
 #include "filtering/RegimeMixStressRunner.h"
 #include "BarAlignedSeries.h"
-#include "CostStressUtils.h"
 #include "filtering/FilteringPipeline.h"
 #include "ParallelExecutors.h"
 #include "TradingBootstrapFactory.h"
@@ -26,7 +25,6 @@ namespace palvalidator
   namespace filtering
   {
 
-    using palvalidator::filtering::makeCostStressHurdles;
 
     constexpr std::size_t kRegimeVolWindow = 20;
     PerformanceFilter::PerformanceFilter(const Num& confidenceLevel,
@@ -63,7 +61,7 @@ namespace palvalidator
     	   const DateRange& oosBacktestingDates,
     	   TimeFrame::Duration timeFrame,
     	   std::ostream& outputStream,
-    	   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats)
+    	   std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel)
     {
       // CRITICAL VALIDATION: Ensure we're using OOS dates for bootstrap analysis
       // This prevents accidental use of in-sample dates in the validation pipeline
@@ -96,8 +94,11 @@ namespace palvalidator
       
       outputStream << "\nFiltering " << survivingStrategies.size() << " surviving strategies by BCa performance...\n";
       outputStream << "Filter 1 (Statistical Viability): Annualized Lower Bound > 0\n";
-      outputStream << "Filter 2 (Economic Significance): Annualized Lower Bound > Trading Spread Costs\n";
-      outputStream << "  - Cost assumptions: $0 commission; slippage/spread per side is data-driven when available.\n";
+      outputStream << "Filter 2 (Profit Factor): Lower Bound >= 1.0 and Median >= 1.10\n";
+      outputStream << "  - Trade costs: $0 commission; returns are net of "
+                   << (costModel ? costModel->describe() : std::string("fixed 0.1% per side (profit targets exempt)"))
+                   << "\n";
+      outputStream << "  - Cost hurdle (advisory): trades per year x mean round-trip cost, on top of the net returns\n";
       
       // Output bootstrapping type
       if (mTradeLevelBootstrapping) {
@@ -120,7 +121,7 @@ namespace palvalidator
        inSampleBacktestingDates,
        oosBacktestingDates,
        timeFrame,
-       oosSpreadStats
+       costModel
        );
 
        // Execute pipeline (handles all gates with fail-fast)

@@ -96,7 +96,7 @@ TEST_CASE("LSensitivityStage basic pass/fail", "[LSensitivity]")
   mkc_timeseries::DateRange oosSample(d1,d2);
   auto tf = mkc_timeseries::TimeFrame::DAILY;
 
-  StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf, std::nullopt);
+  StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf);
   
   // Set the cloned strategy (this is what LSensitivityStage needs)
   ctx.clonedStrategy = strategy->clone2(portfolio);

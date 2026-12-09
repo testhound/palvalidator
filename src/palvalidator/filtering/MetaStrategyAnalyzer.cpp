@@ -1,5 +1,4 @@
 #include "MetaStrategyAnalyzer.h"
-#include "filtering/MicroTargetSlippage.h"
 #include <algorithm>
 #include <limits>
 #include <numeric>
@@ -20,7 +19,6 @@
 #include "BacktesterStrategy.h"
 #include "PalStrategy.h"
 #include "TimeSeriesIndicators.h"
-#include "CostStressUtils.h"
 #include "MetaSelectionBootstrap.h"
 #include "MetaLosingStreakBootstrapBound.h"
 #include "Annualizer.h"
@@ -39,7 +37,6 @@ namespace palvalidator
   namespace filtering
   {
     static std::size_t kMinSliceLen = 20;
-    using palvalidator::filtering::makeCostStressHurdles;
     using mkc_timeseries::Trade;
 
     /**
@@ -128,6 +125,7 @@ namespace palvalidator
     MetaStrategyAnalyzer::MetaStrategyAnalyzer(const RiskParameters& riskParams,
 					       const Num& confidenceLevel,
 					       unsigned int numResamples,
+					       std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel,
 					       bool performTradeLevelBootstrapping,
 					       std::uint64_t masterSeed)
       : mHurdleCalculator(riskParams),
@@ -135,11 +133,19 @@ namespace palvalidator
 	mNumResamples(numResamples),
 	mMetaStrategyPassed(false),
 	mPerformTradeLevelBootstrapping(performTradeLevelBootstrapping),
-	mMasterSeed(masterSeed)
+	mMasterSeed(masterSeed),
+	mCostModel(std::move(costModel))
     {
+      if (!mCostModel)
+	throw std::invalid_argument("MetaStrategyAnalyzer: a trade cost model is required");
       // Note: mAnnualizedLowerBound and mRequiredReturn are not initialized here
       // They will be set when analyzeMetaStrategy() is called
-      // mEffectiveSlippageFloor is also left as default (std::nullopt)
+    }
+
+    meta::MetaCostHurdles MetaStrategyAnalyzer::costHurdles(const mkc_timeseries::BackTester<Num>& bt) const
+    {
+      return mHurdleCalculator.calculateHurdles(Num(bt.getEstimatedAnnualizedTrades()),
+						bt.getClosedPositionHistory().getMeanRoundTripCost(*mCostModel));
     }
 
     /**
@@ -158,7 +164,6 @@ namespace palvalidator
      * timeFrame:           Bar duration (Daily, Intraday) for the backtest.
      * outputStream:        Where logs and results are printed.
      * validationMethod:    The type of statistical validation used (e.g., Romano-Wolf), for reporting.
-     * oosSpreadStats:      (Optional) Realized OOS spread data for calibrating cost hurdles.
      * inSampleDates:       Required for the Regime Mix "Long Run" baseline calculation.
      */
     void MetaStrategyAnalyzer::analyzeMetaStrategy(
@@ -168,7 +173,6 @@ namespace palvalidator
 						   TimeFrame::Duration timeFrame,
 						   std::ostream& outputStream,
 						   ValidationMethod validationMethod,
-						   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 						   const DateRange& inSampleDates,
 						   bool sameDayExits,
 						   const StrategyOptions& metaStrategyOptions,
@@ -227,7 +231,7 @@ namespace palvalidator
 	}
  
       analyzeMetaStrategyUnified(survivingStrategies, baseSecurity, oosBacktestingDates,
-				 timeFrame, outputStream, validationMethod, oosSpreadStats,
+				 timeFrame, outputStream, validationMethod,
 				 inSampleDates, sameDayExits, metaStrategyOptions, nullModel);
     }
 
@@ -255,7 +259,6 @@ namespace palvalidator
 							  TimeFrame::Duration timeFrame,
 							  std::ostream& outputStream,
 							  ValidationMethod validationMethod,
-							  std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 							  const DateRange& inSampleDates,
 							  bool sameDayExits,
 							  const StrategyOptions& metaStrategyOptions,
@@ -280,12 +283,8 @@ namespace palvalidator
 	  patternHashes.push_back(static_cast<std::uint64_t>(strategy->deterministicHashCode()));
 	mMetaIdentity = palvalidator::seeding::setIdentity(std::move(patternHashes));
       }
- 
-      // We determine the policy for the entire session before running any levels.
-      mEffectiveSlippageFloor = determineEffectiveSlippageFloor(survivingStrategies,
-								mHurdleCalculator.getSlippagePerSide(),
-								oosSpreadStats,
-								outputStream);
+
+      outputStream << "[Meta] Returns are net of the trade cost model: " << mCostModel->describe() << "\n";
  
       try
 	{
@@ -306,7 +305,6 @@ namespace palvalidator
 						      oosBacktestingDates,
 						      timeFrame,
 						      outputStream,
-						      oosSpreadStats,
 						      inSampleDates,
 						      sameDayExits);
 	      allResults.push_back(std::move(result));
@@ -556,7 +554,6 @@ namespace palvalidator
      * Lmeta:               Block length derived from the portfolio's serial dependence.
      * annualizationFactor: The effective 'K' factor for scaling returns.
      * bt:                  Backtester (used for trade frequency stats).
-     * oosSpreadStats:      Used to set the hurdle bar.
      *
      * Returns:
      * True if the bias-corrected Lower Bound > Hurdle.
@@ -569,8 +566,7 @@ namespace palvalidator
     			 std::size_t Lmeta,
     			 double annualizationFactor,
     			 const mkc_timeseries::BackTester<Num>* bt,
-    			 std::ostream& os,
-    			 std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats
+    			 std::ostream& os
     			 ) const
     {
       using NumT   = Num;
@@ -590,7 +586,7 @@ namespace palvalidator
    auto single = mkc_timeseries::BackTesterFactory<NumT>::backTestStrategy(
     						  cloned, timeFrame, oosBacktestingDates);
 
-	  auto ts = single->getAllHighResReturnsWithDates(cloned.get()); // vector<pair<ptime,Num>>
+	  auto ts = single->getAllHighResNetReturnsWithDates(cloned.get(), *mCostModel); // net of costs
 	  if (ts.size() >= 2)
 	    {
 	      for (const auto& pr : ts) union_index.emplace(pr.first, 0U);
@@ -690,22 +686,16 @@ namespace palvalidator
       auto msbRes = msb.run(componentMatrix, builder_date_aligned, rng); // <— Matrix is std::vector<std::vector<Num>>
 
       // ─────────────────────────────────────────────────────────────────────────────
-      // 4) Hurdles and logging (unchanged)
+      // 4) Hurdles (DESIGN.md 9.7) and logging
       // ─────────────────────────────────────────────────────────────────────────────
-      const auto H = makeCostStressHurdles<Num>(
-						mHurdleCalculator, oosSpreadStats,
-						Num(bt->getEstimatedAnnualizedTrades()),
-						mEffectiveSlippageFloor);
-
-      const bool passBase = (msbRes.lbAnnualized > H.baseHurdle);
-      const bool pass1Qn  = (msbRes.lbAnnualized > H.h_1q);
-      const bool pass     = (passBase && pass1Qn);
+      const auto H = costHurdles(*bt);
+      const bool pass = H.passes(msbRes.lbAnnualized);
 
       os << "      [MetaSel] Selection-aware bootstrap (date-aligned): "
 	 << "Ann GM LB=" << (100.0 * num::to_double(msbRes.lbAnnualized)) << "% "
 	 << (pass ? "(PASS)" : "(FAIL)")
-	 << " vs Base=" << (100.0 * num::to_double(H.baseHurdle)) << "%, "
-	 << "+1·Qn=" << (100.0 * num::to_double(H.h_1q)) << "% "
+	 << " vs Base=" << (100.0 * num::to_double(H.getBaseHurdle())) << "%, "
+	 << "Stress=" << (100.0 * num::to_double(H.getStressHurdle())) << "% "
 	 << "@ CL=" << (100.0 * msbRes.cl) << "%, B=" << msbRes.B
 	 << ", L~" << Lmean << "\n";
 
@@ -825,7 +815,7 @@ namespace palvalidator
       // Step A: Data Preparation & Alignment
       // Get meta-strategy returns with dates from the closed position history
       const auto& closedHistory = bt->getClosedPositionHistory();
-      auto metaReturnsWithDates = closedHistory.getHighResBarReturnsWithDates();
+      auto metaReturnsWithDates = closedHistory.getHighResBarReturnsWithDates(*mCostModel);
       
       if (metaReturnsWithDates.size() < 2)
       {
@@ -1126,16 +1116,6 @@ namespace palvalidator
       return RegimeMixResult(regimeMixPass, minAnnualizedLB, failingMixes);
     }
 
-    std::optional<Num> MetaStrategyAnalyzer::determineEffectiveSlippageFloor(
-        const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
-        const std::optional<Num>& currentConfiguredSlippage,
-        const std::optional<palvalidator::filtering::OOSSpreadStats>& oosSpreadStats,
-        std::ostream& outputStream) const
-    {
-      // Targets are in percent, the threshold too (MicroTargetSlippage.h).
-      return effectiveSlippageFloor(averageProfitTargetPercent(survivingStrategies), currentConfiguredSlippage,
-                                    oosSpreadStats, outputStream);
-    }
 
     /**
      * @brief Determines the number of time-slices (K) for the Multi-Split Gate.
@@ -1215,7 +1195,7 @@ namespace palvalidator
         auto filteredStrategy = createMetaStrategyWithAdaptiveFilter(
             survivingStrategies, baseSecurity, config.getStrategyOptions(), sameDayExits);
         bt = executeBacktestingWithFilter(filteredStrategy, timeFrame, oosBacktestingDates);
-        metaReturns = bt->getAllHighResReturns(filteredStrategy.get());
+        metaReturns = bt->getAllHighResNetReturns(filteredStrategy.get(), *mCostModel);
       }
       else if (config.getFilterType() == PyramidConfiguration::BREAKEVEN_STOP)
       {
@@ -1240,7 +1220,7 @@ namespace palvalidator
             breakevenStrategy->addBreakEvenStop(breakevenActivationBars);
 
             bt = executeBacktesting(breakevenStrategy, timeFrame, oosBacktestingDates);
-            metaReturns = bt->getAllHighResReturns(breakevenStrategy.get());
+            metaReturns = bt->getAllHighResNetReturns(breakevenStrategy.get(), *mCostModel);
           }
           catch (const std::exception& e)
           {
@@ -1249,7 +1229,7 @@ namespace palvalidator
             auto fallback = createMetaStrategy(
                 survivingStrategies, baseSecurity, config.getStrategyOptions(), sameDayExits);
             bt = executeBacktesting(fallback, timeFrame, oosBacktestingDates);
-            metaReturns = bt->getAllHighResReturns(fallback.get());
+            metaReturns = bt->getAllHighResNetReturns(fallback.get(), *mCostModel);
           }
         }
         else
@@ -1258,7 +1238,7 @@ namespace palvalidator
           auto metaStrategy = createMetaStrategy(
               survivingStrategies, baseSecurity, config.getStrategyOptions(), sameDayExits);
           bt = executeBacktesting(metaStrategy, timeFrame, oosBacktestingDates);
-          metaReturns = bt->getAllHighResReturns(metaStrategy.get());
+          metaReturns = bt->getAllHighResNetReturns(metaStrategy.get(), *mCostModel);
         }
       }
       else
@@ -1266,7 +1246,7 @@ namespace palvalidator
         auto metaStrategy = createMetaStrategy(
             survivingStrategies, baseSecurity, config.getStrategyOptions(), sameDayExits);
         bt = executeBacktesting(metaStrategy, timeFrame, oosBacktestingDates);
-        metaReturns = bt->getAllHighResReturns(metaStrategy.get());
+        metaReturns = bt->getAllHighResNetReturns(metaStrategy.get(), *mCostModel);
       }
 
       return PyramidBacktestResult(bt, metaReturns);
@@ -1287,7 +1267,6 @@ namespace palvalidator
      * metaReturns:         The raw return series of the portfolio.
      * bt:                  The backtester instance.
      * survivingStrategies: The components (needed for Selection-Aware gate).
-     * oosSpreadStats:      Realized spread data for cost calibration.
      * inSampleDates:       Passed down to Regime Mix gate.
      *
      * Returns:
@@ -1301,7 +1280,6 @@ namespace palvalidator
 						    std::shared_ptr<Security<Num>> baseSecurity,
 						    const DateRange& oosBacktestingDates,
 						    TimeFrame::Duration timeFrame,
-						    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
 						    std::ostream& outputStream,
 						    const DateRange& inSampleDates) const
     {
@@ -1335,7 +1313,7 @@ namespace palvalidator
 	{
 	  // Extract the meta-strategy from the backtester to get closed trades
 	  auto strat = *(bt->beginStrategies());
-	  tradeReturns = bt->getClosedTradeLevelReturns(strat.get());
+	  tradeReturns = bt->getClosedTradeLevelNetReturns(strat.get(), *mCostModel);
       
 	  // Dispatch to Trade-Level overload (IID)
 	  bootstrapResults = performBootstrapAnalysis(tradeReturns, Keff, outputStream);
@@ -1346,26 +1324,14 @@ namespace palvalidator
 	  bootstrapResults = performBootstrapAnalysis(metaReturns, Keff, Lmeta, outputStream);
 	}
 
-      // Build calibrated + Qn-stressed cost hurdles
-      const auto H = makeCostStressHurdles<Num>(mHurdleCalculator,
-						oosSpreadStats,
-						metaAnnualizedTrades,
-						mEffectiveSlippageFloor);
+      // The base hurdle (RF + premium) and the stress hurdle (the costs once more), DESIGN.md 9.7
+      const auto H = costHurdles(*bt);
       outputStream << "         Estimated annualized trades: "
 		   << metaAnnualizedTrades << " /yr\n";
+      H.print(outputStream, bootstrapResults.lbGeoAnn, "Meta");
 
-      printCostStressConcise<Num>(outputStream,
-				  H,
-				  bootstrapResults.lbGeoAnn,
-				  "Meta",
-				  oosSpreadStats,
-				  false,
-				  mHurdleCalculator.calculateRiskFreeHurdle());
-
-      // Policy: require LB > base AND LB > +1·Qn
-      const bool passBase = (bootstrapResults.lbGeoAnn > H.baseHurdle);
-      const bool pass1Qn = (bootstrapResults.lbGeoAnn > H.h_1q);
-      const bool regularBootstrapPass = (passBase && pass1Qn);
+      // Policy: require LB > base AND LB > stress
+      const bool regularBootstrapPass = H.passes(bootstrapResults.lbGeoAnn);
 
 
       // --- GATE 3: Selection-Aware Gate ---
@@ -1400,8 +1366,7 @@ namespace palvalidator
 				  Lmeta,
 				  Keff,
 				  bt.get(),
-				  outputStream,
-				  oosSpreadStats);
+				  outputStream);
 
 
       // --- GATE 4: Multi-Split OOS Gate (Branched via Overloading) ---
@@ -1422,8 +1387,7 @@ namespace palvalidator
 				 baseSecurity.get(),
 				 timeFrame,
 				 bt.get(),
-				 outputStream,
-				 oosSpreadStats);
+				 outputStream);
 	}
       else
 	{
@@ -1440,8 +1404,7 @@ namespace palvalidator
 				 baseSecurity.get(),
 				 timeFrame,
 				 bt.get(),
-				 outputStream,
-				 oosSpreadStats);
+				 outputStream);
 	}
 
       // Non-penalizing when not applied (too short to slice)
@@ -1457,7 +1420,7 @@ namespace palvalidator
 						 baseSecurity,
 						 oosBacktestingDates,
 						 Keff,
-						 H.baseHurdle,
+						 H.getBaseHurdle(),
 						 Lmeta,
 						 outputStream,
 						 inSampleDates
@@ -1509,7 +1472,7 @@ namespace palvalidator
       if (performTradeLevelBootstrapping())
       {
           // Extract closed trades directly from the history
-          auto tradeReturns = closedHistory.getTradeLevelReturns();
+          auto tradeReturns = closedHistory.getTradeLevelReturns(*mCostModel);
           drawdownResults = performDrawdownAnalysisForPyramid(tradeReturns, numTrades);
       }
       else
@@ -1547,8 +1510,10 @@ namespace palvalidator
                   << (gates.getBootstrapResults().lbGeoAnn * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
                   << "      Annualized Lower Bound (Mean, compounded):    "
                   << (gates.getBootstrapResults().lbMeanAnn * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
-                  << "      Required Return (max(cost,riskfree)): "
-                  << (gates.getHurdles().baseHurdle * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
+                  << "      Required Return (risk-free + premium; returns net of costs): "
+                  << (gates.getHurdles().getBaseHurdle() * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
+                  << "      Stress Hurdle (+ the costs once more): "
+                  << (gates.getHurdles().getStressHurdle() * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
                   << "      Max Consecutive Losing Trades (Upper Bound): "
                   << risk.getLosingStreakUpperBound() << " trades\n";
       outputStream << "      Gates → Regular: " << (gates.regularBootstrapPassed() ? "PASS" : "FAIL")
@@ -1629,7 +1594,6 @@ namespace palvalidator
         const DateRange& oosBacktestingDates,
         TimeFrame::Duration timeFrame,
         std::ostream& outputStream,
-        std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
         const DateRange& inSampleDates,
         bool sameDayExits) const
     {
@@ -1661,7 +1625,6 @@ namespace palvalidator
           baseSecurity,
           oosBacktestingDates,
           timeFrame,
-          oosSpreadStats,
           outputStream,
           inSampleDates
       );
@@ -1686,7 +1649,7 @@ namespace palvalidator
 	  performBlockLengthSensitivity(btResult.getMetaReturns(), 
 					gates.getLMeta(), 
 					gates.getKeff(), 
-					gates.getHurdles().baseHurdle, // or finalRequiredReturn
+					gates.getHurdles().getBaseHurdle(),
 					outputStream
 					);
 	}      
@@ -1695,7 +1658,7 @@ namespace palvalidator
           config.getPyramidLevel(),
           config.getDescription(),
           gates.getBootstrapResults().lbGeoAnn,
-          gates.getHurdles().baseHurdle,
+          gates.getHurdles().getBaseHurdle(),
           gates.allGatesPassed(),
           gates.getMetaAnnualizedTrades(),
           btResult.getClosedPositionHistory().getNumPositions(),
@@ -2429,7 +2392,6 @@ namespace palvalidator
      * Lmeta:        Block length.
      * annualizationFactor: Scaling factor.
      * bt:           Backtester (for trade counts).
-     * oosSpreadStats: For cost hurdle calibration.
      *
      * Returns:
      * A `MultiSplitResult` containing the LBs per slice and pass/fail status.
@@ -2443,8 +2405,7 @@ namespace palvalidator
 					    const mkc_timeseries::Security<Num> *baseSecurity,
 					    mkc_timeseries::TimeFrame::Duration  timeFrame,
 					    const mkc_timeseries::BackTester<Num>* bt,
-					    std::ostream                        &os,
-					    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats
+					    std::ostream                        &os
 					    ) const
     {
       using mkc_timeseries::DecimalConstants;
@@ -2510,11 +2471,7 @@ namespace palvalidator
       r.minLB    = lbs.front();
 
       const Num annualizedTrades = Num(bt->getEstimatedAnnualizedTrades());
-
-      const auto H = makeCostStressHurdles<Num>(mHurdleCalculator,
-						oosSpreadStats,
-						annualizedTrades,
-						mEffectiveSlippageFloor);
+      const auto H = costHurdles(*bt);
 
       os << "         Estimated annualized trades: "
 	 << annualizedTrades << " /yr\n";
@@ -2526,16 +2483,11 @@ namespace palvalidator
 	     << (lbs[i] * DecimalConstants<Num>::DecimalOneHundred);
 	}
 
-      printCostStressConcise<Num>(os,
-				  H,
-				  r.medianLB,
-				  "Slices",
-				  oosSpreadStats,
-				  false,
-				  mHurdleCalculator.calculateRiskFreeHurdle());
+      os << "\n";
+      H.print(os, r.medianLB, "Slices");
 
-      // 1. Consistency: The "Typical" period must clear the high hurdle
-      const bool passConsistency = (r.medianLB > H.baseHurdle) && (r.medianLB > H.h_1q);
+      // 1. Consistency: The "Typical" period must clear both hurdles
+      const bool passConsistency = H.passes(r.medianLB);
 
       // 2. Survival: The "Worst" period must clear the floor
       //    (e.g., -5% annualized, or even 0.0 depending on your risk tolerance)
@@ -2564,8 +2516,7 @@ namespace palvalidator
 					    const mkc_timeseries::Security<Num>* baseSecurity,
 					    mkc_timeseries::TimeFrame::Duration timeFrame,
 					    const mkc_timeseries::BackTester<Num>* bt,
-					    std::ostream& os,
-					    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats) const
+					    std::ostream& os) const
     {
       using mkc_timeseries::DecimalConstants;
 
@@ -2621,12 +2572,7 @@ namespace palvalidator
       }
       r.minLB    = lbs.front();
 
-      const Num annualizedTrades = Num(bt->getEstimatedAnnualizedTrades());
-  
-      const auto H = makeCostStressHurdles<Num>(mHurdleCalculator,
-						oosSpreadStats,
-						annualizedTrades,
-						mEffectiveSlippageFloor);
+      const auto H = costHurdles(*bt);
 
       os << "      [Slices] LBs (ann, %): ";
       for (std::size_t i = 0; i < lbs.size(); ++i)
@@ -2634,11 +2580,11 @@ namespace palvalidator
 	  os << (i ? ", " : "") << (lbs[i] * DecimalConstants<Num>::DecimalOneHundred);
 	}
 
-      printCostStressConcise<Num>(os, H, r.medianLB, "Slices", oosSpreadStats, false, 
-				  mHurdleCalculator.calculateRiskFreeHurdle());
+      os << "\n";
+      H.print(os, r.medianLB, "Slices");
 
-      // 1. Consistency: The "Typical" period must clear the high hurdle
-      const bool passConsistency = (r.medianLB > H.baseHurdle) && (r.medianLB > H.h_1q);
+      // 1. Consistency: The "Typical" period must clear both hurdles
+      const bool passConsistency = H.passes(r.medianLB);
 
       // 2. Survival: The "Worst" period must clear the floor (-5% annualized tolerance)
       const Num survivalFloor = Num("-0.05"); 
@@ -2658,46 +2604,6 @@ namespace palvalidator
       return r;
     }
 
-    /**
-     * @brief Computes the "Required Return" thresholds.
-     *
-     * Objective:
-     * Calculates the hurdles a strategy must clear to be viable:
-     * 1. **Risk-Free:** Must beat the risk-free rate.
-     * 2. **Cost-Based:** Must cover estimated slippage/commissions + a safety buffer.
-     * 3. **Final:** `max(RiskFree, CostBased)`.
-     *
-     * Logs a detailed breakdown of how the hurdle was derived.
-     *
-     * Arguments:
-     * annualizedTrades: The turnover rate (trades/year).
-     * outputStream:     Logging stream.
-     *
-     * Returns:
-     * A `CostHurdleResults` struct.
-     */
-    MetaStrategyAnalyzer::CostHurdleResults MetaStrategyAnalyzer::calculateCostHurdles(
-        const Num& annualizedTrades,
-        std::ostream& outputStream) const
-    {
-      // Portfolio-level cost hurdle - show detailed calculation
-      const Num riskFreeHurdle = mHurdleCalculator.calculateRiskFreeHurdle();
-      const Num costBasedRequiredReturn = mHurdleCalculator.calculateCostBasedRequiredReturn(annualizedTrades);
-      const Num finalRequiredReturn = mHurdleCalculator.calculateFinalRequiredReturn(annualizedTrades);
-      
-      // Show detailed cost hurdle breakdown
-      outputStream << std::endl;
-      outputStream << "      Cost Hurdle Analysis:" << std::endl;
-      outputStream << "        Annualized Trades: " << annualizedTrades << " trades/year" << std::endl;
-      outputStream << "        Round-trip Cost: " << (mHurdleCalculator.getSlippagePerSide() * mkc_timeseries::DecimalConstants<Num>::DecimalTwo * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "% per trade" << std::endl;
-      outputStream << "        Raw Cost Hurdle: " << annualizedTrades << " × " << (mHurdleCalculator.getSlippagePerSide() * mkc_timeseries::DecimalConstants<Num>::DecimalTwo * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "% = " << (annualizedTrades * mHurdleCalculator.getSlippagePerSide() * mkc_timeseries::DecimalConstants<Num>::DecimalTwo * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
-      outputStream << "        Safety Buffer: " << mHurdleCalculator.getCostBufferMultiplier() << "× multiplier" << std::endl;
-      outputStream << "        Cost-Based Required Return: " << (costBasedRequiredReturn * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
-      outputStream << "        Risk-Free Hurdle: " << (riskFreeHurdle * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
-      outputStream << "        Final Required Return: max(" << (costBasedRequiredReturn * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%, " << (riskFreeHurdle * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%) = " << (finalRequiredReturn * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%" << std::endl;
-
-      return {riskFreeHurdle, costBasedRequiredReturn, finalRequiredReturn};
-    }
 
 
     /**
@@ -3181,17 +3087,7 @@ namespace palvalidator
 
 	}
 
-      if (mEffectiveSlippageFloor.has_value())
-      {
-        const double floorPct = mEffectiveSlippageFloor->getAsDouble() * 100.0;
-        outputStream << "      Costs assumed: $0 commission, "
-                     << std::fixed << std::setprecision(2) << floorPct
-                     << "% slippage floor per side (may be calibrated by OOS spreads).\n";
-      }
-      else
-      {
-        outputStream << "      Costs assumed: $0 commission, slippage per side uses configured default.\n";
-      }
+      outputStream << "      Costs assumed: $0 commission; returns net of " << mCostModel->describe() << ".\n";
     }
   } // namespace filtering
 } // namespace palvalidator

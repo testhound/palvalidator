@@ -15,17 +15,13 @@
  * paired series CSV is the inspectable checkpoint before the statistical
  * layer is added.
  *
- * Slippage handling: the daily metastrategy return series is built from
- * the per-bar mark-to-market returns produced by
- * BackTester::getAllHighResReturnsWithDates, which does not apply
- * slippage. This matches how the existing palvalidator pipeline builds
- * its bar-level bootstrap input (BacktestingStage extracts raw high-res
- * returns and applies slippage only to trade-level returns, which are
- * a separate input to a different bootstrap statistic). When sub-phase
- * 2.4 adds the trade-level mark-to-market profit factor cross-check,
- * that supplementary statistic will use the slippage-aware
- * getClosedTradeLevelReturns path with DefaultEquitySlippage and
- * exemptLimitOrders=true to match production semantics.
+ * Trading costs: the daily metastrategy return series is built from the
+ * per-bar mark-to-market returns net of the request's trade cost model
+ * (BackTester::getAllHighResNetReturnsWithDates), the costs palvalidator's
+ * bootstrap uses (DESIGN.md 9.7): one tick on entries and time exits,
+ * none on profit targets, a stop allowance on stops. A shorter holding
+ * period turns more trades over, so the baseline and candidate series
+ * differ in costs as they would in trading.
  */
 
 #ifndef __VALIDATION_ORCHESTRATOR_H
@@ -38,6 +34,7 @@
 
 #include "MetastrategyComposer.h"
 #include "PairedDailyReturn.h"
+#include "TradeCostModel.h"
 #include "ValidatorConfiguration.h"
 #include "number.h"
 
@@ -51,8 +48,15 @@ namespace palholdinganalysis
    * in a single invocation, since they share the same pool of patterns
    * but use different recommended HPs.
    *
+   * @param config The security, patterns and date ranges.
+   * @param baselineHoldingPeriod The baseline maximum holding period.
+   * @param candidateLongHoldingPeriod The long side's recommended holding period.
+   * @param candidateShortHoldingPeriod The short side's recommended holding period.
+   * @param costModel The trade cost model the returns are net of.
+   * @param progressReportEveryN Progress is reported every N patterns.
+   *
    * Construction validates:
-   *   - config is non-null
+   *   - config and costModel are non-null
    *   - baselineHoldingPeriod >= 1
    *   - candidateLongHoldingPeriod >= 1
    *   - candidateShortHoldingPeriod >= 1
@@ -61,21 +65,27 @@ namespace palholdinganalysis
   {
   public:
     using ConfigPtr = std::shared_ptr<mkc_timeseries::ValidatorConfiguration<Decimal>>;
+    using CostModelPtr = std::shared_ptr<const mkc_timeseries::TradeCostModel<Decimal>>;
 
     ValidationRequest(ConfigPtr config,
                       unsigned int baselineHoldingPeriod,
                       unsigned int candidateLongHoldingPeriod,
                       unsigned int candidateShortHoldingPeriod,
+                      CostModelPtr costModel,
                       unsigned int progressReportEveryN = 100)
       : mConfig(std::move(config)),
         mBaselineHoldingPeriod(baselineHoldingPeriod),
         mCandidateLongHoldingPeriod(candidateLongHoldingPeriod),
         mCandidateShortHoldingPeriod(candidateShortHoldingPeriod),
+        mCostModel(std::move(costModel)),
         mProgressReportEveryN(progressReportEveryN)
     {
       if (!mConfig)
         throw std::invalid_argument(
             "ValidationRequest: config must be non-null");
+      if (!mCostModel)
+        throw std::invalid_argument(
+            "ValidationRequest: costModel must be non-null");
       if (mBaselineHoldingPeriod == 0)
         throw std::invalid_argument(
             "ValidationRequest: baselineHoldingPeriod must be >= 1");
@@ -98,11 +108,18 @@ namespace palholdinganalysis
     unsigned int     getCandidateShortHoldingPeriod()  const { return mCandidateShortHoldingPeriod; }
     unsigned int     getProgressReportEveryN()         const { return mProgressReportEveryN; }
 
+    /**
+     * @brief The trade cost model the returns are net of.
+     * @return The model given to the constructor, never null.
+     */
+    const CostModelPtr& getCostModel()                 const { return mCostModel; }
+
   private:
     ConfigPtr    mConfig;
     unsigned int mBaselineHoldingPeriod;
     unsigned int mCandidateLongHoldingPeriod;
     unsigned int mCandidateShortHoldingPeriod;
+    CostModelPtr mCostModel;
     unsigned int mProgressReportEveryN;
   };
 
@@ -156,9 +173,9 @@ namespace palholdinganalysis
    *      (filtered to that direction).
    *   2. Runs two backtests per pattern over the OOS date range —
    *      baseline (HP=8) and candidate (recommended HP).
-   *   3. Harvests each backtest's high-resolution dated returns via
-   *      BackTester::getAllHighResReturnsWithDates, applying slippage
-   *      via DefaultEquitySlippage and exemptLimitOrders=true.
+   *   3. Harvests each backtest's high-resolution dated returns, net of
+   *      the request's cost model, via
+   *      BackTester::getAllHighResNetReturnsWithDates.
    *   4. Hands the per-pattern returns to MetastrategyComposer to
    *      produce per-direction baseline and candidate daily series.
    *   5. Pairs the two series by date into the final PairedDailyReturn

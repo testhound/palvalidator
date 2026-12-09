@@ -43,7 +43,7 @@ namespace palvalidator::analysis {
 											   std::ostream& outputStream,
 											   const Num& confidenceLevel,
 											   unsigned int numResamples,
-											   std::optional<OOSSpreadStats> oosSpreadStats)
+											   std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel)
   {
     // Create PerformanceFilter with this test seed
     // Using NullBootstrapCollector to suppress per-seed diagnostics
@@ -60,7 +60,7 @@ namespace palvalidator::analysis {
 				      oosBacktestingDates,
 				      timeFrame,
 				      outputStream,
-				      oosSpreadStats
+				      costModel
 				      );
   }
 
@@ -77,7 +77,7 @@ namespace palvalidator::analysis {
 								std::ostream& outputStream,
 								const Num& confidenceLevel,
 								unsigned int numResamples,
-								std::optional<OOSSpreadStats> oosSpreadStats)
+								std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel)
   {
     outputStream << "\n" << std::string(80, '=') << "\n";
     outputStream << "BOOTSTRAP ROBUSTNESS ANALYSIS\n";
@@ -114,7 +114,7 @@ namespace palvalidator::analysis {
       auto survivors = testWithSeed(
 				    seed, survivingStrategies, baseSecurity,
 				    inSampleBacktestingDates, oosBacktestingDates,
-				    timeFrame, testStream, confidenceLevel, numResamples, oosSpreadStats
+				    timeFrame, testStream, confidenceLevel, numResamples, costModel
 				    );
         
       resultsPerSeed[seed] = survivors;

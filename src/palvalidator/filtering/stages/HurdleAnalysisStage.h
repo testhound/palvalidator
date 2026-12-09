@@ -9,11 +9,14 @@ namespace palvalidator::filtering::stages
   using namespace palvalidator::filtering;
 
   /**
-   * @brief Calculates the trading spread cost, which serves as the new hurdle.
+   * @brief Calculates the single-strategy cost hurdle (DESIGN.md 9.7).
    *
-   * This stage uses the simplified `TradingHurdleCalculator` to determine the
-   * total annualized trading spread cost. This cost is then used by the
-   * `ValidationPolicy` to make a pass/fail decision.
+   * The hurdle is trades per year × the mean round-trip cost of the strategy's closed trades under
+   * the context's trade cost model (StrategyAnalysisContext::costModel). The bootstrap returns are
+   * already net of these costs, so the hurdle is a cost-stress margin; only the advisory stages
+   * use it.
+   *
+   * @param calc The hurdle calculator.
    */
   class HurdleAnalysisStage
   {
@@ -21,12 +24,12 @@ namespace palvalidator::filtering::stages
     explicit HurdleAnalysisStage(const TradingHurdleCalculator& calc);
 
     /**
-     * @brief Executes the hurdle calculation for the provided context.
+     * @brief Calculates the hurdle for the context's backtest and logs its components.
      *
-     * @param ctx The strategy analysis context.
-     * @param bootstrap The bootstrap analysis result.
+     * @param ctx The strategy analysis context, after the backtest (backtester and cloned
+     *        strategy set); without them, λ and the mean round trip are zero.
      * @param os The output stream for logging.
-     * @return A `HurdleAnalysisResult` containing the calculated cost.
+     * @return The trades per year, the mean round-trip cost and the hurdle.
      */
     HurdleAnalysisResult execute(const StrategyAnalysisContext& ctx,
                                  std::ostream& os) const;

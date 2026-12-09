@@ -16,6 +16,7 @@
     "permutationPolicy": "default",
     "nullModel": "N1",
     "riskFreeRatePercent": 3,
-    "riskPremiumPercent": 5
+    "riskPremiumPercent": 5,
+    "costModel": "tick-atr"
   }
 }

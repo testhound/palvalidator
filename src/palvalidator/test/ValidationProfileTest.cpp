@@ -2,6 +2,8 @@
 // reader and its checks, the lookup, precedence, settings a run does not use, --no-prompts'
 // missing settings, the settings report, and the installed standard profile.
 
+#include <algorithm>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -292,6 +294,9 @@ TEST_CASE("The standard profile answers every question as Enter does", "[Validat
   CHECK(p.partitionByFamily.value == bh.partitionByFamily.value);
   CHECK(*p.permutationPolicy.value == "default");
   CHECK(*p.nullModel.value == mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+  // The trade cost model: tick/ATR (DESIGN.md 9.7).
+  CHECK(*p.costModel.value == palvalidator::CostModelKind::kTickAtr);
+  CHECK_FALSE(p.costPerSidePercent.isSet());
   // The risk parameters equal Enter's exact defaults.
   const auto fromProfile = palvalidator::riskParameters(p);
   const auto fromEnter = palvalidator::riskParameters(enter);
@@ -405,6 +410,8 @@ TEST_CASE("The settings report: every setting used, its source, and the profile 
                  "Max Holding Period (Short): 12 bars (profile)\n"
                  "Risk-Free Rate: 3.00000000% (profile)\n"
                  "Risk Premium: 4.00000000% (prompt)\n"
+                 "Cost Model: tick/ATR by exit type (one tick on entries and time exits, none on profit "
+                 "targets, stops 5% of the in-sample average true range) (default)\n"
                  "Not used in this run (profile): nullModel\n");
   CHECK(palvalidator::profileReportLines("") == "Profile: none\n");
 }
@@ -435,4 +442,60 @@ TEST_CASE("The settings report shows the bootstrap seed in bootstrap modes", "[V
   CHECK_THAT(palvalidator::settingsReportLines(permutationOnly,
                                                {"Some Policy (profile)", std::nullopt, 0xBEEFBEEFC0FFEE00ull}),
              !ContainsSubstring("Bootstrap Seed"));
+}
+
+TEST_CASE("The cost model settings: profile keys, the fixed model's percentage, and the report",
+          "[ValidationProfile]")
+{
+  const std::string base = "\"pipeline\": \"bootstrap-only\", \"bootstrapSamples\": 3000, "
+                           "\"bootstrapType\": \"trade\", \"sameDayExits\": false, "
+                           "\"maxHoldingBarsLong\": 8, \"maxHoldingBarsShort\": 8, "
+                           "\"riskFreeRatePercent\": 3, \"riskPremiumPercent\": 5";
+  auto report = [](ValidationSettings& s) {
+    s.survivorFile.set("survivors.txt", "--survivor-file");
+    return palvalidator::settingsReportLines(s, {"Some Policy (profile)", std::nullopt});
+  };
+
+  SECTION("the fixed model with its percentage")
+  {
+    ValidationSettings s = parse(base + ", \"costModel\": \"fixed\", \"costPerSidePercent\": 0.25");
+    s.method.set(ValidationMethod::Unadjusted, "Bootstrap Analysis Only");
+    palvalidator::dropUnusedProfileSettings(s, PipelineMode::BootstrapOnly, ValidationMethod::Unadjusted);
+    CHECK(palvalidator::costModelKind(s) == palvalidator::CostModelKind::kFixedPerSide);
+    CHECK(palvalidator::costPerSideFraction(s) == num::DefaultNumber("0.0025"));
+    CHECK_THAT(report(s), ContainsSubstring("Cost Model: fixed per side, profit targets exempt (profile)\n"
+                                            "Cost Per Side: 0.25000000% (profile)\n"));
+  }
+  SECTION("the fixed model's default percentage is 0.10%, exactly")
+  {
+    ValidationSettings s = parse(base + ", \"costModel\": \"fixed\"");
+    s.method.set(ValidationMethod::Unadjusted, "Bootstrap Analysis Only");
+    CHECK(palvalidator::costPerSideFraction(s) == num::DefaultNumber("0.001"));
+    CHECK_THAT(report(s), ContainsSubstring("Cost Per Side: 0.10000000% (default)\n"));
+  }
+  SECTION("a profile's percentage is not used with the tick/ATR model, and is listed")
+  {
+    ValidationSettings s = parse(base + ", \"costPerSidePercent\": 0.25");
+    palvalidator::dropUnusedProfileSettings(s, PipelineMode::BootstrapOnly, ValidationMethod::Unadjusted);
+    CHECK_FALSE(s.costPerSidePercent.isSet());
+    CHECK(s.notUsedProfileKeys == std::vector<std::string>{"costPerSidePercent"});
+  }
+  SECTION("the cost settings are not used in Permutation Testing Only mode")
+  {
+    ValidationSettings s = parse("\"pipeline\": \"permutation-only\", \"costModel\": \"fixed\"");
+    palvalidator::dropUnusedProfileSettings(s, PipelineMode::PermutationOnly, std::nullopt);
+    CHECK_FALSE(s.costModel.isSet());
+    CHECK(s.notUsedProfileKeys == std::vector<std::string>{"costModel"});
+  }
+  SECTION("the cost settings are never missing")
+  {
+    const auto missing = palvalidator::missingSettings(parse(base));
+    CHECK(std::find(missing.begin(), missing.end(), "costModel") == missing.end());
+    CHECK(std::find(missing.begin(), missing.end(), "costPerSidePercent") == missing.end());
+  }
+  SECTION("bad values")
+  {
+    CHECK_THAT(parseError(profileText("\"costModel\": \"edge\"")), ContainsSubstring("tick-atr or fixed"));
+    CHECK_THAT(parseError(profileText("\"costPerSidePercent\": \"0.1\"")), ContainsSubstring("a number"));
+  }
 }

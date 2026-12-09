@@ -242,7 +242,8 @@ TEST_CASE("Bad option values are errors", "[ValidationSettings]")
     {"--bootstrap-type", "block"},  {"--same-day-exits", "true"},  {"--max-hold-long", "-1"},
     {"--max-hold", "8.5"},          {"--method", "holm"},          {"--fdr", "1.5"},
     {"--false-discovery-rate", "0"}, {"--partition-by-family", "1"}, {"--null-model", "N3"},
-    {"--risk-free-rate", "100"},    {"--risk-premium", "nan"},     {"--permutation-policy", ""}};
+    {"--risk-free-rate", "100"},    {"--risk-premium", "nan"},     {"--permutation-policy", ""},
+    {"--cost-model", "edge"},       {"--cost-per-side", "-0.1"},   {"--cost-per-side", "100"}};
   for (const auto& [option, value] : bad) {
     INFO(option << " " << value);
     CHECK_THROWS_AS(withOptions({{option, value}}), ValidationSettingsError);
@@ -328,4 +329,24 @@ TEST_CASE("An option the run does not use is an error, before the questions it w
               std::string(10, '\n')).first.empty());
   CHECK(error({{"--pipeline", "permutation-only"}, {"--method", "unadjusted"}, {"--null-model", "N0"}},
               std::string(10, '\n')).first.empty());
+}
+
+TEST_CASE("The cost model options", "[ValidationSettings]")
+{
+  ValidationSettings fixed = withOptions({{"--cost-model", "Fixed"}, {"--cost-per-side", "0"}});
+  CHECK(palvalidator::costModelKind(fixed) == palvalidator::CostModelKind::kFixedPerSide);
+  CHECK(palvalidator::costPerSideFraction(fixed) == num::DefaultNumber("0"));
+  CHECK_NOTHROW(palvalidator::checkOptionsApply(fixed, PipelineMode::BootstrapOnly, ValidationMethod::Unadjusted));
+
+  CHECK(palvalidator::costModelKind(ValidationSettings{}) == palvalidator::CostModelKind::kTickAtr);
+
+  // The percentage applies only to the fixed model; the model only to the bootstrap modes.
+  ValidationSettings percentOnly = withOptions({{"--cost-per-side", "0.2"}});
+  CHECK_THROWS_WITH(palvalidator::checkOptionsApply(percentOnly, PipelineMode::BootstrapOnly,
+                                                    ValidationMethod::Unadjusted),
+                    ContainsSubstring("--cost-per-side is not used by this run: it applies only with the fixed "
+                                      "cost model"));
+  ValidationSettings model = withOptions({{"--cost-model", "tick-atr"}});
+  CHECK_THROWS_WITH(palvalidator::checkOptionsApply(model, PipelineMode::PermutationOnly, std::nullopt),
+                    ContainsSubstring("--cost-model is not used by this run"));
 }

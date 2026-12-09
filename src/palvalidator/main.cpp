@@ -89,6 +89,9 @@ using Num = num::DefaultNumber;
 
 // Global risk parameters (set once from user input)
 static RiskParameters g_riskParameters;
+// The trade cost model's settings (set once from the settings; DESIGN.md 9.7)
+static palvalidator::CostModelKind g_costModelKind = palvalidator::CostModelKind::kTickAtr;
+static Num g_costPerSide = Num("0.001");
 // Global flag to control whether BCa bootstrap statistics are collected
 static bool g_enableBcaStats = false;
 
@@ -135,8 +138,8 @@ filterSurvivingStrategiesByPerformance(
     TimeFrame::Duration theTimeFrame,
     std::ostream& os,
     unsigned int numResamples,
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt,
-    bool tradeLevelBootstrapping = false)
+    bool tradeLevelBootstrapping = false,
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel = nullptr)
 {
     const Num confidenceLevel = Num("0.95");
 
@@ -168,7 +171,7 @@ filterSurvivingStrategiesByPerformance(
         return filter.filterByPerformance(survivingStrategies, baseSecurity,
                                           inSampleBacktestingDates,
                                           oosBacktestingDates, theTimeFrame, 
-                                          os, oosSpreadStats);
+                                          os, costModel);
     }
     
     // Bootstrap robustness analysis path
@@ -188,7 +191,7 @@ filterSurvivingStrategiesByPerformance(
         os,
         confidenceLevel,
         numResamples,
-        oosSpreadStats
+        costModel
     );
     
     return results.getAcceptedStrategies();
@@ -204,7 +207,7 @@ void filterMetaStrategy(
     std::ostream& os,
     unsigned int numResamples,
     ValidationMethod validationMethod,
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel,
     const DateRange& inSampleDates,
     bool performTradeLevelBootstrapping = false,
     bool sameDayExits = false,
@@ -218,15 +221,15 @@ void filterMetaStrategy(
     os << "META-STRATEGY ANALYSIS" << std::endl;
     os << std::string(80, '=') << std::endl;
  
-    // The MetaStrategyAnalyzer might need to be updated as well, but for now,
-    // we will pass a default-constructed RiskParameters object.
+    // The meta-strategy's returns are net of the run's cost model; its hurdles are the risk-free
+    // rate plus the premium, and that plus the costs once more (DESIGN.md 9.7).
     MetaStrategyAnalyzer analyzer(getRiskParameters(), confidenceLevel, numResamples,
+                                  costModel,
                                   performTradeLevelBootstrapping,
                                   palvalidator::config::kDefaultCrnMasterSeed);
     analyzer.analyzeMetaStrategy(survivingStrategies, baseSecurity,
                                  backtestingDates, theTimeFrame,
                                  os, validationMethod,
-                                 oosSpreadStats,
                                  inSampleDates,
                                  sameDayExits,
                                  metaStrategyOptions,
@@ -280,74 +283,48 @@ void writeDetailedRejectedPatternsFile(const std::string& securitySymbol,
 
 // ---- Core Logic ----
 
-// Helper function for bid/ask spread analysis
-template<typename Num>
-std::tuple<Num, Num> computeBidAskSpreadAnalysis(std::shared_ptr<ValidatorConfiguration<Num>> config,
-                                                 unsigned int numBootstrapSamples,
-                                                 std::ostream& logStream)
+// The run's trade cost model (DESIGN.md 9.7), from the settings and the in-sample bars, written
+// to the bootstrap log.
+std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>>
+makeTradeCostModel(std::shared_ptr<ValidatorConfiguration<Num>> config, std::ostream& logStream)
 {
-    logStream << "\n=== Bid/Ask Spread Analysis ===" << std::endl;
-    
-    try {
-        // Extract out-of-sample time series
-        auto timeSeries = config->getSecurity()->getTimeSeries();
-        auto oosTimeSeries = FilterTimeSeries(*timeSeries, config->getOosDateRange());
-        
-        logStream << "Out-of-sample period: " << config->getOosDateRange().getFirstDateTime()
-                  << " to " << config->getOosDateRange().getLastDateTime() << std::endl;
-        logStream << "Out-of-sample entries: " << oosTimeSeries.getNumEntries() << std::endl;
-        
-        // Check if we have sufficient data for spread calculation
-        if (oosTimeSeries.getNumEntries() < 2) {
-            logStream << "Warning: Insufficient data for bid/ask spread calculation (need at least 2 entries)" << std::endl;
-            return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
-        }
-        
-        // Calculate bid/ask spreads using Corwin-Schultz method
-
-	using CorwinSchultzCalc = mkc_timeseries::CorwinSchultzSpreadCalculator<Num>;
-	auto spreads = CorwinSchultzCalc::calculateProportionalSpreadsVector(oosTimeSeries,
-									     config->getSecurity()->getTick(),
-									     CorwinSchultzCalc::NegativePolicy::Epsilon);
-        
-        logStream << "Calculated " << spreads.size() << " bid/ask spread measurements" << std::endl;
-        
-        if (spreads.empty()) {
-            logStream << "Warning: No valid spread calculations could be performed" << std::endl;
-            return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
-        }
-        
-        // Calculate basic statistics
-        auto actualMean = mkc_timeseries::StatUtils<Num>::computeMean(spreads);
-	auto actualMedian = mkc_timeseries::MedianOfVec(spreads);
-	mkc_timeseries::RobustQn<Num> qnCalc;
-	const Num spreadQn = qnCalc.getRobustQn(spreads);
-        
-        logStream << "Raw spread statistics:" << std::endl;
-        logStream << "  Mean: " << actualMean << std::endl;
-	logStream << "  Median: " << actualMedian << std::endl;
-        logStream << "  Robust Qn: " << spreadQn << std::endl;
-        
-        
-        // Convert to percentage terms for easier interpretation (multiply by 100)
-        auto meanPercent = actualMean * DecimalConstants<Num>::DecimalOneHundred;
-	auto medianPercent = actualMedian * DecimalConstants<Num>::DecimalOneHundred;
-        auto spreadQnPercent = spreadQn * DecimalConstants<Num>::DecimalOneHundred;
-        
-        logStream << "Results in percentage terms:" << std::endl;
-        logStream << "  Mean: " << meanPercent << "%" << std::endl;
-	logStream << "  Median: " << medianPercent << "%" << std::endl;
-        logStream << "  Robust Qn: " << spreadQnPercent << "%" << std::endl;
-        logStream << "  (Current slippage estimate assumption: 0.10%)" << std::endl;
-        
-        logStream << "=== End Bid/Ask Spread Analysis ===" << std::endl;
-        
-        return std::make_tuple(actualMedian, spreadQn);
-        
-    } catch (const std::exception& e) {
-        logStream << "Error in bid/ask spread analysis: " << e.what() << std::endl;
-        return std::make_tuple(DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero);
+    logStream << "\n=== Trade Cost Model ===" << std::endl;
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> model;
+    if (g_costModelKind == palvalidator::CostModelKind::kFixedPerSide)
+        model = std::make_shared<mkc_timeseries::FixedPerSideCostModel<Num>>(g_costPerSide, true);
+    else
+    {
+        const auto& security = config->getSecurity();
+        const double atr = mkc_timeseries::TickAtrCostModel<Num>::averageTrueRangeFraction(
+            *security->getTimeSeries(), config->getInsampleDateRange());
+        model = std::make_shared<mkc_timeseries::TickAtrCostModel<Num>>(
+            mkc_timeseries::TickAtrCostModel<Num>::fromInSample(*security->getTimeSeries(),
+                                                                config->getInsampleDateRange(),
+                                                                security->getTick()));
+        logStream << "In-sample average true range: " << atr * 100.0 << "% of the previous close ("
+                  << config->getInsampleDateRange().getFirstDateTime() << " to "
+                  << config->getInsampleDateRange().getLastDateTime() << ")" << std::endl;
     }
+    logStream << "Model: " << model->describe() << std::endl;
+
+    // The in-sample EDGE spread estimate, reported only: from daily bars it is reliable for spreads
+    // of about 0.10% or more, and noise for one-tick markets (DESIGN.md 9.7).
+    try
+    {
+        const auto inSample = FilterTimeSeries(*config->getSecurity()->getTimeSeries(), config->getInsampleDateRange());
+        const auto edge = mkc_timeseries::EdgeSpreadEstimator::estimate(mkc_timeseries::OhlcPriceVectors(inSample));
+        if (edge)
+            logStream << "EDGE spread estimate (in-sample, reported only, not a cost): " << *edge * 100.0
+                      << "% round trip" << std::endl;
+        else
+            logStream << "EDGE spread estimate (in-sample): not available" << std::endl;
+    }
+    catch (const std::exception& e)
+    {
+        logStream << "EDGE spread estimate (in-sample): not available (" << e.what() << ")" << std::endl;
+    }
+    logStream << "=== End Trade Cost Model ===" << std::endl;
+    return model;
 }
 
 // Helper function for bootstrap analysis
@@ -395,12 +372,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
             << inSampleRange.getFirstDateTime() << " to " << inSampleRange.getLastDateTime() << ")" << std::endl;
     bootlog << "Exit rules: " << runOptions.describeExitRules() << std::endl;
  
-    // Perform bid/ask spread analysis on out-of-sample data
-    [[maybe_unused]] auto [spreadMedian, spreadQn] = computeBidAskSpreadAnalysis<Num>(config, numBootstrapSamples, bootlog);
- 
-    // Bundle as optional stats to pass down the pipeline
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats;
-    oosSpreadStats.emplace(palvalidator::filtering::OOSSpreadStats{ spreadMedian, spreadQn });
+    // The trade cost model every bootstrap return is net of
+    const auto costModel = makeTradeCostModel(config, bootlog);
  
     // Apply performance-based filtering to Monte Carlo surviving strategies
     auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
@@ -412,8 +385,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
         timeFrame,
         bootlog,
         numBootstrapSamples,
-        oosSpreadStats,
-        tradeLevelBootstrapping
+        tradeLevelBootstrapping,
+        costModel
     );
  
     // Identify strategies that were filtered out due to performance criteria
@@ -434,7 +407,7 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 bootlog,
                                 numBootstrapSamples,
                                 validationMethod,
-                                oosSpreadStats,
+                                costModel,
                                 config->getInsampleDateRange(),
                                 tradeLevelBootstrapping,
                                 sameDayExits,
@@ -773,6 +746,11 @@ void usage()
     printf("                N0 and N2 are for robustness checks. Only with the Unadjusted method.\n");
     printf("  --risk-free-rate PCT      : Full and bootstrap-only: risk-free rate in %% (default 3)\n");
     printf("  --risk-premium PCT        : Full and bootstrap-only: risk premium in %% (default 5)\n");
+    printf("  --cost-model tick-atr|fixed : Full and bootstrap-only: the trade cost model the bootstrap\n");
+    printf("                returns are net of. tick-atr (the default): one tick on entries and time exits,\n");
+    printf("                none on profit targets, stops 5%% of the in-sample average true range. fixed:\n");
+    printf("                --cost-per-side on every side, profit targets exempt\n");
+    printf("  --cost-per-side PCT       : With --cost-model fixed: the cost per side in %% (default 0.10)\n");
     printf("  Settings not given are asked interactively.\n");
 }
 
@@ -1108,6 +1086,8 @@ int main(int argc, char **argv)
     // (DESIGN.md 9.6, decision 6).
     palvalidator::askRiskSettings(std::cin, std::cout, settings);
     g_riskParameters = palvalidator::riskParameters(settings);
+    g_costModelKind = palvalidator::costModelKind(settings);
+    g_costPerSide = palvalidator::costPerSideFraction(settings);
 
     // -- Summary --
     // The profile, then each validation setting with its source in parentheses: its option,

@@ -30,18 +30,12 @@ namespace palvalidator::filtering::stages
     createFreshPortfolio(ctx);
     ctx.clonedStrategy = ctx.strategy->clone2(ctx.portfolio);
     ctx.backtester = mkc_timeseries::BackTesterFactory<Num>::backTestStrategy(ctx.clonedStrategy, ctx.timeFrame, ctx.oosDates);
-    ctx.highResReturns = ctx.backtester->getAllHighResReturns(ctx.clonedStrategy.get());
 
-    // Apply slippage to trade returns for more accurate bootstrapping
-    bool applyTradeCosts = true;
+    // The bar-level and trade-level returns, both net of the cost model's costs (DESIGN.md 9.7).
+    const mkc_timeseries::TradeCostModel<Num>& costModel = effectiveCostModel(ctx);
 
-    // Exempt return related to limit orders from slippage
-    bool exemptLimitOrders = true;
-
-    ctx.tradeLevelReturns = ctx.backtester->getClosedTradeLevelReturns(ctx.clonedStrategy.get(),
-								       applyTradeCosts,
-								       mkc_timeseries::DecimalConstants<Num>::DefaultEquitySlippage,
-								       exemptLimitOrders);
+    ctx.highResReturns = ctx.backtester->getAllHighResNetReturns(ctx.clonedStrategy.get(), costModel);
+    ctx.tradeLevelReturns = ctx.backtester->getClosedTradeLevelNetReturns(ctx.clonedStrategy.get(), costModel);
   }
 
 

@@ -21,6 +21,7 @@
 #include "TimeSeriesIndicators.h"
 #include "PatternPositionRegistry.h"
 #include "TradeResampling.h"
+#include "TradeCostModel.h"
 
 namespace mkc_timeseries
 {
@@ -407,6 +408,21 @@ namespace mkc_timeseries
      */
     std::vector<Decimal> getHighResBarReturns() const
     {
+        return getHighResBarReturns(FixedPerSideCostModel<Decimal>(DecimalConstants<Decimal>::DecimalZero));
+    }
+
+    /**
+     * @brief The per-bar returns of getHighResBarReturns(), net of trading costs.
+     *
+     * Each position's first return starts from its entry price net of the model's entry cost, and
+     * its last return ends at its exit price net of the model's exit cost; the bars between are
+     * marked to their closes as before.
+     *
+     * @param costModel The cost of each side.
+     * @return Vector of Decimal returns, one entry per bar across all closed trades.
+     */
+    std::vector<Decimal> getHighResBarReturns(const TradeCostModel<Decimal>& costModel) const
+    {
         std::vector<Decimal> allReturns;
         // Iterate through each closed position in the history
         for (auto it = mPositions.begin(); it != mPositions.end(); ++it)
@@ -420,8 +436,8 @@ namespace mkc_timeseries
                 continue; // Skip positions with no bar history
             }
 
-            // The first reference price is the actual entry price of the trade
-            Decimal prevReferencePrice = pos->getEntryPrice();
+            // The first reference price is the entry price, net of the entry cost
+            Decimal prevReferencePrice = costModel.effectiveEntryPrice(*pos);
 
             // Loop through all bars that were recorded while the position was open
             for (; bar_it != bar_end; ++bar_it)
@@ -432,8 +448,8 @@ namespace mkc_timeseries
                 // Check if this is the last bar in the position's recorded history
                 if (std::next(bar_it) == bar_end)
                 {
-                    // For the final bar, the return is calculated to the actual exit price
-                    Decimal exitPrice = pos->getExitPrice();
+                    // For the final bar, the return is calculated to the exit price, net of the exit cost
+                    Decimal exitPrice = costModel.effectiveExitPrice(*pos);
                     if (prevReferencePrice != DecimalConstants<Decimal>::DecimalZero)
                         returnForThisBar = (exitPrice - prevReferencePrice) / prevReferencePrice;
                     else
@@ -496,47 +512,43 @@ namespace mkc_timeseries
 	{
 	  if (costPerSide < zero || costPerSide >= one)
 	    throw std::domain_error("getTradeLevelReturns: costPerSide must be in [0, 1).");
-      }
+	}
+
+      // costPerSide is a fraction (0.001 = 0.1%), applied once per side (entry and exit); when
+      // exemptLimitExits is true, limit-order exits (profit targets) pay nothing.
+      return getTradeLevelReturns(FixedPerSideCostModel<Decimal>(applyCosts ? costPerSide : zero,
+								  exemptLimitExits));
+    }
+
+    /**
+     * @brief The returns of getTradeLevelReturns(), net of the costs of a cost model.
+     *
+     * Each trade's first return starts from its entry price net of the model's entry cost, and its
+     * last return ends at its exit price net of the model's exit cost.
+     *
+     * @param costModel The cost of each side.
+     * @return Vector of Trade objects, one per closed position, in chronological order.
+     * @throws std::domain_error if a net entry price or a bar close is zero.
+     */
+    std::vector<Trade<Decimal>>
+    getTradeLevelReturns(const TradeCostModel<Decimal>& costModel) const
+    {
+      const Decimal zero = DecimalConstants<Decimal>::DecimalZero;
 
       std::vector<Trade<Decimal>> tradeReturns;
       tradeReturns.reserve(mPositions.size());
 
       const Decimal minusOne = DecimalConstants<Decimal>::DecimalMinusOne;
 
-      // Effective execution prices that apply cost ONCE per side (entry and exit).
-      // costPerSide is a fraction (0.001 = 0.1%).
+      // Effective execution prices that apply the cost ONCE per side (entry and exit).
       auto getEffectiveEntryPrice = [&](auto const& positionPtr) -> Decimal
       {
-	const Decimal rawEntry = positionPtr->getEntryPrice();
-	if (!applyCosts)
-	  return rawEntry;
-
-	// Long: pay more on entry (worse) => entry*(1+c)
-	// Short: receive less on sell (worse) => entry*(1-c)
-	return positionPtr->isShortPosition()
-	  ? rawEntry * (one - costPerSide)
-	  : rawEntry * (one + costPerSide);
+	return costModel.effectiveEntryPrice(*positionPtr);
       };
 
       auto getEffectiveExitPrice = [&](auto const& positionPtr) -> Decimal
       {
-	const Decimal rawExit = positionPtr->getExitPrice();
-	if (!applyCosts)
-	  return rawExit;
-	// When exemptLimitExits is true, limit-order exits (profit targets) fill
-	// at a price the market came to us — no adverse slippage on the exit side.
-	if (exemptLimitExits)
-	  {
-	    const OrderType exitType = positionPtr->getExitOrderType();
-	    if (exitType == OrderType::SELL_AT_LIMIT || exitType == OrderType::COVER_AT_LIMIT)
-	      return rawExit;
-	  }
-	// All other exits, or when exemptLimitExits is false: apply normal cost.
-	// Long: receive less on exit (worse) => exit*(1-c)
-	// Short: pay more to buy-to-cover (worse) => exit*(1+c)
-	return positionPtr->isShortPosition()
-	  ? rawExit * (one + costPerSide)
-	  : rawExit * (one - costPerSide);
+	return costModel.effectiveExitPrice(*positionPtr);
       };
  
       for (auto const& [ptime, pos] : mPositions)
@@ -605,8 +617,37 @@ namespace mkc_timeseries
       return tradeReturns;
     }
     
+    /**
+     * @brief The mean round-trip cost of the closed trades under a cost model.
+     * @param costModel The cost of each side.
+     * @return The mean of entryCost + exitCost over the closed positions, a fraction; zero
+     *         without positions.
+     */
+    Decimal getMeanRoundTripCost(const TradeCostModel<Decimal>& costModel) const
+    {
+      if (mPositions.empty())
+        return DecimalConstants<Decimal>::DecimalZero;
+      Decimal sum = DecimalConstants<Decimal>::DecimalZero;
+      for (const auto& [when, pos] : mPositions)
+        sum += costModel.roundTripCost(*pos);
+      return sum / Decimal(static_cast<double>(mPositions.size()));
+    }
+
     std::vector<std::pair<boost::posix_time::ptime, Decimal>>
     getHighResBarReturnsWithDates() const
+    {
+      return getHighResBarReturnsWithDates(FixedPerSideCostModel<Decimal>(DecimalConstants<Decimal>::DecimalZero));
+    }
+
+    /**
+     * @brief The timestamped per-bar returns of getHighResBarReturnsWithDates(), net of trading
+     *        costs: the first return of each position starts from its net entry price, the last
+     *        ends at its net exit price.
+     * @param costModel The cost of each side.
+     * @return (timestamp, return) pairs, the last of each position at its exit time.
+     */
+    std::vector<std::pair<boost::posix_time::ptime, Decimal>>
+    getHighResBarReturnsWithDates(const TradeCostModel<Decimal>& costModel) const
     {
       using boost::posix_time::ptime;
       std::vector<std::pair<ptime, Decimal>> all;
@@ -622,9 +663,9 @@ namespace mkc_timeseries
 	  if (bar_it == bar_end)
             continue;
 
-	  // First reference is the actual entry price (so the first return
-	  // is entry→1st-close; final return is last-ref→exitPrice)
-	  Decimal prevReferencePrice = pos->getEntryPrice();
+	  // First reference is the entry price net of the entry cost (so the first return
+	  // is entry→1st-close; final return is last-ref→net exitPrice)
+	  Decimal prevReferencePrice = costModel.effectiveEntryPrice(*pos);
 
 	  for (; bar_it != bar_end; ++bar_it)
 	    {
@@ -635,7 +676,7 @@ namespace mkc_timeseries
 	      // If this is the final recorded bar for the position, we compute to the *exit price*
 	      if (std::next(bar_it) == bar_end)
 		{
-		  const Decimal exitPrice = pos->getExitPrice();
+		  const Decimal exitPrice = costModel.effectiveExitPrice(*pos);
 		  if (prevReferencePrice != DecimalConstants<Decimal>::DecimalZero)
                     returnForBar = (exitPrice - prevReferencePrice) / prevReferencePrice;
 		  else
