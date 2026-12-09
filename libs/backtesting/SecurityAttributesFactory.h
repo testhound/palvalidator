@@ -499,6 +499,11 @@ namespace mkc_timeseries
 			 createDecimal("0.15"),
 			 boost::gregorian::from_undelimited_string("20020722"));
 
+      addUnLeveragedETF (std::string("GOVT"),
+			 std::string("iShares U.S. Treasury Bond ETF"),
+			 createDecimal("0.05"),
+			 boost::gregorian::from_undelimited_string("20120214"));
+
       addUnLeveragedETF (std::string("ZROZ"),
 			 std::string("PIMCO 25+ Year Zero Coupon US Treasury Index ETF"),
 			 createDecimal("0.15"),
