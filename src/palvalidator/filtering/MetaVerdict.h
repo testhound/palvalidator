@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -191,6 +193,26 @@ namespace palvalidator
         std::string mReason;
         std::vector<GateOutcome> mGates;
       };
+
+      /**
+       * @brief The median of a set of values: the middle value, or the mean of the two middle
+       *        values when the count is even. Used for the multi-split gate's slice lower bounds
+       *        and the regime-mix gate's per-mix lower bounds.
+       *
+       * @tparam T A number type with operator<, operator+ and division by T(2).
+       * @param values The values, in any order (taken by value and sorted).
+       * @return The median.
+       * @throws std::invalid_argument if values is empty.
+       */
+      template <class T>
+      T medianOf(std::vector<T> values)
+      {
+        if (values.empty())
+          throw std::invalid_argument("medianOf: no values");
+        std::sort(values.begin(), values.end());
+        const std::size_t n = values.size();
+        return (n % 2 == 1) ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / T(2);
+      }
 
       /**
        * @brief Finds the result of the decisive pyramid level (level 0).

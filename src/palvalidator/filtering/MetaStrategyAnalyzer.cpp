@@ -1133,13 +1133,7 @@ namespace palvalidator
         std::vector<NumT> lbs;
         lbs.reserve(perMix.size());
         for (const auto& d : perMix) lbs.push_back(d.annualizedLowerBound());
-        std::sort(lbs.begin(), lbs.end(), [](const NumT& a, const NumT& b){ return a < b; });
-
-        // Correct median: average the two middle elements for even counts
-        const std::size_t sz = lbs.size();
-        const NumT medianLB = (sz % 2 == 1)
-          ? lbs[sz / 2]
-          : (lbs[sz / 2 - 1] + lbs[sz / 2]) / NumT(2);
+        const NumT medianLB = meta::medianOf(lbs);
 
         const double lb        = num::to_double(medianLB);
         const double hurdleDec = requiredReturn.getAsDouble();
@@ -2556,12 +2550,7 @@ namespace palvalidator
       // --- Aggregate (median/min) and compute hurdle ----------------------------
       auto lbs = r.sliceLBs;
       std::sort(lbs.begin(), lbs.end());
-      {
-        const std::size_t sz = lbs.size();
-        r.medianLB = (sz % 2 == 1)
-          ? lbs[sz / 2]
-          : (lbs[sz / 2 - 1] + lbs[sz / 2]) / Num(2);
-      }
+      r.medianLB = meta::medianOf(lbs);
       r.minLB    = lbs.front();
 
       const Num annualizedTrades = Num(bt->getEstimatedAnnualizedTrades());
@@ -2658,12 +2647,7 @@ namespace palvalidator
       // --- Aggregate (median/min) and compute hurdle ---
       auto lbs = r.sliceLBs;
       std::sort(lbs.begin(), lbs.end());
-      {
-        const std::size_t sz = lbs.size();
-        r.medianLB = (sz % 2 == 1)
-          ? lbs[sz / 2]
-          : (lbs[sz / 2 - 1] + lbs[sz / 2]) / Num(2);
-      }
+      r.medianLB = meta::medianOf(lbs);
       r.minLB    = lbs.front();
 
       const auto H = costHurdles(*bt);

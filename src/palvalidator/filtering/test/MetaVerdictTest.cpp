@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <string>
 #include <vector>
+#include <stdexcept>
+#include "number.h"
 #include "filtering/MetaVerdict.h"
 
 using namespace palvalidator::filtering::meta;
@@ -101,4 +103,15 @@ TEST_CASE("LevelVerdict: a skipped gate is not a pass", "[MetaVerdict]")
     REQUIRE(f.getKind() == VerdictKind::Failed);
     REQUIRE(std::string(f.getLabel()) == "FAIL");
   }
+}
+
+TEST_CASE("medianOf: middle value, or the mean of the two middle values", "[MetaVerdict]")
+{
+  using Num = num::DefaultNumber;
+  REQUIRE(medianOf(std::vector<Num>{Num("0.30"), Num("0.10"), Num("0.20")}) == Num("0.20"));
+  // Even count: the mean of the middle two, not the upper one
+  REQUIRE(medianOf(std::vector<Num>{Num("0.40"), Num("0.10"), Num("0.30"), Num("0.20")}) == Num("0.25"));
+  REQUIRE(medianOf(std::vector<Num>{Num("-0.05")}) == Num("-0.05"));
+  REQUIRE(medianOf(std::vector<double>{4.0, 1.0}) == 2.5);
+  REQUIRE_THROWS_AS(medianOf(std::vector<Num>{}), std::invalid_argument);
 }
