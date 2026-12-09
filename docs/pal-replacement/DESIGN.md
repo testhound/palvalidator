@@ -2790,3 +2790,66 @@ the same at every level.
 
 No gate skipped: the thinnest regime had 17 trades (IEF same-day exits). The lowest trade-level
 mix is HighVolFav in all four runs.
+
+### 9.12 Selection optimism of the level-0 meta-strategy (reported, not a gate) (done)
+
+The final selection stage picks some of the permutation survivors on the out-of-sample data, and
+the meta-strategy is built from those picks and evaluated on the same data. The selection-aware
+gate does not account for this (§9.11). The meta-strategy analysis now estimates how much the
+selection flatters level 0 and reports it; it is not a gate and changes no verdict.
+
+**Estimate** (`MetaSelectionOptimism.h`; Efron's bootstrap estimate of optimism):
+
+- **Candidates:** the permutation survivors, each backtested alone over the out-of-sample period
+  (its closed trades, net of the cost model).
+- **Replicates:** 500. Each draws as many 3-month calendar blocks as the period has, with
+  replacement, and lays them end to end; a candidate keeps its whole trades that enter in a drawn
+  block, moved with the block, so trades stay whole and concurrent trades stay together. Seeded
+  from the meta-strategy's stream (site `SELECTION_OPTIMISM`).
+- **Selection:** each replicate keeps the real accepted count, ranked by a fixed statistic: the
+  95% normal-approximation lower bound of the mean log trade return (mean − 1.645·sd/√n), among
+  candidates with at least 5 trades and profit factor > 1. No per-run tuning.
+- **Level-0 merge:** one position at a time, flat from the day after an exit; the first pattern
+  (candidate order) wins on a day several enter; when a long and a short enter the same day the
+  meta stands aside.
+- **Optimism** of a replicate: the selected meta's annualized geometric mean on the replicate
+  minus the same meta's on the original data, annualized over the back-test years
+  (exp(Σ log growth / years) − 1, the same compounding as the level-0 bound). The figure is the
+  mean over replicates, with its spread; the **corrected level-0 bound** is the reported level-0
+  lower bound minus the mean optimism, shown next to the higher of the base and stress hurdles.
+- **A lower limit.** The permutation stage's own selection is not repeated, and the fixed
+  statistic is simpler than the real gates, so the figure is a lower limit on the selection bias.
+
+Reported in the run log after the level analyses and in the meta-strategy report file
+(`writeSelectionOptimism`). Without permutation survivors (e.g. another caller of
+`analyzeMetaStrategy`) it reads "Not estimated" with the reason.
+
+**Scratch checks that led to the design** (out-of-sample trades dumped from a scratch build):
+
+- The merge reproduces the real level-0 meta: 434 of 442 trades (SPY 2017–2026), 119 of 119
+  (SPY 2021–2025), 90 of 91 (IEF), 58 of 59 (IEF same-day exits); annualized geometric means
+  within 0.6 points. Treating the exit day as flat matched much worse (e.g. 379 of 442).
+- With the accepted set held fixed (no reselection) the optimism is within ±0.5 points of zero on
+  three runs and −0.9 points on SPY 2017–2026 (3-month blocks): the resampling itself adds no
+  material bias.
+- 1-month and 3-month blocks gave similar figures (within 0.4 points). A selection rule with a
+  threshold instead of a fixed count selected 1.5–2 times as many candidates per replicate as on
+  the data (and gave up to twice the optimism); the fixed count avoids that.
+
+**Measured** (500 replicates, 3-month blocks; optimism and bounds in annualized points):
+
+| Run | Candidates (trades) | Accepted | Level-0 LB | Optimism mean (sd) | 5% / 50% / 95% | Corrected LB | Hurdle |
+|---|---|---|---|---|---|---|---|
+| SPY 2017–2026 | 560 (6046) | 111 | 48.10 | 28.49 (10.71) | 13.17 / 27.39 / 48.36 | 19.61 | 8.70 (above) |
+| SPY 2021–2025 | 176 (1759) | 15 | 17.41 | 10.90 (4.05) | 4.73 / 10.60 / 17.57 | 6.51 | 8.30 (below) |
+| IEF | 65 (666) | 11 | 5.89 | 4.43 (1.80) | 1.90 / 4.26 / 7.60 | 1.46 | 8.44 (below) |
+| IEF same-day exits | 67 (661) | 7 | 4.73 | 3.06 (1.18) | 1.37 / 2.91 / 5.16 | 1.67 | 8.25 (below) |
+
+The scratch implementation of the same estimate gave 28.40, 11.43, 4.48 and 3.00 points (standard
+errors of the mean 0.43, 0.18, 0.09, 0.05), so the C++ figures reproduce it within Monte Carlo
+error (SPY 2021–2025 at about two standard errors). SPY 2021–2025 passes the gates but its
+corrected bound is below its hurdle: the reported bound does not survive the final selection's
+optimism. SPY 2017–2026 does.
+
+Cost: the candidates' backtests run on the thread pool; SPY 2017–2026 (560 candidates) took 139 s
+against 137 s without the estimate.
