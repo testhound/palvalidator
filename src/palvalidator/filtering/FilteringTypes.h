@@ -306,10 +306,8 @@ namespace palvalidator
       std::string failureReason;
 
       Num         lbGeoPeriod{0};
-      Num         lbMeanPeriod{0};
 
       Num         annualizedLowerBoundGeo{0};
-      Num         annualizedLowerBoundMean{0};
 
       std::size_t blockLength{0};
       unsigned int medianHoldBars{0};
