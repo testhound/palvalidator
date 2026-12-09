@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "SecurityAttributesFactory.h"
 #include "TestUtils.h"
+#include <string>
+#include <vector>
 
 using namespace mkc_timeseries;
 using namespace boost::gregorian;
@@ -118,6 +120,41 @@ TEST_CASE("SecurityAttributesFactory-TreasuryETFs", "[SecurityAttributesFactory]
     REQUIRE(etf != nullptr);
     REQUIRE(etf->getTick() == DecimalConstants<DecimalType>::EquityTick);
     REQUIRE(etf->getLeverage() == DecimalConstants<DecimalType>::DecimalZero);
+  }
+}
+
+TEST_CASE("SecurityAttributesFactory-MsciEtfs", "[SecurityAttributesFactory]")
+{
+  // EFA and the European country ETFs used for development studies: unleveraged ETFs with the
+  // equity tick, each resolving in the lookup the backtester's broker uses.
+  // Symbol, name, expense ratio (%), inception date.
+  const std::vector<std::vector<std::string>> expected = {
+    {"EFA", "iShares MSCI EAFE ETF", "0.32", "20010814"},
+    {"EWI", "iShares MSCI Italy ETF", "0.50", "19960312"},
+    {"EWQ", "iShares MSCI France ETF", "0.50", "19960312"},
+    {"EWL", "iShares MSCI Switzerland ETF", "0.50", "19960312"},
+    {"EWG", "iShares MSCI German ETF", "0.51", "19960312"},
+    {"EWU", "iShares MSCI United Kingdom ETF", "0.50", "19960312"}};
+  auto& factory = SecurityAttributesFactory<DecimalType>::instance();
+  for (const auto& e : expected)
+  {
+    const std::string& symbol = e[0];
+    INFO("symbol " << symbol);
+    auto it = factory.getSecurityAttributes(symbol);
+    REQUIRE(it != factory.endSecurityAttributes());
+    auto attrs = it->second;
+    REQUIRE(attrs->getSymbol() == symbol);
+    REQUIRE(attrs->getName() == e[1]);
+    REQUIRE(attrs->isEquitySecurity());
+    REQUIRE(attrs->isFund());
+    REQUIRE(attrs->getTick() == DecimalConstants<DecimalType>::EquityTick);
+    REQUIRE(attrs->getBigPointValue() == DecimalConstants<DecimalType>::DecimalOne);
+    REQUIRE(attrs->getInceptionDate() == createDate(e[3]));
+    auto etf = std::dynamic_pointer_cast<ETFSecurityAttributes<DecimalType>>(attrs);
+    REQUIRE(etf != nullptr);
+    REQUIRE(etf->getExpenseRatio() == createDecimal(e[2]));
+    REQUIRE(etf->getLeverage() == DecimalConstants<DecimalType>::DecimalZero);
+    REQUIRE_NOTHROW(getSecurityAttributes<DecimalType>(symbol));
   }
 }
 

@@ -628,6 +628,26 @@ namespace mkc_timeseries
 			 createDecimal("0.50"),
 			 boost::gregorian::from_undelimited_string("19960312"));
 
+      addUnLeveragedETF (std::string("EWI"),
+			 std::string("iShares MSCI Italy ETF"),
+			 createDecimal("0.50"),
+			 boost::gregorian::from_undelimited_string("19960312"));
+
+      addUnLeveragedETF (std::string("EWQ"),
+			 std::string("iShares MSCI France ETF"),
+			 createDecimal("0.50"),
+			 boost::gregorian::from_undelimited_string("19960312"));
+
+      addUnLeveragedETF (std::string("EWL"),
+			 std::string("iShares MSCI Switzerland ETF"),
+			 createDecimal("0.50"),
+			 boost::gregorian::from_undelimited_string("19960312"));
+
+      addUnLeveragedETF (std::string("EFA"),
+			 std::string("iShares MSCI EAFE ETF"),
+			 createDecimal("0.32"),
+			 boost::gregorian::from_undelimited_string("20010814"));
+
       addUnLeveragedETF (std::string("EWA"),
 			 std::string("iShares MSCI Australia ETF"),
 			 createDecimal("0.51"),
