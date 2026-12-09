@@ -17,6 +17,7 @@
 #include "utils/ValidationTypes.h"
 #include "filtering/BootstrapSeeding.h"
 #include "filtering/ConfigSeeds.h"
+#include "filtering/MetaVerdict.h"
 
 // Forward declarations for external types
 namespace mkc_timeseries {
@@ -67,14 +68,14 @@ namespace palvalidator
       public:
 	PyramidResults(unsigned int pyramidLevel, const std::string& description,
 		       const Num& annualizedLowerBound, const Num& requiredReturn,
-		       bool passed, const Num& annualizedTrades, uint32_t numTrades,
+		       const meta::LevelVerdict& verdict, const Num& annualizedTrades, uint32_t numTrades,
 		       std::shared_ptr<BackTester<Num>> backTester, const DrawdownResults& drawdownResults,
 		       const Num& futureReturnsLowerBound,
 		       int observedLosingStreak,
 		       int losingStreakUpperBound)
 	  : mPyramidLevel(pyramidLevel), mDescription(description),
 	    mAnnualizedLowerBound(annualizedLowerBound), mRequiredReturn(requiredReturn),
-	    mPassed(passed), mAnnualizedTrades(annualizedTrades), mNumTrades(numTrades),
+	    mVerdict(verdict), mAnnualizedTrades(annualizedTrades), mNumTrades(numTrades),
 	    mBackTester(backTester),
 	    mDrawdownResults(drawdownResults),
 	    mFutureReturnsLowerBound(futureReturnsLowerBound),
@@ -87,7 +88,10 @@ namespace palvalidator
 	const std::string& getDescription() const { return mDescription; }
 	const Num& getAnnualizedLowerBound() const { return mAnnualizedLowerBound; }
 	const Num& getRequiredReturn() const { return mRequiredReturn; }
-	bool getPassed() const { return mPassed; }
+	/// Whether every gate of the level ran and passed (DESIGN.md 9.10).
+	bool getPassed() const { return mVerdict.passed(); }
+	/// The level's verdict: PASS, FAIL or INSUFFICIENT DATA, with the reason.
+	const meta::LevelVerdict& getVerdict() const { return mVerdict; }
 	const Num& getAnnualizedTrades() const { return mAnnualizedTrades; }
 	uint32_t getNumTrades() const { return mNumTrades; }
 	std::shared_ptr<BackTester<Num>> getBackTester() const { return mBackTester; }
@@ -101,7 +105,7 @@ namespace palvalidator
 	std::string mDescription;
 	Num mAnnualizedLowerBound;
 	Num mRequiredReturn;
-	bool mPassed;
+	meta::LevelVerdict mVerdict;
 	Num mAnnualizedTrades;
 	uint32_t mNumTrades;
 	std::shared_ptr<BackTester<Num>> mBackTester;
@@ -179,8 +183,8 @@ namespace palvalidator
           mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
       /**
-       * @brief Check if the last analyzed meta-strategy passed performance criteria
-       * @return True if meta-strategy passed, false otherwise
+       * @brief Whether the last analyzed meta-strategy passed: level 0's verdict (DESIGN.md 9.10)
+       * @return True if pyramid level 0 passed every gate, false otherwise
        */
       bool didMetaStrategyPass() const
       {
@@ -193,8 +197,8 @@ namespace palvalidator
       }
       
       /**
-       * @brief Get the annualized lower bound from the last meta-strategy analysis
-       * @return Annualized geometric mean lower bound for the portfolio
+       * @brief Get the annualized lower bound of level 0 from the last meta-strategy analysis
+       * @return Level 0's annualized geometric mean lower bound; zero when level 0 was not analyzed
        */
       const Num& getAnnualizedLowerBound() const
       {
@@ -202,8 +206,8 @@ namespace palvalidator
       }
 
       /**
-       * @brief Get the required return hurdle from the last meta-strategy analysis
-       * @return Required return hurdle for the portfolio
+       * @brief Get level 0's required return (base hurdle) from the last meta-strategy analysis
+       * @return Level 0's base hurdle; zero when level 0 was not analyzed
        */
       const Num& getRequiredReturn() const
       {
@@ -214,7 +218,7 @@ namespace palvalidator
       void performBlockLengthSensitivity(const std::vector<Num>& metaReturns,
 					 std::size_t calculatedL,
 					 double annualizationFactor,
-					 const Num& hurdle,
+					 const meta::MetaCostHurdles& hurdles,
 					 std::ostream& outputStream) const;
 
       // Computes the observed longest losing streak and its (1 - alpha) bootstrap upper bound
@@ -269,19 +273,45 @@ namespace palvalidator
           FilterType mFilterType;
       };
 
-      // Regime mix analysis results
-      struct RegimeMixResult {
-          bool passed;
-          double minAnnualizedLB;  // The lowest LB across all tested mixes
-          std::vector<std::string> failingMixes;
-          
-          RegimeMixResult()
-            : passed(true), minAnnualizedLB(0.0)
-          {}
-          
-          RegimeMixResult(bool p, double minLB, std::vector<std::string> failing)
-            : passed(p), minAnnualizedLB(minLB), failingMixes(std::move(failing))
-          {}
+      /**
+       * @brief The regime-mix gate's result: its outcome (PASS, FAIL or SKIP with the reason),
+       *        the lowest annualized lower bound across mixes and the failing mixes.
+       *
+       * @param outcome The gate's outcome.
+       * @param minAnnualizedLB The lowest annualized lower bound across the tested mixes.
+       * @param failingMixes Names of the mixes that failed.
+       */
+      class RegimeMixResult
+      {
+      public:
+        RegimeMixResult(meta::GateOutcome outcome, double minAnnualizedLB,
+                        std::vector<std::string> failingMixes)
+          : mOutcome(std::move(outcome)),
+            mMinAnnualizedLB(minAnnualizedLB),
+            mFailingMixes(std::move(failingMixes))
+        {}
+
+        /**
+         * @brief The result of a gate that could not run.
+         * @param reason Why.
+         * @return A SKIP result.
+         */
+        static RegimeMixResult skipped(const std::string& reason)
+        {
+          return RegimeMixResult(meta::GateOutcome::skipped(kGateName, reason), 0.0, {});
+        }
+
+        /// The gate's name in the logs.
+        static constexpr const char* kGateName = "RegimeMix";
+
+        const meta::GateOutcome& getOutcome() const { return mOutcome; }
+        double getMinAnnualizedLB() const { return mMinAnnualizedLB; }
+        const std::vector<std::string>& getFailingMixes() const { return mFailingMixes; }
+
+      private:
+        meta::GateOutcome mOutcome;
+        double mMinAnnualizedLB;
+        std::vector<std::string> mFailingMixes;
       };
 
       // Bootstrap results struct (moved here for use by PyramidGateResults)
@@ -317,15 +347,14 @@ namespace palvalidator
       class PyramidGateResults
       {
       public:
-        PyramidGateResults(bool regularPass, bool multiSplitPass, bool metaSelectionPass,
+        PyramidGateResults(const meta::GateOutcome& regular, const meta::GateOutcome& multiSplit,
+                          const meta::GateOutcome& metaSelection,
                           const BootstrapResults& bootResults, const meta::MetaCostHurdles& hurdles,
                           double backtestYears, std::size_t lMeta, const Num& metaAnnTrades,
                           const RegimeMixResult& regimeMixResult)
-          : mRegularBootstrapPass(regularPass),
-            mMultiSplitPass(multiSplitPass),
-            mPassMetaSelectionAware(metaSelectionPass),
-            mRegimeMixResult(regimeMixResult),
-            mAllGatesPassed(regularPass && multiSplitPass && metaSelectionPass && regimeMixResult.passed),
+          : mRegimeMixResult(regimeMixResult),
+            mVerdict(std::vector<meta::GateOutcome>{regular, multiSplit, metaSelection,
+                                                    regimeMixResult.getOutcome()}),
             mBootstrapResults(bootResults),
             mHurdles(hurdles),
             mBacktestYears(backtestYears),
@@ -333,12 +362,9 @@ namespace palvalidator
             mMetaAnnualizedTrades(metaAnnTrades)
         {}
 
-        // Pass/Fail Status
-        bool regularBootstrapPassed() const { return mRegularBootstrapPass; }
-        bool multiSplitPassed() const { return mMultiSplitPass; }
-        bool passMetaSelectionAware() const { return mPassMetaSelectionAware; }
-        bool regimeMixPassed() const { return mRegimeMixResult.passed; }
-        bool allGatesPassed() const { return mAllGatesPassed; }
+        /// The level's verdict from its four gates (a skipped gate is not a pass).
+        const meta::LevelVerdict& getVerdict() const { return mVerdict; }
+        bool allGatesPassed() const { return mVerdict.passed(); }
         
         // Key Data
         const BootstrapResults& getBootstrapResults() const { return mBootstrapResults; }
@@ -351,11 +377,8 @@ namespace palvalidator
         const Num& getMetaAnnualizedTrades() const { return mMetaAnnualizedTrades; }
 
       private:
-        bool mRegularBootstrapPass;
-        bool mMultiSplitPass;
-        bool mPassMetaSelectionAware;
         RegimeMixResult mRegimeMixResult;
-        bool mAllGatesPassed;
+        meta::LevelVerdict mVerdict;
 
         BootstrapResults mBootstrapResults;
         meta::MetaCostHurdles mHurdles;
@@ -545,9 +568,74 @@ namespace palvalidator
 			const DateRange& inSampleDates,
 			bool sameDayExits = false) const;
       
-      // Runs selection-aware outer bootstrap that replays meta construction.
-      // Returns true if the annualized LB from the selection-aware CI exceeds the hurdle.
-      bool runSelectionAwareMetaGate(
+      /**
+       * @brief The selection-aware bootstrap's annualized lower bound, or the reason it could not
+       *        be computed. It depends on the survivors only, not on the pyramid level.
+       *
+       * @param lbAnnualized The annualized lower bound of the date-aligned meta series.
+       * @param confidenceLevel The bootstrap's confidence level.
+       * @param numResamples The outer resamples.
+       * @param blockLength The block length used.
+       */
+      class SelectionAwareBound
+      {
+      public:
+        SelectionAwareBound(const Num& lbAnnualized, double confidenceLevel, std::size_t numResamples,
+                            std::size_t blockLength)
+          : mLbAnnualized(lbAnnualized),
+            mConfidenceLevel(confidenceLevel),
+            mNumResamples(numResamples),
+            mBlockLength(blockLength)
+        {}
+
+        /**
+         * @brief A bound that could not be computed.
+         * @param reason Why.
+         * @return A skipped bound.
+         */
+        static SelectionAwareBound skipped(const std::string& reason)
+        {
+          return SelectionAwareBound(reason);
+        }
+
+        bool isSkipped() const { return !mSkipReason.empty(); }
+        const std::string& getSkipReason() const { return mSkipReason; }
+        const Num& getLowerBoundAnnualized() const { return mLbAnnualized; }
+        double getConfidenceLevel() const { return mConfidenceLevel; }
+        std::size_t getNumResamples() const { return mNumResamples; }
+        std::size_t getBlockLength() const { return mBlockLength; }
+
+      private:
+        explicit SelectionAwareBound(std::string skipReason)
+          : mLbAnnualized(DecimalConstants<Num>::DecimalZero),
+            mConfidenceLevel(0.0),
+            mNumResamples(0),
+            mBlockLength(0),
+            mSkipReason(std::move(skipReason))
+        {}
+
+        Num mLbAnnualized;
+        double mConfidenceLevel;
+        std::size_t mNumResamples;
+        std::size_t mBlockLength;
+        std::string mSkipReason;
+      };
+
+      /**
+       * @brief Runs the selection-aware outer bootstrap that replays meta construction.
+       * @return The bound, or a skipped bound when the survivors give no series.
+       */
+      SelectionAwareBound computeSelectionAwareBound(
+         const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+         const mkc_timeseries::DateRange& oosBacktestingDates,
+         mkc_timeseries::TimeFrame::Duration timeFrame,
+         std::size_t Lmeta,
+         double backtestYears,
+         std::ostream& os) const;
+
+      // The selection-aware gate: the bound (computed once per analysis) against this level's
+      // hurdles. PASS if it clears both; SKIP without data.
+      meta::GateOutcome runSelectionAwareMetaGate(
          const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
          std::shared_ptr<mkc_timeseries::Security<Num>> baseSecurity,
          const mkc_timeseries::DateRange& oosBacktestingDates,
@@ -565,18 +653,18 @@ namespace palvalidator
        * @param oosBacktestingDates OUT-OF-SAMPLE date range for regime labeling
        * @param backtestYears Back-test length in years; the gate annualizes with its series'
        *        observations per year (closed position-bars / years, DESIGN.md 9.9)
-       * @param requiredReturn Cost hurdle to compare against
+       * @param hurdles The base and stress hurdles; each mix's bound must clear both
        * @param blockLength Block length L for bootstrap resampling
        * @param outputStream Output stream for logging
        * @param inSampleDates In-sample date range for LongRun baseline calculation
-       * @return RegimeMixResult with pass/fail status and details
+       * @return RegimeMixResult with PASS/FAIL/SKIP and details
        */
       RegimeMixResult runRegimeMixGate(
         const std::shared_ptr<BackTester<Num>>& bt,
         const std::shared_ptr<Security<Num>>& baseSecurity,
         const DateRange& oosBacktestingDates,
         double backtestYears,
-        const Num& requiredReturn,
+        const meta::MetaCostHurdles& hurdles,
         std::size_t blockLength,
         std::ostream& outputStream,
         const DateRange& inSampleDates) const;
@@ -592,21 +680,13 @@ namespace palvalidator
           std::ostream& outputStream) const;
       
       /**
-       * @brief Select the best passing pyramid configuration based on MAR ratio and performance metrics
-       *
-       * Selection criteria (in priority order):
-       * 1. Primary: Conservative MAR ratio (annualized LB / drawdown UB) - higher is better
-       * 2. Fallback: Highest annualized lower bound (when drawdown UB missing/invalid)
-       * 3. Tiebreaker: Larger margin (LB - requiredReturn)
-       *
-       * @param allResults All pyramid analysis results
-       * @param outputStream Output stream for logging the selection
-       * @return Pointer to the best passing configuration, or nullptr if none passed
+       * @brief Writes the meta-strategy's verdict, which is level 0's (DESIGN.md 9.10).
+       * @param decisive The level-0 result, or nullptr when level 0 was not analyzed.
+       * @param os The stream.
+       * @param indent Prefix of each line.
        */
-      const PyramidResults* selectBestPassingConfiguration(
-          const std::vector<PyramidResults>& allResults,
-          std::ostream& outputStream) const;
-      
+      void writeMetaVerdict(const PyramidResults* decisive, std::ostream& os, const char* indent) const;
+
       DrawdownResults performDrawdownAnalysisForPyramid(
           const std::vector<Num>& metaReturns,
           uint32_t numTrades,
@@ -654,6 +734,9 @@ namespace palvalidator
       bool mPerformTradeLevelBootstrapping;
       std::uint64_t mMasterSeed;                 ///< Seed of every bootstrap stream (DESIGN.md 8.9)
       std::uint64_t mMetaIdentity = 0;           ///< The surviving patterns, order-independent; set per analysis
+      /// The selection-aware bound, computed at the first level of an analysis and reused by the
+      /// others (it depends on the survivors only); reset at the start of each analysis.
+      mutable std::optional<SelectionAwareBound> mSelectionAwareBound;
 
       /// The key of the random stream for one place in the analysis.
       palvalidator::seeding::Key metaSeedKey(std::uint64_t site) const

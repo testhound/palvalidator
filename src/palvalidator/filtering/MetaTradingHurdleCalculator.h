@@ -78,6 +78,16 @@ namespace palvalidator
         }
 
         /**
+         * @brief The single hurdle equivalent to passes(): a bound clears both hurdles exactly
+         *        when it exceeds the larger one.
+         * @return max(base, stress).
+         */
+        const Num& getBindingHurdle() const
+        {
+          return (mStressHurdle > mBaseHurdle) ? mStressHurdle : mBaseHurdle;
+        }
+
+        /**
          * @brief Logs the hurdles, the lower bound and the decision.
          * @param os The stream.
          * @param lbAnnualized The annualized lower bound, net of costs.
