@@ -32,6 +32,7 @@
 #include "filtering/PositionSizingCalculator.h"
 #include "filtering/MetaVerdict.h"
 #include <fstream>
+#include <boost/io/ios_state.hpp>
 
 namespace
 {
@@ -884,6 +885,9 @@ namespace palvalidator
       using palvalidator::filtering::regime_mix_utils::adaptMixesToPresentRegimes;
 
       constexpr std::size_t kRegimeVolWindow = 20;
+
+      // This gate formats numbers (fixed, 2 decimals); give the caller its stream back unchanged.
+      const boost::io::ios_all_saver streamStateGuard(outputStream);
 
       outputStream << "\n      [Meta Regime Mix] Starting regime mix stress testing...\n";
 
@@ -2268,6 +2272,9 @@ namespace palvalidator
     {
       using mkc_timeseries::DecimalConstants;
  
+      // This check formats numbers (left, fixed, 1 decimal); give the caller its stream back unchanged.
+      const boost::io::ios_all_saver streamStateGuard(outputStream);
+
       // Define multipliers to stress-test the block length
       std::vector<double> multipliers = {0.5, 1.5, 2.0};
     
