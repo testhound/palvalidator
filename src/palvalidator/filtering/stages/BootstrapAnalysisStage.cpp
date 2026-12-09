@@ -626,8 +626,13 @@ namespace palvalidator::filtering::stages
         ? ctx.backtester->getClosedPositionHistory().getMedianHoldingPeriod()
         : 2;
 
+    params.meanHoldBars =
+      (ctx.backtester)
+        ? ctx.backtester->getClosedPositionHistory().getMeanHoldingPeriod()
+        : 2.0;
+
     os << "\nStrategy Median holding period = "
-       << params.medianHoldBars << "\n";
+       << params.medianHoldBars << ", mean = " << params.meanHoldBars << "\n";
 
     // Base calendar factor (e.g. 252)
     params.baseAnnFactor = computeAnnualizationFactor(ctx);
@@ -646,14 +651,16 @@ namespace palvalidator::filtering::stages
           }
       }
 
-    // Annualize M2M bar statistics using bars/year = λ × medianHoldBars
-    params.barsPerYear =
-      params.lambdaTradesPerYear * static_cast<double>(params.medianHoldBars);
+    // Annualize M2M bar statistics using bars/year = λ × meanHoldBars: the
+    // in-market bars per year. The median undercounts them when holding periods
+    // are right-skewed, as they usually are (SPY 2017-2026 survivors: median 3,
+    // mean 4.0 bars). The median still sets the block length.
+    params.barsPerYear = params.lambdaTradesPerYear * params.meanHoldBars;
 
     if (!(params.barsPerYear > 0.0))
       {
         params.barsPerYear = params.baseAnnFactor;
-        os << "   [Bootstrap] Warning: trades/year (λ) or medianHoldBars unavailable; "
+        os << "   [Bootstrap] Warning: trades/year (λ) or meanHoldBars unavailable; "
            << "falling back to base calendar factor = "
            << params.baseAnnFactor << "\n";
       }

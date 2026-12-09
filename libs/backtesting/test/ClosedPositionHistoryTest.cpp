@@ -1297,6 +1297,38 @@ TEST_CASE ("ClosedPositionHistory operations", "[ClosedPositionHistory]")
       REQUIRE(trailing.getNumConsecutiveLosses() == 0);
     }
 
+  SECTION("getMeanHoldingPeriod is the unrounded mean of the positions' bar counts")
+    {
+      ClosedPositionHistory<DecimalType> history;
+      REQUIRE(history.getMeanHoldingPeriod() == 0.0);
+
+      auto a = createClosedLongPosition(p, TimeSeriesDate(1987, Apr, 22), createDecimal("2808.12280"),
+					TimeSeriesDate(1987, Apr, 24), createDecimal("2880.01075"), oneContract, 2);
+      auto b = createClosedLongPosition(p, TimeSeriesDate(1988, Apr, 13), createDecimal("2817.15112"),
+					TimeSeriesDate(1988, Apr, 14), createDecimal("2781.09159"), oneContract, 1);
+      auto c = createClosedLongPosition(p, TimeSeriesDate(1988, Apr, 6), createDecimal("2817.15112"),
+					TimeSeriesDate(1988, Apr, 14), createDecimal("2781.09159"), oneContract, 6);
+      history.addClosedPosition(a);
+      history.addClosedPosition(b);
+      history.addClosedPosition(c);
+
+      const double expected = (a->getNumBarsInPosition() + b->getNumBarsInPosition()
+			       + c->getNumBarsInPosition()) / 3.0;
+      REQUIRE(history.getMeanHoldingPeriod() == Catch::Approx(expected));
+      REQUIRE(history.getMeanHoldingPeriod()
+	      == Catch::Approx(static_cast<double>(history.getNumBarsInMarket()) / history.getNumPositions()));
+      // Not rounded: two positions whose bar counts differ by one have a .5 mean.
+      ClosedPositionHistory<DecimalType> pair;
+      auto d = createClosedLongPosition(p, TimeSeriesDate(1987, Apr, 22), createDecimal("2808.12280"),
+					TimeSeriesDate(1987, Apr, 24), createDecimal("2880.01075"), oneContract, 2);
+      auto e = createClosedLongPosition(p, TimeSeriesDate(1988, Apr, 13), createDecimal("2817.15112"),
+					TimeSeriesDate(1988, Apr, 14), createDecimal("2781.09159"), oneContract, 1);
+      pair.addClosedPosition(d);
+      pair.addClosedPosition(e);
+      REQUIRE(d->getNumBarsInPosition() == e->getNumBarsInPosition() + 1);
+      REQUIRE(pair.getMeanHoldingPeriod() == Catch::Approx(e->getNumBarsInPosition() + 0.5));
+    }
+
   SECTION("getMedianHoldingPeriod tests")
     {
       // Test 1: Empty history

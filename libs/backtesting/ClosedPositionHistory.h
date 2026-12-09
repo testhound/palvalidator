@@ -356,6 +356,19 @@ namespace mkc_timeseries
     }
 
     ////
+    /**
+     * @brief The mean number of bars a closed position was held.
+     * @return Total bars in the market divided by the number of closed positions, unrounded;
+     *         0 without positions. Trades per year times this value is the number of
+     *         in-market bars per year.
+     */
+    double getMeanHoldingPeriod() const
+    {
+      if (mBarsPerPosition.empty())
+        return 0.0;
+      return static_cast<double>(mNumBarsInMarket) / static_cast<double>(mBarsPerPosition.size());
+    }
+
     unsigned int getMedianHoldingPeriod() const
     {
       if (mBarsPerPosition.empty())
