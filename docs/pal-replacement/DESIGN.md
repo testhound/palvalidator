@@ -2403,6 +2403,46 @@ net returns, base = RF + premium (8%), stress = base + trades per year × mean r
 Netting the costs lowers the lower bounds by 0.4–1.2 points (tick/ATR); the hurdle no longer
 scales with an assumed 0.10% side cost, so SPY's falls from 14–25% to 8.7–9.2%. No verdict changes.
 
+### 9.8 The bootstrap gates and the profit factor statistic (measured; no change)
+
+The single-strategy bootstrap stage has three vetoes, in order: the per-period GeoMean lower
+bound > 0, the profit factor lower bound ≥ 1.0, and the bootstrap median PF ≥ 1.10. On the
+trade-level path all three are computed from each trade's log bars, log(max(1 + r, 1e-8)), with
+trades as the IID resampling unit. The PF statistic (`LogProfitFactorFromLogBarsStat_LogPF_Custom`,
+`kPFBootstrapPriorStrength` = 0.01) flattens a resample into its bars:
+PF = W / (L + 0.01 · fade · W), where W and L are the sums of the positive and |negative| log bars.
+
+**Same event per resample.** Bar PF > 1, trade PF > 1 and GeoMean > 0 all mean Σ log bars > 0
+(a trade's log return is the sum of its bars'). The prior makes PF slightly stricter: PF > 1 needs
+W − L > 0.01 · fade · W.
+
+**Why the PF lower bound binds.** The two bootstraps draw different resamples (separate seed
+streams), so the event is the same in distribution, not draw by draw. BCa estimates its bias and
+acceleration per statistic. In every strategy that fails only the PF bound, PF's acceleration is
+more negative than GeoMean's (e.g. −0.072 against −0.046), which moves the PF bound lower. With the
+percentile method the two would coincide up to the prior. The median ≥ 1.10 gate never acted alone.
+
+Round 1 of the 10 bootstrap rounds (the only round that logs per-strategy values), tick/ATR costs,
+on the permutation survivors:
+
+| Run | Accepted (10/10 rounds) | Fail only PF LB | Fail only median ≥ 1.10 | Fail only GeoMean LB | Fail before the gates |
+|---|---|---|---|---|---|
+| SPY 2017–2026, bar PF (current) | 111 | 29 | 0 | 0 | 5 |
+| SPY 2017–2026, trade PF | 90 | 42 | 0 | 0 | 16 |
+| IEF, bar PF | 11 | 1 | 0 | 0 | 4 |
+| IEF, trade PF | 7 | 2 | 0 | 0 | 3 |
+| IEF same-day exits, bar PF | 7 | 0 | 0 | 0 | 4 |
+| IEF same-day exits, trade PF | 5 | 0 | 0 | 0 | 3 |
+
+"Trade PF" collapses each trade to its total log return before the statistic, so N and the loss
+count are trades.
+
+**Decision: keep bar PF and the three gates as they are.** Trade PF was not adopted because it does
+not carry more information about profitability: the PF > 1 event is the same. Its lower counts come
+from the cap. With about ten trades, many resamples have no losing trade and sit at PF = 1/0.01 =
+100. That concentrates the bootstrap distribution, and BCa fails more often: on SPY the tournament
+could not produce an interval for 14 strategies, against 3 with bar PF.
+
 ### 9.9 Meta-strategy annualization: observations per year (done)
 
 **Principle.** A meta-strategy gate bootstraps a per-observation statistic (the geometric mean
