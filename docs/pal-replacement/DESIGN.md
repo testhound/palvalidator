@@ -1168,17 +1168,29 @@ than one market gives.
    3. pooled bootstrap;
    4. pooled permutation test.
 
-**Open question: unadjusted or total-return-adjusted prices for distribution-paying ETFs.** The data
-files are not adjusted for distributions. On each ex-dividend day the price drops by about one month's
-coupon, and the six Treasury ETFs go ex on the same day (the first trading day of the month). The drop
-is not a tradable edge: a short pays the distribution, and a long receives it. It can still make
-patterns look profitable on ex-dates, and it can create apparent cross-market agreement, because every
-market moves the same way that day. In the scratch measurement, the first trading day of the month
-underperformed the other days by about one month's coupon in every market, tracking the level of
-yields: near zero in 2021–2022, and about −0.3% in 2025 for IEF and SHY (3.5 daily standard
-deviations for SHY). Stage 1 reports its overlap figures separately for trades that span an ex-date
-and those that do not. Whether to move these ETFs to total-return-adjusted data depends on that
-split.
+**Distributions: unadjusted prices (decided, owner).** The data files are not adjusted for
+distributions. On each ex-dividend day the price drops by about one month's coupon, and the six
+Treasury ETFs go ex on the same day (the first trading day of the month). The drop is not a tradable
+edge: a short pays the distribution, and a long receives it. It can still make patterns look
+profitable on ex-dates, and it can create apparent cross-market agreement, because every market moves
+the same way that day. In the scratch measurement, the first trading day of the month underperformed
+the other days by about one month's coupon in every market, tracking the level of yields: near zero
+in 2021–2022, and about −0.3% in 2025 for IEF and SHY (3.5 daily standard deviations for SHY).
+
+Decided:
+- **Keep unadjusted prices.**
+- **Total-return-adjusted data is rejected.** Each new distribution rescales the whole history, so
+  re-exports of the same file change. Adjusted prices are also off the tick grid (Section 5.11).
+- **Where it matters.** The effect matters for high-yield, low-volatility funds such as Treasury ETFs,
+  whose monthly drop is about the size of a normal day's move. It is negligible for equity index ETFs
+  (SPY: about 0.3% quarterly, against daily moves of about 1%).
+- **Possible later change.** Crediting distributions in the backtester and in the search simulation.
+  It would have to keep test 10's exact agreement, and it needs ex-dates and amounts.
+- **Until then:**
+  - the ex-date split (trades spanning the first trading day of a month against the rest) is a
+    diagnostic in cross-market reports;
+  - bond short patterns whose edge depends on trades that span an ex-date are treated with
+    suspicion.
 
 **Data quality.** Before measuring, every bar of the six files up to the out-of-sample end was
 screened for bad prints: a high or low more than 3 times the 20-day average true range beyond both
@@ -1200,8 +1212,8 @@ the previous and the next close.
 
 GOVT is not in SecurityAttributes, so it uses the default 0.01 tick; that is fine for this purpose.
 The backtester's broker looks up the tick by symbol and throws for GOVT
-(`No SecurityAttributes for symbol: GOVT`), so palvalidator cannot backtest GOVT until it is added
-to SecurityAttributes. The stage 1 measurement ran GOVT's bars under IEF's attributes (an ETF with
+(`No SecurityAttributes for symbol: GOVT`), so palvalidator could not backtest GOVT. GOVT is being added to
+SecurityAttributes as an ETF like IEF (branch `backtesting/add-govt-attributes`). The stage 1 measurement ran GOVT's bars under IEF's attributes (an ETF with
 a 0.01 tick).
 
 **Stage 1 results (IEF source, December 2026).**
@@ -1260,8 +1272,8 @@ a 0.01 tick).
 
   This is the unadjusted distribution drop: a long loses it and a short gains it, though neither
   happens in a real account. The figures without the spanning trades are close to the figures for
-  all trades, so the overlap results above do not depend on them. The open question above stays
-  open.
+  all trades, so the overlap results above do not depend on them. This led to the distribution
+  decision above.
 
 **Survey for stages 2–4 (read from code).**
 - **Backtester.** A Portfolio can hold several securities, and the backtester runs them on one
