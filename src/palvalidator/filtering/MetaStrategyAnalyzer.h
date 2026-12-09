@@ -568,8 +568,73 @@ namespace palvalidator
 			const DateRange& inSampleDates,
 			bool sameDayExits = false) const;
       
-      // Runs selection-aware outer bootstrap that replays meta construction.
-      // PASS if the annualized LB from the selection-aware CI clears the hurdles; SKIP without data.
+      /**
+       * @brief The selection-aware bootstrap's annualized lower bound, or the reason it could not
+       *        be computed. It depends on the survivors only, not on the pyramid level.
+       *
+       * @param lbAnnualized The annualized lower bound of the date-aligned meta series.
+       * @param confidenceLevel The bootstrap's confidence level.
+       * @param numResamples The outer resamples.
+       * @param blockLength The block length used.
+       */
+      class SelectionAwareBound
+      {
+      public:
+        SelectionAwareBound(const Num& lbAnnualized, double confidenceLevel, std::size_t numResamples,
+                            std::size_t blockLength)
+          : mLbAnnualized(lbAnnualized),
+            mConfidenceLevel(confidenceLevel),
+            mNumResamples(numResamples),
+            mBlockLength(blockLength)
+        {}
+
+        /**
+         * @brief A bound that could not be computed.
+         * @param reason Why.
+         * @return A skipped bound.
+         */
+        static SelectionAwareBound skipped(const std::string& reason)
+        {
+          return SelectionAwareBound(reason);
+        }
+
+        bool isSkipped() const { return !mSkipReason.empty(); }
+        const std::string& getSkipReason() const { return mSkipReason; }
+        const Num& getLowerBoundAnnualized() const { return mLbAnnualized; }
+        double getConfidenceLevel() const { return mConfidenceLevel; }
+        std::size_t getNumResamples() const { return mNumResamples; }
+        std::size_t getBlockLength() const { return mBlockLength; }
+
+      private:
+        explicit SelectionAwareBound(std::string skipReason)
+          : mLbAnnualized(DecimalConstants<Num>::DecimalZero),
+            mConfidenceLevel(0.0),
+            mNumResamples(0),
+            mBlockLength(0),
+            mSkipReason(std::move(skipReason))
+        {}
+
+        Num mLbAnnualized;
+        double mConfidenceLevel;
+        std::size_t mNumResamples;
+        std::size_t mBlockLength;
+        std::string mSkipReason;
+      };
+
+      /**
+       * @brief Runs the selection-aware outer bootstrap that replays meta construction.
+       * @return The bound, or a skipped bound when the survivors give no series.
+       */
+      SelectionAwareBound computeSelectionAwareBound(
+         const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+         const mkc_timeseries::DateRange& oosBacktestingDates,
+         mkc_timeseries::TimeFrame::Duration timeFrame,
+         std::size_t Lmeta,
+         double backtestYears,
+         std::ostream& os) const;
+
+      // The selection-aware gate: the bound (computed once per analysis) against this level's
+      // hurdles. PASS if it clears both; SKIP without data.
       meta::GateOutcome runSelectionAwareMetaGate(
          const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
          std::shared_ptr<mkc_timeseries::Security<Num>> baseSecurity,
@@ -669,6 +734,9 @@ namespace palvalidator
       bool mPerformTradeLevelBootstrapping;
       std::uint64_t mMasterSeed;                 ///< Seed of every bootstrap stream (DESIGN.md 8.9)
       std::uint64_t mMetaIdentity = 0;           ///< The surviving patterns, order-independent; set per analysis
+      /// The selection-aware bound, computed at the first level of an analysis and reused by the
+      /// others (it depends on the survivors only); reset at the start of each analysis.
+      mutable std::optional<SelectionAwareBound> mSelectionAwareBound;
 
       /// The key of the random stream for one place in the analysis.
       palvalidator::seeding::Key metaSeedKey(std::uint64_t site) const

@@ -350,6 +350,7 @@ namespace palvalidator
       mMetaStrategyPassed   = false;
       mAnnualizedLowerBound = DecimalConstants<Num>::DecimalZero;
       mRequiredReturn       = DecimalConstants<Num>::DecimalZero;
+      mSelectionAwareBound.reset();   // computed once per analysis, at the first level
 
       if (survivingStrategies.empty())
 	{
@@ -626,7 +627,12 @@ namespace palvalidator
      * bt:                  Backtester (used for trade frequency stats).
      *
      * Returns:
-     * True if the bias-corrected Lower Bound > Hurdle.
+     * PASS if the bias-corrected lower bound clears the level's base and stress hurdles,
+     * SKIP when the survivors give no series.
+     *
+     * The survivors' series does not depend on the pyramid level, so the bound is computed once
+     * per analysis, at the first level that reaches this gate (level 0), and reused; only the
+     * hurdles, which depend on the level's trades, differ between levels.
      */
     meta::GateOutcome MetaStrategyAnalyzer::runSelectionAwareMetaGate(
     			 const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
@@ -638,6 +644,50 @@ namespace palvalidator
     			 const mkc_timeseries::BackTester<Num>* bt,
     			 std::ostream& os
     			 ) const
+    {
+      if (!mSelectionAwareBound)
+	{
+	  mSelectionAwareBound = computeSelectionAwareBound(survivingStrategies, oosBacktestingDates,
+							    timeFrame, Lmeta, backtestYears, os);
+	}
+      else
+	{
+	  os << "      [MetaSel] The survivors' series does not depend on the pyramid level: "
+	     << "reusing the bound computed at the first level";
+	  if (!mSelectionAwareBound->isSkipped())
+	    os << " (L~" << mSelectionAwareBound->getBlockLength() << ")";
+	  os << "\n";
+	}
+
+      const SelectionAwareBound& bound = *mSelectionAwareBound;
+      if (bound.isSkipped())
+	{
+	  os << "      [MetaSel] Skipped (" << bound.getSkipReason() << ")\n";
+	  return meta::GateOutcome::skipped(kMetaSelGate, bound.getSkipReason());
+	}
+
+      // Hurdles (DESIGN.md 9.7) of this level and logging
+      const auto H = costHurdles(*bt);
+      const bool pass = H.passes(bound.getLowerBoundAnnualized());
+
+      os << "      [MetaSel] Selection-aware bootstrap (date-aligned): "
+	 << "Ann GM LB=" << (100.0 * num::to_double(bound.getLowerBoundAnnualized())) << "% "
+	 << (pass ? "(PASS)" : "(FAIL)")
+	 << " vs Base=" << (100.0 * num::to_double(H.getBaseHurdle())) << "%, "
+	 << "Stress=" << (100.0 * num::to_double(H.getStressHurdle())) << "% "
+	 << "@ CL=" << (100.0 * bound.getConfidenceLevel()) << "%, B=" << bound.getNumResamples()
+	 << ", L~" << bound.getBlockLength() << "\n";
+
+      return meta::GateOutcome::passOrFail(kMetaSelGate, pass);
+    }
+
+    MetaStrategyAnalyzer::SelectionAwareBound MetaStrategyAnalyzer::computeSelectionAwareBound(
+    			 const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+    			 const mkc_timeseries::DateRange& oosBacktestingDates,
+    			 mkc_timeseries::TimeFrame::Duration timeFrame,
+    			 std::size_t Lmeta,
+    			 double backtestYears,
+    			 std::ostream& os) const
     {
       using NumT   = Num;
       using Rng    = randutils::mt19937_rng;
@@ -666,8 +716,7 @@ namespace palvalidator
 
       if (series_with_dates.empty())
 	{
-	  os << "      [MetaSel] Skipped (no component series available)\n";
-	  return meta::GateOutcome::skipped(kMetaSelGate, "no component series available");
+	  return SelectionAwareBound::skipped("no component series available");
 	}
 
       // Stamp contiguous indices 0..T-1 onto the union map
@@ -704,8 +753,7 @@ namespace palvalidator
       // Safety: if union had < 2 bars after pruning, skip (can happen with pathological inputs)
       if (T < 2)
 	{
-	  os << "      [MetaSel] Skipped (insufficient union length)\n";
-	  return meta::GateOutcome::skipped(kMetaSelGate, "fewer than 2 dated bars");
+	  return SelectionAwareBound::skipped("fewer than 2 dated bars");
 	}
 
       // ─────────────────────────────────────────────────────────────────────────────
@@ -758,21 +806,7 @@ namespace palvalidator
       Rng rng = palvalidator::seeding::makeEngine(metaSeedKey(palvalidator::seeding::MetaSite::SELECTION));
       auto msbRes = msb.run(componentMatrix, builder_date_aligned, rng); // <— Matrix is std::vector<std::vector<Num>>
 
-      // ─────────────────────────────────────────────────────────────────────────────
-      // 4) Hurdles (DESIGN.md 9.7) and logging
-      // ─────────────────────────────────────────────────────────────────────────────
-      const auto H = costHurdles(*bt);
-      const bool pass = H.passes(msbRes.lbAnnualized);
-
-      os << "      [MetaSel] Selection-aware bootstrap (date-aligned): "
-	 << "Ann GM LB=" << (100.0 * num::to_double(msbRes.lbAnnualized)) << "% "
-	 << (pass ? "(PASS)" : "(FAIL)")
-	 << " vs Base=" << (100.0 * num::to_double(H.getBaseHurdle())) << "%, "
-	 << "Stress=" << (100.0 * num::to_double(H.getStressHurdle())) << "% "
-	 << "@ CL=" << (100.0 * msbRes.cl) << "%, B=" << msbRes.B
-	 << ", L~" << Lmean << "\n";
-
-      return meta::GateOutcome::passOrFail(kMetaSelGate, pass);
+      return SelectionAwareBound(msbRes.lbAnnualized, msbRes.cl, msbRes.B, Lmean);
     }
 
     
