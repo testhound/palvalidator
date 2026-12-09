@@ -77,6 +77,50 @@ TEST_CASE("SecurityAttributesFactory-ETFClassification", "[SecurityAttributesFac
     REQUIRE(attrs->getInceptionDate() == createDate("19990310"));
 }
 
+TEST_CASE("SecurityAttributesFactory-GOVT", "[SecurityAttributesFactory]")
+{
+  auto& factory = SecurityAttributesFactory<DecimalType>::instance();
+  auto it = factory.getSecurityAttributes("GOVT");
+  REQUIRE(it != factory.endSecurityAttributes());
+  auto attrs = it->second;
+
+  REQUIRE(attrs->getSymbol() == "GOVT");
+  REQUIRE(attrs->getName() == "iShares U.S. Treasury Bond ETF");
+  REQUIRE(attrs->isEquitySecurity());
+  REQUIRE_FALSE(attrs->isFuturesSecurity());
+  REQUIRE_FALSE(attrs->isCommonStock());
+  REQUIRE(attrs->isFund());
+  REQUIRE(attrs->getVolumeUnits() == TradingVolume::SHARES);
+  REQUIRE(attrs->getBigPointValue() == DecimalConstants<DecimalType>::DecimalOne);
+  REQUIRE(attrs->getTick() == DecimalConstants<DecimalType>::EquityTick);
+  REQUIRE(attrs->getInceptionDate() == createDate("20120214"));
+
+  auto etf = std::dynamic_pointer_cast<ETFSecurityAttributes<DecimalType>>(attrs);
+  REQUIRE(etf != nullptr);
+  REQUIRE(etf->getExpenseRatio() == createDecimal("0.05"));
+  REQUIRE(etf->getLeverage() == DecimalConstants<DecimalType>::DecimalZero);
+
+  // getSecurityAttributes() (the lookup the backtester's broker uses for the tick) no longer throws.
+  REQUIRE_NOTHROW(getSecurityAttributes<DecimalType>("GOVT"));
+}
+
+TEST_CASE("SecurityAttributesFactory-TreasuryETFs", "[SecurityAttributesFactory]")
+{
+  // The Treasury ETF family used for cross-market validation (DESIGN.md 8.16): all are unleveraged
+  // ETFs with the equity tick.
+  auto& factory = SecurityAttributesFactory<DecimalType>::instance();
+  for (const std::string symbol : {"IEI", "IEF", "TLH", "TLT", "GOVT", "SHY"})
+  {
+    INFO("symbol " << symbol);
+    auto it = factory.getSecurityAttributes(symbol);
+    REQUIRE(it != factory.endSecurityAttributes());
+    auto etf = std::dynamic_pointer_cast<ETFSecurityAttributes<DecimalType>>(it->second);
+    REQUIRE(etf != nullptr);
+    REQUIRE(etf->getTick() == DecimalConstants<DecimalType>::EquityTick);
+    REQUIRE(etf->getLeverage() == DecimalConstants<DecimalType>::DecimalZero);
+  }
+}
+
 TEST_CASE("SecurityAttributesFactory-FuturesClassification", "[SecurityAttributesFactory]") {
     auto& factory = SecurityAttributesFactory<DecimalType>::instance();
     std::string symbol = "@CL";
