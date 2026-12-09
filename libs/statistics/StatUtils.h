@@ -935,6 +935,17 @@ namespace mkc_timeseries
       // k0 represents imaginary prior losses in the Bayesian pseudo-count formula:
       //   fade = k0 / (k0 + loss_count)
       //
+      // N and loss_count are counts of the elements the statistic sees. For the
+      // log-bars statistics, including the trade-level bootstrap (which flattens
+      // trades into bars), they are bars, not trades. The [20, 30] calibration
+      // window below was written with N as a sample size in general; with bars,
+      // N is several times the trade count, so k0 is set by bar counts.
+      //
+      // The whole prior term is prior_strength * fade * W, so
+      // PF_reg = PF / (1 + prior_strength * fade * PF). At the bootstrap stage's
+      // prior_strength of 0.01 that is about 1% near PF = 1 (2.4% at PF = 2.5),
+      // so the fade has little effect there.
+      //
       // expected_losses is estimated as round(0.20 * N), matching the original
       // computeK0FromN scaling.  The factor 0.20 is not a loss-rate estimate; it
       // is calibrated so that k0 lands in the mid-range of [3, 10] for the typical
@@ -1338,19 +1349,28 @@ namespace mkc_timeseries
     }
     
     /**
-     * @brief Computes log(PF) with symmetric dynamic flooring - optimized for bootstrap inference.
-     * * @details
-     * This function dynamically clamps the profit factor to a symmetric boundary 
-     * [prior_strength, 1/prior_strength] (e.g., [0.01, 100]) using the drawn data mass.
-     * It completely removes the need for arbitrary strategy-specific stop losses or profit targets.
-     * * @param xs Vector of returns in return space (e.g., 0.01 = 1% gain)
+     * @brief Computes log(PF) with a win-anchored denominator prior - used for bootstrap inference.
+     * @details
+     * W = sum of log(1+r) over r > 0 and L = sum of |log(1+r)| over r < 0. The numerator is
+     * max(W, denom_floor); the denominator comes from DenomPolicy and always includes a
+     * prior proportional to W (HardMaxWinAnchorDenomPolicy: max(L, prior_strength * W);
+     * SmoothAdditiveWinCountFadingDenomPolicy: L + prior_strength * fade * W, fade <= 1).
+     *
+     * The bound is one-sided, not symmetric:
+     *  - Above: PF <= 1 / prior_strength (e.g. 100 for 0.01), reached when there are no
+     *    losses, so a sample without losses gives a finite log(PF) = -log(prior_strength).
+     *  - Below: only the numerator floor applies. A sample without wins gives
+     *    PF = denom_floor / L (e.g. 1e-6 / 0.03 = 3.3e-5, log(PF) = -10.3), so the lower
+     *    side is bounded only by denom_floor and the size of the losses.
+     * Because the prior adds to the denominator, PF > 1 needs W - L > (prior term), slightly
+     * more than the unregularized W > L.
+     *
+     * @param xs Vector of returns in return space (e.g., 0.01 = 1% gain)
      * @param ruin_eps Floor for (1+r) to prevent log(0). Default: 1e-8
-     * @param denom_floor Minimum denominator in log-space to prevent division by absolute zero.
-     * @param prior_strength Controls the dynamic boundary. A value of 0.01 ensures
-     * the denominator is never less than 1% of the numerator,
-     * and the numerator is never less than 1% of the denominator.
-     * * @return log(PF) where PF = (sum of log-wins) / (sum of log-losses) bounded symmetrically.
-     * Returns 0 if xs is empty.
+     * @param denom_floor Floor of the numerator and the denominator (log-return units).
+     * @param prior_strength Weight of the win-anchored denominator prior; sets the upper
+     *        bound PF <= 1 / prior_strength. It does not bound PF from below.
+     * @return log(PF) as described above. Returns 0 if xs is empty, or if W and L are both 0.
      *
      * @tparam NumerPolicy  Numerator construction policy (default: LegacyNumerPolicy).
      *                      Existing call sites with no explicit template args are unchanged.
@@ -1424,7 +1444,13 @@ namespace mkc_timeseries
     // SymmetricPFStat<AccumPolicy, NumerPolicy, DenomPolicy>
     //
     // Template backing the LogPF family.  Returns log(PF) directly (unbounded
-    // support) using the symmetric dynamic-flooring algorithm.
+    // support), bounded above by -log(prior_strength) through the win-anchored
+    // denominator prior and below only by the numerator floor (see
+    // computeLogProfitFactorRobust_LogPF; the name "Symmetric" is historical).
+    //
+    // The counts passed to count-fading denominator policies (loss_count, N) are
+    // counts of the elements the statistic sees: bars for the log-bars stats,
+    // including the Trade overload, which flattens the trades into their bars.
     //
     //   AccumPolicy  controls input format:
     //     RawReturnsAccumPolicy → operator() accepts raw percent returns
@@ -1512,6 +1538,12 @@ namespace mkc_timeseries
       }
 
       /// Flatten Trade daily-returns then evaluate.
+      ///
+      /// The result is a profit factor over bars, not over trades: every losing
+      /// bar inside a winning trade adds to the denominator, and N and loss_count
+      /// count bars. Resampling trades keeps each trade's bars together, but the
+      /// statistic is the bar-level one. To get a per-trade PF, pass trades whose
+      /// daily returns hold one value, the trade's total log return.
       Decimal operator()(const std::vector<Trade<Decimal>>& trades) const
       {
         if (trades.empty()) return DecimalConstants<Decimal>::DecimalZero;
@@ -1593,7 +1625,8 @@ namespace mkc_timeseries
     // replacements.  Zero call-site changes required.
     //
     // Preferred:  LogProfitFactorStat_LogPF / LogProfitFactorFromLogBarsStat_LogPF
-    //   Returns log(PF); unbounded support; symmetric dynamic flooring.
+    //   Returns log(PF); bounded above by -log(prior_strength), below only by
+    //   the numerator floor (not symmetric).
     //
     // Legacy:     LogProfitFactorStat / LogProfitFactorFromLogBarsStat
     //   Returns log(1+PF); nonneg support; median-based Bayesian prior.
