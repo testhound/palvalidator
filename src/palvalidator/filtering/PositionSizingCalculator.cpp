@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <string>
+#include <boost/io/ios_state.hpp>
 
 namespace palvalidator
 {
@@ -120,6 +121,8 @@ namespace palvalidator
       // ---------------------------------------------------------
       // 4. Output Report
       // ---------------------------------------------------------
+      // The report formats numbers (fixed, 2 decimals); give the caller its stream back unchanged.
+      const boost::io::ios_all_saver streamStateGuard(os);
       os << "\n      === Recommended Position Sizing (" << security->getSymbol() << ") ===\n";
       os << std::fixed << std::setprecision(2);
       os << "      Asset Type:        " << assetTypeLabel << "\n";
