@@ -647,7 +647,8 @@ namespace palvalidator
          ) const;
 
       /**
-       * @brief Run regime mix stress testing on the meta-strategy
+       * @brief Run regime mix stress testing on the meta-strategy's bars (bar-level mode; trade-level
+       *        mode uses runTradeRegimeMixGate, DESIGN.md 9.11)
        * @param bt BackTester instance to get high-res returns with dates
        * @param baseSecurity Base security for regime labeling
        * @param oosBacktestingDates OUT-OF-SAMPLE date range for regime labeling
@@ -666,6 +667,38 @@ namespace palvalidator
         double backtestYears,
         const meta::MetaCostHurdles& hurdles,
         std::size_t blockLength,
+        std::ostream& outputStream,
+        const DateRange& inSampleDates) const;
+
+      /**
+       * @brief The trade-level regime-mix gate (DESIGN.md 9.11), used in trade-level mode.
+       *
+       * Each closed trade is labeled with the volatility regime of its entry date. For each mix,
+       * a BCa bootstrap draws trades within regimes in the mix's proportions (trades stay whole)
+       * and bounds the geometric mean of the drawn trades' position-bars. A mix passes when its
+       * annualized bound clears the base and the stress hurdle; the gate passes when at least
+       * half the mixes do. If any regime the out-of-sample period visits has fewer than
+       * meta::kMinTradesPerRegime trades, the gate is SKIP with the reason.
+       *
+       * Resampling trades independently assumes they are independent, which holds at level 0
+       * (one position at a time) but not at pyramided levels.
+       *
+       * @param bt The level's backtester (its closed trades).
+       * @param baseSecurity The security whose closes define the regimes.
+       * @param oosBacktestingDates The out-of-sample period.
+       * @param backtestYears Back-test length in years; the gate annualizes with the closed
+       *        position-bars per year (DESIGN.md 9.9).
+       * @param hurdles The base and stress hurdles.
+       * @param outputStream Log.
+       * @param inSampleDates In-sample period, for the LongRun mix.
+       * @return RegimeMixResult with PASS, FAIL or SKIP and details.
+       */
+      RegimeMixResult runTradeRegimeMixGate(
+        const std::shared_ptr<BackTester<Num>>& bt,
+        const std::shared_ptr<Security<Num>>& baseSecurity,
+        const DateRange& oosBacktestingDates,
+        double backtestYears,
+        const meta::MetaCostHurdles& hurdles,
         std::ostream& outputStream,
         const DateRange& inSampleDates) const;
 

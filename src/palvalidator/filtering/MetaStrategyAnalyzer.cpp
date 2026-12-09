@@ -32,6 +32,7 @@
 #include "filtering/PositionSizingCalculator.h"
 #include "filtering/MetaVerdict.h"
 #include "filtering/MetaGeoMean.h"
+#include "filtering/TradeRegimeMix.h"
 #include <fstream>
 #include <boost/io/ios_state.hpp>
 
@@ -122,6 +123,177 @@ namespace palvalidator
   {
     static std::size_t kMinSliceLen = 20;
     using mkc_timeseries::Trade;
+
+    namespace
+    {
+      /// The volatility window of the regime labels.
+      constexpr std::size_t kRegimeVolWindow = 20;
+
+      /// The share of mixes whose bound must clear the hurdle for the regime-mix gate to pass.
+      constexpr double kRegimeMixPassFraction = 0.50;
+
+      /**
+       * @brief The volatility regime of each out-of-sample bar, or why there are none.
+       *
+       * Built by labelOosRegimes().
+       *
+       * @param dateToLabel The regime label of each labeled bar, by date.
+       * @param barLabels The labels in bar order.
+       */
+      class OosRegimeLabels
+      {
+      public:
+        OosRegimeLabels(std::map<boost::posix_time::ptime, int> dateToLabel, std::vector<int> barLabels)
+          : mDateToLabel(std::move(dateToLabel)),
+            mBarLabels(std::move(barLabels))
+        {
+        }
+
+        /**
+         * @brief No labels, and why.
+         * @param reason The skip reason.
+         * @return An object for which isSkipped() is true.
+         */
+        static OosRegimeLabels skipped(std::string reason)
+        {
+          return OosRegimeLabels(std::move(reason));
+        }
+
+        /// @brief Whether labeling was impossible. @return true when skipped.
+        bool isSkipped() const { return !mSkipReason.empty(); }
+        /// @brief Why labeling was impossible. @return The reason; empty when labeled.
+        const std::string& getSkipReason() const { return mSkipReason; }
+        /// @brief The labels by date. @return The map.
+        const std::map<boost::posix_time::ptime, int>& getDateToLabel() const { return mDateToLabel; }
+        /// @brief The labels in bar order. @return The labels.
+        const std::vector<int>& getBarLabels() const { return mBarLabels; }
+
+      private:
+        explicit OosRegimeLabels(std::string reason)
+          : mSkipReason(std::move(reason))
+        {
+        }
+
+        std::map<boost::posix_time::ptime, int> mDateToLabel;
+        std::vector<int> mBarLabels;
+        std::string mSkipReason;
+      };
+
+      /**
+       * @brief Labels the out-of-sample bars by volatility tercile (0 = low, 1 = mid, 2 = high).
+       * @param baseSecurity The security whose closes define the regimes.
+       * @param oosBacktestingDates The out-of-sample period.
+       * @param outputStream Log.
+       * @return The labels, or the reason they could not be computed.
+       */
+      OosRegimeLabels labelOosRegimes(const std::shared_ptr<Security<Num>>& baseSecurity,
+                                      const DateRange& oosBacktestingDates,
+                                      std::ostream& outputStream)
+      {
+        auto oosInstrumentTS = mkc_timeseries::FilterTimeSeries(*baseSecurity->getTimeSeries(), oosBacktestingDates);
+        const auto& oosClose = oosInstrumentTS.CloseTimeSeries();
+
+        const auto entries = oosClose.getEntriesCopy();
+        if (entries.size() < 2)
+          {
+            outputStream << "      [Meta Regime Mix] Skipped (insufficient OOS close data)\n";
+            return OosRegimeLabels::skipped("fewer than 2 out-of-sample closes");
+          }
+
+        std::vector<Num> oosCloseReturns;
+        oosCloseReturns.reserve(entries.size() - 1);
+        for (std::size_t i = 1; i < entries.size(); ++i)
+          {
+            const Num c0 = entries[i - 1].getValue();
+            const Num c1 = entries[i].getValue();
+            if (c0 == Num(0))
+              {
+                outputStream << "      [Meta Regime Mix] Skipped (zero close price encountered)\n";
+                return OosRegimeLabels::skipped("zero close price");
+              }
+            oosCloseReturns.push_back((c1 - c0) / c0);
+          }
+
+        if (oosCloseReturns.size() < kRegimeVolWindow + 2)
+          {
+            outputStream << "      [Meta Regime Mix] Skipped (insufficient data for volatility window)\n";
+            return OosRegimeLabels::skipped("too few closes for the volatility window");
+          }
+
+        palvalidator::analysis::VolTercileLabeler<Num> labeler(kRegimeVolWindow);
+        std::vector<int> barLabels = labeler.computeLabels(oosCloseReturns);
+
+        std::map<boost::posix_time::ptime, int> dateToLabel;
+        for (std::size_t i = 1; i < entries.size() && (i - 1) < barLabels.size(); ++i)
+          dateToLabel[entries[i].getDateTime()] = barLabels[i - 1];
+
+        return OosRegimeLabels(std::move(dateToLabel), std::move(barLabels));
+      }
+
+      /**
+       * @brief The regime mixes both regime-mix gates test: five fixed mixes and LongRun, the
+       *        in-sample regime frequencies shrunk 25% toward equal and floored at 1%.
+       * @param baseSecurity The security whose in-sample closes give LongRun.
+       * @param inSampleDates The in-sample period.
+       * @param outputStream Log.
+       * @return The mixes (LongRun is left out when the in-sample period has no returns).
+       */
+      std::vector<palvalidator::analysis::RegimeMix>
+      buildRegimeMixes(const std::shared_ptr<Security<Num>>& baseSecurity,
+                       const DateRange& inSampleDates,
+                       std::ostream& outputStream)
+      {
+        using palvalidator::analysis::RegimeMix;
+        std::vector<RegimeMix> mixes;
+
+        // Equal: neutral benchmark
+        mixes.emplace_back("Equal(0.33,0.33,0.33)", std::vector<double>{1.0/3.0, 1.0/3.0, 1.0/3.0});
+        // MidVolFav: overweight middle regime
+        mixes.emplace_back("MidVolFav(0.25,0.50,0.25)", std::vector<double>{0.25, 0.50, 0.25});
+        // LowVolFav: stronger tilt to low-vol
+        mixes.emplace_back("LowVolFav(0.50,0.35,0.15)", std::vector<double>{0.50, 0.35, 0.15});
+        // EvenMinusHV: evenly tilted away from HighVol
+        mixes.emplace_back("EvenMinusHV(0.35,0.35,0.30)", std::vector<double>{0.35, 0.35, 0.30});
+        // HighVolFav: stress test for crisis periods / regime shifts
+        mixes.emplace_back("HighVolFav(0.20,0.30,0.50)", std::vector<double>{0.20, 0.30, 0.50});
+
+        // LongRun: from in-sample data
+        auto inSampleTS = mkc_timeseries::FilterTimeSeries(*baseSecurity->getTimeSeries(), inSampleDates);
+        auto insampleROC = mkc_timeseries::RocSeries(inSampleTS.CloseTimeSeries(), /*period=*/1);
+        auto baselineRoc = insampleROC.getTimeSeriesAsVector();
+
+        if (!baselineRoc.empty())
+          {
+            auto clip_and_normalize = [](std::vector<double> w, double floor = 0.01) {
+              for (auto& v : w)
+                v = std::max(v, floor);
+              double s = 0.0;
+              for (double v : w)
+                s += v;
+              if (s <= 0.0)
+                return std::vector<double>{1.0/3.0, 1.0/3.0, 1.0/3.0};
+              for (auto& v : w)
+                v /= s;
+              return w;
+            };
+
+            std::vector<double> w = palvalidator::filtering::regime_mix_utils::computeLongRunMixWeights(
+              baselineRoc, kRegimeVolWindow, /*shrinkToEqual=*/0.25);
+            w = clip_and_normalize(std::move(w), /*floor=*/0.01);
+
+            std::ostringstream name;
+            name.setf(std::ios::fixed);
+            name << std::setprecision(2);
+            name << "LongRun(" << w[0] << "," << w[1] << "," << w[2] << ")";
+            mixes.emplace_back(name.str(), w);
+
+            outputStream << "      [Meta Regime Mix] LongRun weights (shrunk 25%, floored 1%): ("
+                         << std::fixed << std::setprecision(2)
+                         << w[0] << ", " << w[1] << ", " << w[2] << ")\n";
+          }
+        return mixes;
+      }
+    }
 
     /**
      * @brief Calculates the block length for stationary bootstrap, switching between
@@ -909,17 +1081,10 @@ namespace palvalidator
        *   to work in three different volatility regimes simultaneously unless the edge is genuine.
        */
 
-      using mkc_timeseries::FilterTimeSeries;
-      using mkc_timeseries::RocSeries;
-      using palvalidator::analysis::BarAlignedSeries;
       using palvalidator::analysis::RegimeMix;
       using palvalidator::analysis::RegimeMixConfig;
       using palvalidator::analysis::RegimeMixStressRunner;
-      using palvalidator::analysis::VolTercileLabeler;
-      using palvalidator::filtering::regime_mix_utils::computeLongRunMixWeights;
       using palvalidator::filtering::regime_mix_utils::adaptMixesToPresentRegimes;
-
-      constexpr std::size_t kRegimeVolWindow = 20;
 
       // This gate formats numbers (fixed, 2 decimals); give the caller its stream back unchanged.
       const boost::io::ios_all_saver streamStateGuard(outputStream);
@@ -951,48 +1116,13 @@ namespace palvalidator
       logObservationFactor(outputStream, "RegimeMix", metaReturnsWithDates.size(), "position-bars in closed trades",
                            backtestYears, annualizationFactor, 0.0);
 
-      // Build OOS close series for regime labeling
-      auto oosInstrumentTS = FilterTimeSeries(*baseSecurity->getTimeSeries(), oosBacktestingDates);
-      const auto& oosClose = oosInstrumentTS.CloseTimeSeries();
-
-      // Calculate regime labels for the base security
-      std::vector<Num> oosCloseReturns;
-      const auto entries = oosClose.getEntriesCopy();
-      if (entries.size() < 2)
-      {
-        outputStream << "      [Meta Regime Mix] Skipped (insufficient OOS close data)\n";
-        return RegimeMixResult::skipped("fewer than 2 out-of-sample closes");
-      }
-
-      oosCloseReturns.reserve(entries.size() - 1);
-      for (std::size_t i = 1; i < entries.size(); ++i)
-      {
-        const Num c0 = entries[i - 1].getValue();
-        const Num c1 = entries[i].getValue();
-        if (c0 == Num(0))
-        {
-          outputStream << "      [Meta Regime Mix] Skipped (zero close price encountered)\n";
-          return RegimeMixResult::skipped("zero close price");
-        }
-        oosCloseReturns.push_back((c1 - c0) / c0);
-      }
-
-      if (oosCloseReturns.size() < kRegimeVolWindow + 2)
-      {
-        outputStream << "      [Meta Regime Mix] Skipped (insufficient data for volatility window)\n";
-        return RegimeMixResult::skipped("too few closes for the volatility window");
-      }
-
       // Label the OOS bars by volatility terciles
-      VolTercileLabeler<Num> labeler(kRegimeVolWindow);
-      std::vector<int> oosBarLabels = labeler.computeLabels(oosCloseReturns);
-
-      // Build timestamp -> label map
-      std::map<boost::posix_time::ptime, int> dateToLabel;
-      for (std::size_t i = 1; i < entries.size() && (i - 1) < oosBarLabels.size(); ++i)
+      const OosRegimeLabels oosLabels = labelOosRegimes(baseSecurity, oosBacktestingDates, outputStream);
+      if (oosLabels.isSkipped())
       {
-        dateToLabel[entries[i].getDateTime()] = oosBarLabels[i - 1];
+        return RegimeMixResult::skipped(oosLabels.getSkipReason());
       }
+      const auto& dateToLabel = oosLabels.getDateToLabel();
 
       // Align meta-strategy returns to regime labels.
       // Track exact vs fallback matches to detect timestamp alignment issues.
@@ -1062,64 +1192,7 @@ namespace palvalidator
       }
 
       // Step B: Define the Mixes
-      std::vector<RegimeMix> mixes;
-
-      // Equal: neutral benchmark
-      mixes.emplace_back("Equal(0.33,0.33,0.33)",
-                         std::vector<double>{1.0/3.0, 1.0/3.0, 1.0/3.0});
-      
-      // MidVolFav: overweight middle regime
-      mixes.emplace_back("MidVolFav(0.25,0.50,0.25)",
-                         std::vector<double>{0.25, 0.50, 0.25});
-      
-      // LowVolFav: stronger tilt to low-vol
-      mixes.emplace_back("LowVolFav(0.50,0.35,0.15)",
-                         std::vector<double>{0.50, 0.35, 0.15});
-
-      // EvenMinusHV: evenly tilted away from HighVol
-      mixes.emplace_back("EvenMinusHV(0.35,0.35,0.30)",
-                         std::vector<double>{0.35, 0.35, 0.30});
-
-      // HighVolFav: Stress test for crisis periods / regime shifts
-      // 50% High Volatility, 30% Mid, 20% Low
-      mixes.emplace_back("HighVolFav(0.20,0.30,0.50)",
-                         std::vector<double>{0.20, 0.30, 0.50});
-
-      // LongRun: Calculate from in-sample data
-      auto inSampleTS = FilterTimeSeries(*baseSecurity->getTimeSeries(), inSampleDates);
-      auto insampleROC = RocSeries(inSampleTS.CloseTimeSeries(), /*period=*/1);
-      auto baselineRoc = insampleROC.getTimeSeriesAsVector();
-
-      if (!baselineRoc.empty())
-      {
-        auto clip_and_normalize = [](std::vector<double> w, double floor = 0.01) {
-          for (auto& v : w)
-            v = std::max(v, floor);
-          double s = 0.0;
-          for (double v : w)
-            s += v;
-          if (s <= 0.0)
-            return std::vector<double>{1.0/3.0, 1.0/3.0, 1.0/3.0};
-          for (auto& v : w)
-            v /= s;
-          return w;
-        };
-
-        std::vector<double> w = computeLongRunMixWeights(
-          baselineRoc, kRegimeVolWindow, /*shrinkToEqual=*/0.25);
-        
-        w = clip_and_normalize(std::move(w), /*floor=*/0.01);
-
-        std::ostringstream name;
-        name.setf(std::ios::fixed); name << std::setprecision(2);
-        name << "LongRun(" << w[0] << "," << w[1] << "," << w[2] << ")";
-        
-        mixes.emplace_back(name.str(), w);
-
-        outputStream << "      [Meta Regime Mix] LongRun weights (shrunk 25%, floored 1%): ("
-                     << std::fixed << std::setprecision(2)
-                     << w[0] << ", " << w[1] << ", " << w[2] << ")\n";
-      }
+      std::vector<RegimeMix> mixes = buildRegimeMixes(baseSecurity, inSampleDates, outputStream);
 
       // Step C: Adapt mixes to present regimes
       std::vector<int> compactLabels;
@@ -1131,7 +1204,7 @@ namespace palvalidator
       }
 
       // Step D: Execute the runners
-      const double mixPassFrac = 0.50;
+      const double mixPassFrac = kRegimeMixPassFraction;
       const std::size_t minBarsPerRegime = static_cast<std::size_t>(std::max<std::size_t>(2, blockLength + 5));
       RegimeMixConfig cfg(adaptedMixes, mixPassFrac, minBarsPerRegime);
 
@@ -1235,6 +1308,147 @@ namespace palvalidator
                              minAnnualizedLB, failingMixes);
     }
 
+
+    MetaStrategyAnalyzer::RegimeMixResult
+    MetaStrategyAnalyzer::runTradeRegimeMixGate(
+        const std::shared_ptr<BackTester<Num>>& bt,
+        const std::shared_ptr<Security<Num>>& baseSecurity,
+        const DateRange& oosBacktestingDates,
+        double backtestYears,
+        const meta::MetaCostHurdles& hurdles,
+        std::ostream& outputStream,
+        const DateRange& inSampleDates) const
+    {
+      using palvalidator::analysis::RegimeMix;
+      using palvalidator::filtering::regime_mix_utils::adaptMixesToPresentRegimes;
+      namespace seeding = palvalidator::seeding;
+
+      // This gate formats numbers (fixed, 2 decimals); give the caller its stream back unchanged.
+      const boost::io::ios_all_saver streamStateGuard(outputStream);
+
+      outputStream << "\n      [Meta Regime Mix] Trade-level regime mix: trades labeled by their entry date's regime,"
+                   << " resampled within regimes\n";
+
+      // Step A: the closed trades and their entry dates, both in entry order
+      const auto& closedHistory = bt->getClosedPositionHistory();
+      const std::vector<Trade<Num>> trades = closedHistory.getTradeLevelReturns(*mCostModel);
+      std::vector<boost::posix_time::ptime> entryDates;
+      entryDates.reserve(trades.size());
+      for (auto it = closedHistory.beginTradingPositions(); it != closedHistory.endTradingPositions(); ++it)
+        entryDates.push_back(it->second->getEntryDateTime());
+
+      if (trades.size() < 2 || entryDates.size() != trades.size())
+        {
+          outputStream << "      [Meta Regime Mix] Skipped (fewer than 2 closed trades)\n";
+          return RegimeMixResult::skipped("fewer than 2 closed trades");
+        }
+
+      const std::size_t nObs = mkc_timeseries::countTradeObservations(trades);
+      const double annualizationFactor = mkc_timeseries::computeObservationAnnualizationFactor(nObs, backtestYears);
+      logObservationFactor(outputStream, "RegimeMix", nObs, "position-bars in closed trades",
+                           backtestYears, annualizationFactor, 0.0);
+
+      // Step B: regime labels of the period's bars and of the trades
+      const OosRegimeLabels oosLabels = labelOosRegimes(baseSecurity, oosBacktestingDates, outputStream);
+      if (oosLabels.isSkipped())
+        return RegimeMixResult::skipped(oosLabels.getSkipReason());
+
+      const meta::TradeRegimeLabels tradeLabels =
+        meta::labelTradesByEntryDate(oosLabels.getDateToLabel(), entryDates);
+      outputStream << "      [Meta Regime Mix] Trade labels from entry dates: " << tradeLabels.getExactMatches()
+                   << " exact, " << tradeLabels.getFallbackMatches() << " fallback (prior bar)\n";
+
+      std::size_t tradesPerRegime[3] = {0, 0, 0};
+      for (int label : tradeLabels.getLabels())
+        if (label >= 0 && label < 3)
+          ++tradesPerRegime[label];
+      outputStream << "      [Meta Regime Mix] Trades per regime (low/mid/high): " << tradesPerRegime[0] << " / "
+                   << tradesPerRegime[1] << " / " << tradesPerRegime[2] << "\n";
+
+      // A thin regime is not dropped: that would remove the stress the mixes put on it.
+      const auto thin = meta::findThinRegime(tradeLabels.getLabels(), oosLabels.getBarLabels(),
+                                             meta::kMinTradesPerRegime);
+      if (thin)
+        {
+          outputStream << "      [Meta Regime Mix] Skipped (" << *thin << ")\n";
+          return RegimeMixResult::skipped(*thin);
+        }
+
+      // Step C: the mixes, over the regimes present
+      const std::vector<RegimeMix> mixes = buildRegimeMixes(baseSecurity, inSampleDates, outputStream);
+      std::vector<int> compactLabels;
+      std::vector<RegimeMix> adaptedMixes;
+      if (!adaptMixesToPresentRegimes(tradeLabels.getLabels(), mixes, compactLabels, adaptedMixes, outputStream))
+        return RegimeMixResult::skipped("fewer than 2 volatility regimes present");
+
+      // Step D: one BCa bootstrap per mix over the trades' log-growth bars
+      std::vector<Trade<Num>> logTrades;
+      logTrades.reserve(trades.size());
+      for (const auto& trade : trades)
+        logTrades.emplace_back(mkc_timeseries::StatUtils<Num>::makeLogGrowthSeries(
+          trade.getDailyReturns(), mkc_timeseries::StatUtils<Num>::DefaultRuinEps));
+
+      using SamplerT = meta::TradeRegimeResampler<Trade<Num>, seeding::Engine>;
+      using TradeBCA = mkc_timeseries::BCaBootStrap<Num, SamplerT, seeding::Engine, seeding::Provider,
+                                                    Trade<Num>, concurrency::ThreadPoolExecutor<>>;
+
+      const Num& requiredReturn = hurdles.getBindingHurdle();
+      std::vector<Num> lbs;
+      std::vector<std::string> failingMixes;
+      double minAnnualizedLB = std::numeric_limits<double>::max();
+      std::size_t passCount = 0;
+
+      for (std::size_t m = 0; m < adaptedMixes.size(); ++m)
+        {
+          SamplerT sampler(compactLabels, adaptedMixes[m].weights());
+          auto statGeo = meta::makeMetaLogBarsGeoMeanStat<Num>();
+          const seeding::Provider provider(metaSeedKey(seeding::MetaSite::REGIME_MIX_TRADE)
+                                             .with_tag(static_cast<std::uint64_t>(m)));
+          TradeBCA bca(logTrades, mNumResamples, mConfidenceLevel.getAsDouble(), statGeo, sampler, provider);
+          mkc_timeseries::BCaAnnualizer<Num> annualizer(bca, annualizationFactor);
+          const Num lb = annualizer.getAnnualizedLowerBound();
+
+          const bool pass = hurdles.passes(lb);
+          if (pass)
+            ++passCount;
+          else
+            failingMixes.push_back(adaptedMixes[m].name());
+          lbs.push_back(lb);
+          minAnnualizedLB = std::min(minAnnualizedLB, num::to_double(lb));
+
+          outputStream << "      [RegimeMix] " << adaptedMixes[m].name() << " → Ann GM LB = "
+                       << (lb * DecimalConstants<Num>::DecimalOneHundred) << "% "
+                       << (pass ? "(PASS)" : "(FAIL)") << "\n";
+        }
+
+      // Step E: at least half the mixes must clear the higher of the two hurdles
+      const double passFraction = adaptedMixes.empty()
+        ? 0.0 : static_cast<double>(passCount) / static_cast<double>(adaptedMixes.size());
+      const bool regimeMixPass = passFraction >= kRegimeMixPassFraction;
+      const double medianOverHurdle_bps =
+        10000.0 * (num::to_double(meta::medianOf(lbs)) - requiredReturn.getAsDouble());
+
+      outputStream << "      [Meta Regime Mix] Hurdle = max(Base, Stress) = "
+                   << (100.0 * requiredReturn.getAsDouble()) << "%\n";
+      outputStream << "      [Meta Regime Mix] Trade-level: regime-mix pass fraction = " << (100.0 * passFraction)
+                   << "% (needs " << (100.0 * kRegimeMixPassFraction) << "%) | median over hurdle = "
+                   << medianOverHurdle_bps << " bps\n";
+
+      if (regimeMixPass)
+        {
+          outputStream << "      [Meta Regime Mix] ✓ PASS\n";
+        }
+      else
+        {
+          outputStream << "      [Meta Regime Mix] ✗ FAIL. Failing mixes: ";
+          for (std::size_t i = 0; i < failingMixes.size(); ++i)
+            outputStream << (i ? ", " : "") << failingMixes[i];
+          outputStream << "\n";
+        }
+
+      return RegimeMixResult(meta::GateOutcome::passOrFail(RegimeMixResult::kGateName, regimeMixPass),
+                             minAnnualizedLB, failingMixes);
+    }
 
     /**
      * @brief Determines the number of time-slices (K) for the Multi-Split Gate.
@@ -1536,19 +1750,14 @@ namespace palvalidator
 
 
       // --- GATE 5: Regime Mix Gate ---
-      // Note: Maintained at bar-level. Requires mapping specific days to specific
-      // market volatility regimes. 
+      // Trade-level mode resamples whole trades within regimes; bar-level mode resamples bars
+      // (DESIGN.md 9.11).
       outputStream << "\n";
-      const auto regimeResult = runRegimeMixGate(
-						 bt,
-						 baseSecurity,
-						 oosBacktestingDates,
-						 backtestYears,
-						 H,
-						 Lmeta,
-						 outputStream,
-						 inSampleDates
-						 );
+      const auto regimeResult = performTradeLevelBootstrapping()
+	? runTradeRegimeMixGate(bt, baseSecurity, oosBacktestingDates, backtestYears, H, outputStream,
+				inSampleDates)
+	: runRegimeMixGate(bt, baseSecurity, oosBacktestingDates, backtestYears, H, Lmeta, outputStream,
+			   inSampleDates);
 
       return PyramidGateResults(meta::GateOutcome::passOrFail(kRegularGate, regularBootstrapPass),
 				multiSplitOutcome, metaSelectionOutcome,
@@ -1780,7 +1989,9 @@ namespace palvalidator
                          btResult.getClosedPositionHistory().getNumPositions(),
                          outputStream);
 
-      if (gates.allGatesPassed()) 
+      // The block-length sensitivity check resamples bars; trade-level mode has no block length to
+      // vary (DESIGN.md 9.11).
+      if (gates.allGatesPassed() && !performTradeLevelBootstrapping())
 	{
 	  // Only run sensitivity check if the strategy is a passer
 	  // Its series is all position-bars of the level (open positions included): annualize with
