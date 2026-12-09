@@ -17,6 +17,7 @@
 #include "utils/ValidationTypes.h"
 #include "filtering/BootstrapSeeding.h"
 #include "filtering/ConfigSeeds.h"
+#include "filtering/MetaVerdict.h"
 
 // Forward declarations for external types
 namespace mkc_timeseries {
@@ -67,14 +68,14 @@ namespace palvalidator
       public:
 	PyramidResults(unsigned int pyramidLevel, const std::string& description,
 		       const Num& annualizedLowerBound, const Num& requiredReturn,
-		       bool passed, const Num& annualizedTrades, uint32_t numTrades,
+		       const meta::LevelVerdict& verdict, const Num& annualizedTrades, uint32_t numTrades,
 		       std::shared_ptr<BackTester<Num>> backTester, const DrawdownResults& drawdownResults,
 		       const Num& futureReturnsLowerBound,
 		       int observedLosingStreak,
 		       int losingStreakUpperBound)
 	  : mPyramidLevel(pyramidLevel), mDescription(description),
 	    mAnnualizedLowerBound(annualizedLowerBound), mRequiredReturn(requiredReturn),
-	    mPassed(passed), mAnnualizedTrades(annualizedTrades), mNumTrades(numTrades),
+	    mVerdict(verdict), mAnnualizedTrades(annualizedTrades), mNumTrades(numTrades),
 	    mBackTester(backTester),
 	    mDrawdownResults(drawdownResults),
 	    mFutureReturnsLowerBound(futureReturnsLowerBound),
@@ -87,7 +88,10 @@ namespace palvalidator
 	const std::string& getDescription() const { return mDescription; }
 	const Num& getAnnualizedLowerBound() const { return mAnnualizedLowerBound; }
 	const Num& getRequiredReturn() const { return mRequiredReturn; }
-	bool getPassed() const { return mPassed; }
+	/// Whether every gate of the level ran and passed (DESIGN.md 9.10).
+	bool getPassed() const { return mVerdict.passed(); }
+	/// The level's verdict: PASS, FAIL or INSUFFICIENT DATA, with the reason.
+	const meta::LevelVerdict& getVerdict() const { return mVerdict; }
 	const Num& getAnnualizedTrades() const { return mAnnualizedTrades; }
 	uint32_t getNumTrades() const { return mNumTrades; }
 	std::shared_ptr<BackTester<Num>> getBackTester() const { return mBackTester; }
@@ -101,7 +105,7 @@ namespace palvalidator
 	std::string mDescription;
 	Num mAnnualizedLowerBound;
 	Num mRequiredReturn;
-	bool mPassed;
+	meta::LevelVerdict mVerdict;
 	Num mAnnualizedTrades;
 	uint32_t mNumTrades;
 	std::shared_ptr<BackTester<Num>> mBackTester;
@@ -269,19 +273,45 @@ namespace palvalidator
           FilterType mFilterType;
       };
 
-      // Regime mix analysis results
-      struct RegimeMixResult {
-          bool passed;
-          double minAnnualizedLB;  // The lowest LB across all tested mixes
-          std::vector<std::string> failingMixes;
-          
-          RegimeMixResult()
-            : passed(true), minAnnualizedLB(0.0)
-          {}
-          
-          RegimeMixResult(bool p, double minLB, std::vector<std::string> failing)
-            : passed(p), minAnnualizedLB(minLB), failingMixes(std::move(failing))
-          {}
+      /**
+       * @brief The regime-mix gate's result: its outcome (PASS, FAIL or SKIP with the reason),
+       *        the lowest annualized lower bound across mixes and the failing mixes.
+       *
+       * @param outcome The gate's outcome.
+       * @param minAnnualizedLB The lowest annualized lower bound across the tested mixes.
+       * @param failingMixes Names of the mixes that failed.
+       */
+      class RegimeMixResult
+      {
+      public:
+        RegimeMixResult(meta::GateOutcome outcome, double minAnnualizedLB,
+                        std::vector<std::string> failingMixes)
+          : mOutcome(std::move(outcome)),
+            mMinAnnualizedLB(minAnnualizedLB),
+            mFailingMixes(std::move(failingMixes))
+        {}
+
+        /**
+         * @brief The result of a gate that could not run.
+         * @param reason Why.
+         * @return A SKIP result.
+         */
+        static RegimeMixResult skipped(const std::string& reason)
+        {
+          return RegimeMixResult(meta::GateOutcome::skipped(kGateName, reason), 0.0, {});
+        }
+
+        /// The gate's name in the logs.
+        static constexpr const char* kGateName = "RegimeMix";
+
+        const meta::GateOutcome& getOutcome() const { return mOutcome; }
+        double getMinAnnualizedLB() const { return mMinAnnualizedLB; }
+        const std::vector<std::string>& getFailingMixes() const { return mFailingMixes; }
+
+      private:
+        meta::GateOutcome mOutcome;
+        double mMinAnnualizedLB;
+        std::vector<std::string> mFailingMixes;
       };
 
       // Bootstrap results struct (moved here for use by PyramidGateResults)
@@ -317,15 +347,14 @@ namespace palvalidator
       class PyramidGateResults
       {
       public:
-        PyramidGateResults(bool regularPass, bool multiSplitPass, bool metaSelectionPass,
+        PyramidGateResults(const meta::GateOutcome& regular, const meta::GateOutcome& multiSplit,
+                          const meta::GateOutcome& metaSelection,
                           const BootstrapResults& bootResults, const meta::MetaCostHurdles& hurdles,
                           double backtestYears, std::size_t lMeta, const Num& metaAnnTrades,
                           const RegimeMixResult& regimeMixResult)
-          : mRegularBootstrapPass(regularPass),
-            mMultiSplitPass(multiSplitPass),
-            mPassMetaSelectionAware(metaSelectionPass),
-            mRegimeMixResult(regimeMixResult),
-            mAllGatesPassed(regularPass && multiSplitPass && metaSelectionPass && regimeMixResult.passed),
+          : mRegimeMixResult(regimeMixResult),
+            mVerdict(std::vector<meta::GateOutcome>{regular, multiSplit, metaSelection,
+                                                    regimeMixResult.getOutcome()}),
             mBootstrapResults(bootResults),
             mHurdles(hurdles),
             mBacktestYears(backtestYears),
@@ -333,12 +362,9 @@ namespace palvalidator
             mMetaAnnualizedTrades(metaAnnTrades)
         {}
 
-        // Pass/Fail Status
-        bool regularBootstrapPassed() const { return mRegularBootstrapPass; }
-        bool multiSplitPassed() const { return mMultiSplitPass; }
-        bool passMetaSelectionAware() const { return mPassMetaSelectionAware; }
-        bool regimeMixPassed() const { return mRegimeMixResult.passed; }
-        bool allGatesPassed() const { return mAllGatesPassed; }
+        /// The level's verdict from its four gates (a skipped gate is not a pass).
+        const meta::LevelVerdict& getVerdict() const { return mVerdict; }
+        bool allGatesPassed() const { return mVerdict.passed(); }
         
         // Key Data
         const BootstrapResults& getBootstrapResults() const { return mBootstrapResults; }
@@ -351,11 +377,8 @@ namespace palvalidator
         const Num& getMetaAnnualizedTrades() const { return mMetaAnnualizedTrades; }
 
       private:
-        bool mRegularBootstrapPass;
-        bool mMultiSplitPass;
-        bool mPassMetaSelectionAware;
         RegimeMixResult mRegimeMixResult;
-        bool mAllGatesPassed;
+        meta::LevelVerdict mVerdict;
 
         BootstrapResults mBootstrapResults;
         meta::MetaCostHurdles mHurdles;
@@ -546,8 +569,8 @@ namespace palvalidator
 			bool sameDayExits = false) const;
       
       // Runs selection-aware outer bootstrap that replays meta construction.
-      // Returns true if the annualized LB from the selection-aware CI exceeds the hurdle.
-      bool runSelectionAwareMetaGate(
+      // PASS if the annualized LB from the selection-aware CI clears the hurdles; SKIP without data.
+      meta::GateOutcome runSelectionAwareMetaGate(
          const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
          std::shared_ptr<mkc_timeseries::Security<Num>> baseSecurity,
          const mkc_timeseries::DateRange& oosBacktestingDates,
@@ -569,7 +592,7 @@ namespace palvalidator
        * @param blockLength Block length L for bootstrap resampling
        * @param outputStream Output stream for logging
        * @param inSampleDates In-sample date range for LongRun baseline calculation
-       * @return RegimeMixResult with pass/fail status and details
+       * @return RegimeMixResult with PASS/FAIL/SKIP and details
        */
       RegimeMixResult runRegimeMixGate(
         const std::shared_ptr<BackTester<Num>>& bt,

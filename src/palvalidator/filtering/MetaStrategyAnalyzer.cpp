@@ -47,10 +47,44 @@ namespace
   constexpr const char* kInformationOnlyNote =
     "Information only: level 0 alone decides the meta-strategy's verdict, recommendation and sizing.";
 
+  /// The gates' names in the logs and verdict reasons.
+  constexpr const char* kRegularGate    = "Regular";
+  constexpr const char* kMultiSplitGate = "Multi-split";
+  constexpr const char* kMetaSelGate    = "MetaSel";
+
   /// Appended to the heading of a level that does not decide the verdict.
   const char* informationOnlySuffix(unsigned int pyramidLevel)
   {
     return pyramidLevel == palvalidator::filtering::meta::kDecisivePyramidLevel ? "" : " [information only]";
+  }
+
+  /**
+   * @brief Logs a level's RESULT line: PASSES, FAILS or INSUFFICIENT DATA, with the reason.
+   * @param verdict The level's verdict.
+   * @param pyramidLevel The level.
+   * @param os The stream.
+   */
+  void writeLevelResult(const palvalidator::filtering::meta::LevelVerdict& verdict,
+                        unsigned int pyramidLevel, std::ostream& os)
+  {
+    using palvalidator::filtering::meta::VerdictKind;
+    os << "      RESULT: ";
+    switch (verdict.getKind())
+      {
+      case VerdictKind::Passed:
+        os << "✓ Pyramid Level " << pyramidLevel << " PASSES";
+        break;
+      case VerdictKind::Failed:
+        os << "✗ Pyramid Level " << pyramidLevel << " FAILS";
+        break;
+      default:
+        os << "✗ Pyramid Level " << pyramidLevel << " INSUFFICIENT DATA (not passed)";
+        break;
+      }
+    os << informationOnlySuffix(pyramidLevel);
+    if (!verdict.getReason().empty())
+      os << " - " << verdict.getReason();
+    os << "\n";
   }
 }
 
@@ -590,7 +624,7 @@ namespace palvalidator
      * Returns:
      * True if the bias-corrected Lower Bound > Hurdle.
      */
-    bool MetaStrategyAnalyzer::runSelectionAwareMetaGate(
+    meta::GateOutcome MetaStrategyAnalyzer::runSelectionAwareMetaGate(
     			 const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
     			 std::shared_ptr<mkc_timeseries::Security<Num>> /* baseSecurity */,
     			 const mkc_timeseries::DateRange& oosBacktestingDates,
@@ -629,7 +663,7 @@ namespace palvalidator
       if (series_with_dates.empty())
 	{
 	  os << "      [MetaSel] Skipped (no component series available)\n";
-	  return true; // non-penalizing skip
+	  return meta::GateOutcome::skipped(kMetaSelGate, "no component series available");
 	}
 
       // Stamp contiguous indices 0..T-1 onto the union map
@@ -667,7 +701,7 @@ namespace palvalidator
       if (T < 2)
 	{
 	  os << "      [MetaSel] Skipped (insufficient union length)\n";
-	  return true;
+	  return meta::GateOutcome::skipped(kMetaSelGate, "fewer than 2 dated bars");
 	}
 
       // ─────────────────────────────────────────────────────────────────────────────
@@ -734,7 +768,7 @@ namespace palvalidator
 	 << "@ CL=" << (100.0 * msbRes.cl) << "%, B=" << msbRes.B
 	 << ", L~" << Lmean << "\n";
 
-      return pass;
+      return meta::GateOutcome::passOrFail(kMetaSelGate, pass);
     }
 
     
@@ -855,7 +889,7 @@ namespace palvalidator
       if (metaReturnsWithDates.size() < 2)
       {
         outputStream << "      [Meta Regime Mix] Skipped (insufficient returns with dates)\n";
-        return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+        return RegimeMixResult::skipped("fewer than 2 dated returns");
       }
 
       // Extract just the returns for the regime mix runners
@@ -882,7 +916,7 @@ namespace palvalidator
       if (entries.size() < 2)
       {
         outputStream << "      [Meta Regime Mix] Skipped (insufficient OOS close data)\n";
-        return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+        return RegimeMixResult::skipped("fewer than 2 out-of-sample closes");
       }
 
       oosCloseReturns.reserve(entries.size() - 1);
@@ -893,7 +927,7 @@ namespace palvalidator
         if (c0 == Num(0))
         {
           outputStream << "      [Meta Regime Mix] Skipped (zero close price encountered)\n";
-          return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+          return RegimeMixResult::skipped("zero close price");
         }
         oosCloseReturns.push_back((c1 - c0) / c0);
       }
@@ -901,7 +935,7 @@ namespace palvalidator
       if (oosCloseReturns.size() < kRegimeVolWindow + 2)
       {
         outputStream << "      [Meta Regime Mix] Skipped (insufficient data for volatility window)\n";
-        return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+        return RegimeMixResult::skipped("too few closes for the volatility window");
       }
 
       // Label the OOS bars by volatility terciles
@@ -979,7 +1013,7 @@ namespace palvalidator
       {
         outputStream << "      [Meta Regime Mix] Skipped (label/return size mismatch: "
                      << metaLabels.size() << " vs " << metaReturns.size() << ")\n";
-        return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+        return RegimeMixResult::skipped("label/return size mismatch");
       }
 
       // Step B: Define the Mixes
@@ -1048,7 +1082,7 @@ namespace palvalidator
 
       if (!adaptMixesToPresentRegimes(metaLabels, mixes, compactLabels, adaptedMixes, outputStream))
       {
-        return RegimeMixResult(true, 0.0, {}); // Non-gating skip
+        return RegimeMixResult::skipped("fewer than 2 volatility regimes present");
       }
 
       // Step D: Execute the runners
@@ -1154,7 +1188,8 @@ namespace palvalidator
         outputStream << "      [Meta Regime Mix] ✓ PASS\n";
       }
 
-      return RegimeMixResult(regimeMixPass, minAnnualizedLB, failingMixes);
+      return RegimeMixResult(meta::GateOutcome::passOrFail(RegimeMixResult::kGateName, regimeMixPass),
+                             minAnnualizedLB, failingMixes);
     }
 
 
@@ -1402,7 +1437,7 @@ namespace palvalidator
       // a sparse trade matrix aligned to a common timestamp index and
       // resampling at the trade level — feasible but non-trivial.
       
-      const bool passMetaSelectionAware =
+      const meta::GateOutcome metaSelectionOutcome =
 	runSelectionAwareMetaGate(survivingStrategies,
 				  baseSecurity,
 				  oosBacktestingDates,
@@ -1451,8 +1486,10 @@ namespace palvalidator
 				 outputStream);
 	}
 
-      // Non-penalizing when not applied (too short to slice)
-      const bool multiSplitPass = (!ms.applied) || ms.pass;
+      // Too short to slice: SKIP, which is not a pass (DESIGN.md 9.10)
+      const meta::GateOutcome multiSplitOutcome = ms.applied
+	? meta::GateOutcome::passOrFail(kMultiSplitGate, ms.pass)
+	: meta::GateOutcome::skipped(kMultiSplitGate, "series too short to slice");
 
 
       // --- GATE 5: Regime Mix Gate ---
@@ -1470,7 +1507,8 @@ namespace palvalidator
 						 inSampleDates
 						 );
 
-      return PyramidGateResults(regularBootstrapPass, multiSplitPass, passMetaSelectionAware,
+      return PyramidGateResults(meta::GateOutcome::passOrFail(kRegularGate, regularBootstrapPass),
+				multiSplitOutcome, metaSelectionOutcome,
 				bootstrapResults, H, backtestYears, Lmeta, metaAnnualizedTrades, regimeResult);
     }
 
@@ -1560,31 +1598,26 @@ namespace palvalidator
                   << (gates.getHurdles().getStressHurdle() * DecimalConstants<Num>::DecimalOneHundred) << "%\n"
                   << "      Max Consecutive Losing Trades (Upper Bound): "
                   << risk.getLosingStreakUpperBound() << " trades\n";
-      outputStream << "      Gates → Regular: " << (gates.regularBootstrapPassed() ? "PASS" : "FAIL")
-                  << ", Multi-split: " << (gates.multiSplitPassed() ? "PASS" : "FAIL")
-                  << ", MetaSel: " << (gates.passMetaSelectionAware() ? "PASS" : "FAIL")
-                  << ", RegimeMix: " << (gates.regimeMixPassed() ? "PASS" : "FAIL")
-                  << "\n";
+      outputStream << "      Gates → ";
+      const auto& gateOutcomes = gates.getVerdict().getGates();
+      for (std::size_t i = 0; i < gateOutcomes.size(); ++i)
+        outputStream << (i ? ", " : "") << gateOutcomes[i].getName() << ": " << gateOutcomes[i].getLabel();
+      outputStream << "\n";
       
       // Show regime mix details if it failed
       const auto& regimeMixResult = gates.getRegimeMixResult();
-      if (!regimeMixResult.passed && !regimeMixResult.failingMixes.empty())
+      if (regimeMixResult.getOutcome().getStatus() == meta::GateStatus::Fail
+          && !regimeMixResult.getFailingMixes().empty())
       {
         outputStream << "      Regime Mix Failing Scenarios: ";
-        for (std::size_t i = 0; i < regimeMixResult.failingMixes.size(); ++i)
-          outputStream << (i ? ", " : "") << regimeMixResult.failingMixes[i];
+        for (std::size_t i = 0; i < regimeMixResult.getFailingMixes().size(); ++i)
+          outputStream << (i ? ", " : "") << regimeMixResult.getFailingMixes()[i];
         outputStream << "\n";
         outputStream << "      Minimum Annualized LB across mixes: "
-                    << (regimeMixResult.minAnnualizedLB * 100.0) << "%\n";
+                    << (regimeMixResult.getMinAnnualizedLB() * 100.0) << "%\n";
       }
       outputStream << "\n";
-      
-      if (gates.allGatesPassed())
-        outputStream << "      RESULT: ✓ Pyramid Level " << pyramidLevel << " PASSES"
-                     << informationOnlySuffix(pyramidLevel) << "\n";
-      else
-        outputStream << "      RESULT: ✗ Pyramid Level " << pyramidLevel << " FAILS"
-                     << informationOnlySuffix(pyramidLevel) << "\n";
+      writeLevelResult(gates.getVerdict(), pyramidLevel, outputStream);
     }
 
 
@@ -1660,10 +1693,12 @@ namespace palvalidator
       if (btResult.getMetaReturns().size() < 2U)
       {
         outputStream << "      Not enough data from pyramid level " << config.getPyramidLevel() << ".\n";
+        const auto verdict = meta::LevelVerdict::insufficientData("fewer than 2 returns");
+        writeLevelResult(verdict, config.getPyramidLevel(), outputStream);
         DrawdownResults emptyDrawdown;
         return PyramidResults(config.getPyramidLevel(), config.getDescription(),
                               DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero,
-                              false, DecimalConstants<Num>::DecimalZero, 0,
+                              verdict, DecimalConstants<Num>::DecimalZero, 0,
                               btResult.getBacktester(), emptyDrawdown,
                               DecimalConstants<Num>::DecimalZero, 0, 0);
       }
@@ -1713,7 +1748,7 @@ namespace palvalidator
           config.getDescription(),
           gates.getBootstrapResults().lbGeoAnn,
           gates.getHurdles().getBaseHurdle(),
-          gates.allGatesPassed(),
+          gates.getVerdict(),
           gates.getMetaAnnualizedTrades(),
           btResult.getClosedPositionHistory().getNumPositions(),
           btResult.getBacktester(),
@@ -2825,7 +2860,10 @@ namespace palvalidator
           performanceFile << "Total Trades: " << result.getNumTrades() << std::endl;
           performanceFile << "Max Consecutive Losing Trades (Upper Bound): "
                          << result.getLosingStreakUpperBound() << " trades" << std::endl;
-          performanceFile << "Result: " << (result.getPassed() ? "PASS" : "FAIL") << std::endl;
+          performanceFile << "Result: " << result.getVerdict().getLabel();
+          if (!result.getVerdict().getReason().empty())
+            performanceFile << " (" << result.getVerdict().getReason() << ")";
+          performanceFile << std::endl;
           
           // Write drawdown analysis for this pyramid level
           performanceFile << std::endl;
@@ -2845,8 +2883,8 @@ namespace palvalidator
       // Write comparison summary
       performanceFile << "=== Pyramid Comparison Summary ===" << std::endl;
       performanceFile << kPyramidSummaryNote << std::endl;
-      performanceFile << "Level | Description              | Ann. Lower Bound | Future Ret LB | Max Loss Streak UB | Required Return | Pass/Fail | Trades/Year" << std::endl;
-      performanceFile << "------|--------------------------|------------------|---------------|---------------------|-----------------|-----------|------------" << std::endl;
+      performanceFile << "Level | Description              | Ann. Lower Bound | Future Ret LB | Max Loss Streak UB | Required Return | Verdict           | Trades/Year" << std::endl;
+      performanceFile << "------|--------------------------|------------------|---------------|---------------------|-----------------|-------------------|------------" << std::endl;
       
       // Save original stream state to restore it later
       std::ios_base::fmtflags original_flags = performanceFile.flags();
@@ -2868,7 +2906,7 @@ namespace palvalidator
                          << result.getLosingStreakUpperBound() << " | "
                          << std::right << std::setw(14)
                          << (result.getRequiredReturn() * DecimalConstants<Num>::DecimalOneHundred).getAsDouble() << "% | "
-                         << std::right << std::setw(9) << (result.getPassed() ? "PASS" : "FAIL") << " | "
+                         << std::left << std::setw(17) << result.getVerdict().getLabel() << " | "
                          << std::right << std::setw(10) << result.getAnnualizedTrades().getAsDouble() << std::endl;
         }
 
@@ -2894,8 +2932,10 @@ namespace palvalidator
           os << indent << "Meta-strategy verdict (level 0 decides): FAIL (level 0 was not analyzed)\n";
           return;
         }
-      os << indent << "Meta-strategy verdict (level 0 decides): "
-         << (decisive->getPassed() ? "PASS" : "FAIL") << "\n";
+      os << indent << "Meta-strategy verdict (level 0 decides): " << decisive->getVerdict().getLabel();
+      if (!decisive->getVerdict().getReason().empty())
+        os << " (" << decisive->getVerdict().getReason() << ")";
+      os << "\n";
       os << indent << "Configuration: Level " << decisive->getPyramidLevel()
          << " (" << decisive->getDescription() << ")\n";
     }
@@ -2918,8 +2958,8 @@ namespace palvalidator
 						       std::ostream& outputStream) const
     {
       outputStream << "\n[Meta] Pyramid Analysis Summary:\n";
-      outputStream << "      Level | Description              |      MAR | Ann. Lower Bound | Future Ret LB | Max Loss Streak UB | Drawdown UB | Required Return | Pass/Fail\n";
-      outputStream << "      ------|--------------------------|----------|------------------|---------------|---------------------|-------------|-----------------|----------\n";
+      outputStream << "      Level | Description              |      MAR | Ann. Lower Bound | Future Ret LB | Max Loss Streak UB | Drawdown UB | Required Return | Verdict\n";
+      outputStream << "      ------|--------------------------|----------|------------------|---------------|---------------------|-------------|-----------------|------------------\n";
 
       // Save original stream state to restore it later
       std::ios_base::fmtflags original_flags = outputStream.flags();
@@ -2977,7 +3017,7 @@ namespace palvalidator
 		       << (result.getRequiredReturn() * DecimalConstants<Num>::DecimalOneHundred).getAsDouble() << "% | ";
 
 	  // Pass/Fail
-	  outputStream << std::left << std::setw(9) << (result.getPassed() ? "PASS" : "FAIL") << "\n";
+	  outputStream << result.getVerdict().getLabel() << "\n";
 	}
 
       // Restore the original stream formatting
