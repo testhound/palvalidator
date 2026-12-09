@@ -213,7 +213,8 @@ void filterMetaStrategy(
     bool sameDayExits = false,
     const mkc_timeseries::StrategyOptions& metaStrategyOptions =
         mkc_timeseries::defaultStrategyOptions,
-    mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction)
+    mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
+    const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates = {})
 {
     const Num confidenceLevel = Num("0.95");
  
@@ -233,7 +234,8 @@ void filterMetaStrategy(
                                  inSampleDates,
                                  sameDayExits,
                                  metaStrategyOptions,
-                                 nullModel);
+                                 nullModel,
+                                 selectionCandidates);
  
     os << std::string(80, '=') << std::endl;
 }
@@ -412,7 +414,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 tradeLevelBootstrapping,
                                 sameDayExits,
                                 metaStrategyOptions,
-                                params.nullModel);
+                                params.nullModel,
+                                survivingStrategies);   // the permutation survivors (DESIGN.md 9.12)
     }
  
     bootlog << "Performance filtering results: " << filteredStrategies.size() << " passed, "

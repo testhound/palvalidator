@@ -41,6 +41,7 @@ namespace palvalidator::seeding
     inline constexpr std::uint64_t REGIME_MIX_STATIONARY  = 8;   // RegimeMixStressRunner, stationary
     inline constexpr std::uint64_t REGIME_MIX_FIXED       = 9;   // RegimeMixStressRunner, fixed blocks
     inline constexpr std::uint64_t REGIME_MIX_TRADE       = 10;  // trade-level regime-mix gate
+    inline constexpr std::uint64_t SELECTION_OPTIMISM     = 11;  // SelectionOptimismEstimator (reported only)
   }
 
   /// Which regime-mix runner a per-strategy stream is for.
