@@ -1212,9 +1212,9 @@ the previous and the next close.
 
 GOVT is not in SecurityAttributes, so it uses the default 0.01 tick; that is fine for this purpose.
 The backtester's broker looks up the tick by symbol and throws for GOVT
-(`No SecurityAttributes for symbol: GOVT`), so palvalidator could not backtest GOVT. GOVT is being added to
-SecurityAttributes as an ETF like IEF (branch `backtesting/add-govt-attributes`). The stage 1 measurement ran GOVT's bars under IEF's attributes (an ETF with
-a 0.01 tick).
+(`No SecurityAttributes for symbol: GOVT`), so palvalidator could not backtest GOVT. GOVT is being
+added to SecurityAttributes as an ETF like IEF (branch `backtesting/add-govt-attributes`). The stage
+1 measurement ran GOVT's bars under IEF's attributes (an ETF with a 0.01 tick).
 
 **Stage 1 results (IEF source, December 2026).**
 - **Setup.**
