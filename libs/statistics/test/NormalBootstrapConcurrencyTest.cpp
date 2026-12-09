@@ -219,56 +219,68 @@ TEST_CASE("NormalBootstrap: concurrent diagnostic reads during run()",
 
     SECTION("Read diagnostics while run() is executing")
     {
+        // The run takes about a millisecond, so on a busy machine the reader thread could be
+        // scheduled only after it had finished and never read. A handshake makes the reads certain:
+        // the run starts once the reader is ready, the reader reads at least once after the run has
+        // started and keeps reading until it ends, and reads once more afterwards. Checks made on
+        // the reader thread are recorded in atomics and asserted here (Catch2's assertions are not
+        // thread-safe).
+        std::atomic<bool> reader_ready{false};
         std::atomic<bool> run_thread_started{false};
         std::atomic<bool> run_thread_finished{false};
         std::atomic<bool> had_exception{false};
+        std::atomic<bool> inconsistent_read{false};
         std::atomic<int> successful_reads{0};
+        std::atomic<std::size_t> result_B{0};
 
         // Thread that calls run()
         auto run_worker = [&]() {
             try {
+                while (!reader_ready.load()) {
+                    std::this_thread::yield();
+                }
                 run_thread_started.store(true);
-                
+
                 randutils::seed_seq_fe128 seed{99u, 88u, 77u, 66u};
                 std::mt19937_64 rng(seed);
-                
+
                 auto result = nb.run(x, mean_sampler, rng);
-                REQUIRE(result.B == B);
-                
-                run_thread_finished.store(true);
+                result_B.store(result.B);
             } catch (...) {
                 had_exception.store(true);
             }
+            run_thread_finished.store(true);
         };
 
-        // Thread that reads diagnostics repeatedly
+        auto read_once = [&]() {
+            if (nb.hasDiagnostics()) {
+                auto stats = nb.getBootstrapStatistics();
+                double mean = nb.getBootstrapMean();
+                double var = nb.getBootstrapVariance();
+                double se = nb.getBootstrapSe();
+
+                if (!std::isfinite(mean) || !std::isfinite(var) || !std::isfinite(se) ||
+                    var < 0.0 || se < 0.0 || stats.empty()) {
+                    inconsistent_read.store(true);
+                }
+                successful_reads.fetch_add(1);
+            }
+        };
+
+        // Thread that reads diagnostics repeatedly while run() executes
         auto read_worker = [&]() {
             try {
-                // Wait for run to start
+                reader_ready.store(true);
                 while (!run_thread_started.load()) {
                     std::this_thread::yield();
                 }
 
-                // Read diagnostics repeatedly while run() is (likely) executing
-                for (int i = 0; i < 50 && !run_thread_finished.load(); ++i) {
-                    if (nb.hasDiagnostics()) {
-                        auto stats = nb.getBootstrapStatistics();
-                        double mean = nb.getBootstrapMean();
-                        double var = nb.getBootstrapVariance();
-                        double se = nb.getBootstrapSe();
-                        
-                        // Verify consistency
-                        REQUIRE(std::isfinite(mean));
-                        REQUIRE(std::isfinite(var));
-                        REQUIRE(std::isfinite(se));
-                        REQUIRE(var >= 0.0);
-                        REQUIRE(se >= 0.0);
-                        REQUIRE(!stats.empty());
-                        
-                        successful_reads.fetch_add(1);
-                    }
+                do {
+                    read_once();
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
-                }
+                } while (!run_thread_finished.load());
+
+                read_once();   // after the run: the new diagnostics
             } catch (...) {
                 had_exception.store(true);
             }
@@ -281,7 +293,10 @@ TEST_CASE("NormalBootstrap: concurrent diagnostic reads during run()",
         t2.join();
 
         REQUIRE_FALSE(had_exception.load());
-        REQUIRE(successful_reads.load() > 0);  // Should have read at least once
+        REQUIRE_FALSE(inconsistent_read.load());
+        REQUIRE(result_B.load() == B);
+        REQUIRE(successful_reads.load() >= 2);  // at least one read once the run had started, and one after it
+        REQUIRE(nb.hasDiagnostics());
     }
 }
 
