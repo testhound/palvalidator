@@ -827,7 +827,8 @@ example 8 vs 10 survivors on QQQ, p-values differing in the second digit). The r
 seeded from run-time entropy (`randutils` auto seeding, a permutation stream keyed on the thread id),
 and the work is split across a thread pool sized from the machine, so the draws also depend on
 thread count and scheduling. With a fixed seed and one thread the runs are byte-identical (used for
-the before/after evidence of the decimal-format fix and step 9e; that patch is not committed).
+the before/after evidence of the decimal-format fix and step 9e; that patch is not committed). The
+Unadjusted method's permutation test is now seeded: see "Seeded permutation test" below.
 
 One exception, seen in the step 9f-1 evidence runs: even with a fixed seed and one thread, Masters'
 step-down log prints its inherited-strategy list ("(Inherited)" lines) in an order that changes
@@ -859,11 +860,59 @@ still decide tied strategies differently by an arbitrary key, so it is not the f
 validation behavior and is not made without approval.
 
 Proposed future work (**not implemented**):
-- A recorded master seed (option, default random, written to the settings file and the report) and
-  per-strategy random streams derived from it and the strategy's identity, common-random-numbers
-  style, so every strategy sees the same permutations however many threads run and in any order.
 - Report Monte Carlo error for permutation p-values (about sqrt(p(1-p)/N)), and flag strategies whose
   p-value is within that error of the cutoff, so a pass/fail that could flip between runs is visible.
+
+#### Seeded permutation test (built on `validation/seeded-permutation-test`)
+
+The Unadjusted method's permutation test is seeded (the method the owner uses; Masters, Romano-Wolf
+and Benjamini-Hochberg keep their entropy-seeded draws).
+
+- **Streams.** Permutation *i* of a strategy is drawn from the key (master seed, `kPermutationDomain`
+  "PERMUTAT", the strategy's `deterministicHashCode()`, *i*): for a PalStrategy, its pattern's hash.
+  The worker's generator is reseeded from that key before each permutation
+  (`DefaultPermuteMarketChangesPolicy`, given the seed through `MonteCarloPermuteMarketChanges` and
+  `PALMonteCarloValidation`). A strategy therefore sees the same permutations however many threads
+  run, in any order, and in any run with the same seed and pattern (common random numbers across
+  runs). Exact for daily data: the EOD synthetic series is drawn afresh from the original factors on
+  every permutation. Intraday series are shuffled in place, so their permutations still depend on the
+  thread's history. Without a seed (other callers, the tests' defaults) nothing changes.
+- **Order.** Each strategy's result is kept at its pattern's position and given to the selection
+  policy in the pattern file's order after the parallel loop, so survivors with equal p-values keep
+  that order (they were in completion order). The survivor order matters downstream: the level-0
+  meta-strategy takes the first pattern that fires.
+- **Option.** `--permutation-seed N` (decimal or 0x hexadecimal), profile key `permutationSeed` (a
+  JSON whole number), default `kDefaultCrnMasterSeed` (0xbeefbeefc0ffee00, the bootstraps' master
+  seed). Used only by the Unadjusted method's permutation test (an error elsewhere, like
+  `--null-model`), never a missing setting under `--no-prompts`. Reported after the null model:
+  `Permutation Seed: 0xbeefbeefc0ffee00 (default)`, in the run's settings summary and the
+  bootstrap log's settings block.
+
+Verification (SPY 2017-2026, the 13,453 patterns of the IR file, `--profile standard --no-prompts
+--same-day-exits no --pipeline permutation-only`, RegularizedLogProfitFactorPolicy, 10,000
+permutations):
+
+| Run | Survivors |
+|---|---|
+| The survivor file used for the earlier SPY measurements (an older build) | 560 |
+| Master (unseeded), today | 629 |
+| Seeded, default seed, two runs | 633, 633 |
+| Seeded, `--permutation-seed 1` | 629 |
+
+- The two default-seed runs wrote byte-identical survivor files; their logs differ only in the
+  interleaved progress lines, the file-name timestamp and the elapsed time.
+- One thread against all 32 (a scratch build with one worker in the Unadjusted pool; 1,000
+  permutations): 545 survivors each, byte-identical survivor files and identical p-values
+  (2,359 s against 132 s).
+- Against today's unseeded run, the default-seed survivors keep all 629 and add 4; seed 1 shares 628
+  with it (one each way). The earlier file's 560 is not explained by the seeding: today's unseeded
+  build gives 629 on the same inputs (that file was written by an earlier build; not investigated).
+- Runtime: 7:28 to 8:46 per seeded run against 7:32 unseeded (the reseeding is negligible).
+- Tests: `SeededPermutationTest` (statistics: the same p-values on two pooled runs, on one thread and
+  on 2, 3 and all hardware threads, and other p-values with another seed; the same survivors in the same order; the
+  policy alone gives the same p-value on a single-thread and a pooled executor; unseeded runs still
+  work; a seed is refused by a policy that takes none), `ValidationProfileTest` (the option's values
+  and errors, the profile key without loss, where it applies, never missing, the report line).
 
 #### Seeded bootstraps (decided; built on `fix/meta-bootstrap-seeding`)
 
@@ -872,7 +921,8 @@ from a `CRNKey` (the master seed `palvalidator::config::kDefaultCrnMasterSeed`, 
 pattern hash, the stage, the method, the block length, the fold) with one engine per replicate
 (`CRNEngineProvider`), so its draws do not depend on the thread count or on scheduling. The
 meta-strategy analysis and the per-strategy regime-mix stage did not use it: every draw came from an
-auto-seeded generator, one per worker thread. The permutation test is not changed (above).
+auto-seeded generator, one per worker thread. The permutation test was not changed by this fix; it
+is seeded separately ("Seeded permutation test", above).
 
 Decisions (owner):
 1. Reuse `kDefaultCrnMasterSeed`; print it in the configuration summary and the reports. The

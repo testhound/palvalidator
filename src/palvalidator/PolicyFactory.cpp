@@ -224,8 +224,9 @@ namespace statistics
     explicit UnadjustedValidationWrapper(unsigned long p,
                                          bool sameDayExits = false,
                                          const mkc_timeseries::StrategyOptions& strategyOptions
-                                             = mkc_timeseries::defaultStrategyOptions)
-      : validation(p, sameDayExits, strategyOptions) {}
+                                             = mkc_timeseries::defaultStrategyOptions,
+                                         std::optional<std::uint64_t> permutationSeed = std::nullopt)
+      : validation(p, sameDayExits, strategyOptions, permutationSeed) {}
 
     void runPermutationTests(std::shared_ptr<Security<Num>> baseSecurity,
                              std::shared_ptr<PriceActionLabSystem> patterns,
@@ -651,19 +652,19 @@ namespace statistics
   template<template<typename> class PolicyType>
   std::unique_ptr<ValidationInterface> makeUnadjustedValidationWrapper(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
     switch (nullModel)
       {
       case SyntheticNullModel::N0_PairedDay:
         return std::make_unique<UnadjustedValidationWrapper<PolicyType, SyntheticNullModel::N0_PairedDay>>(
-            permutations, sameDayExits, strategyOptions);
+            permutations, sameDayExits, strategyOptions, permutationSeed);
       case SyntheticNullModel::N2_BlockDays:
         return std::make_unique<UnadjustedValidationWrapper<PolicyType, SyntheticNullModel::N2_BlockDays>>(
-            permutations, sameDayExits, strategyOptions);
+            permutations, sameDayExits, strategyOptions, permutationSeed);
       case SyntheticNullModel::N1_MaxDestruction:
         return std::make_unique<UnadjustedValidationWrapper<PolicyType, SyntheticNullModel::N1_MaxDestruction>>(
-            permutations, sameDayExits, strategyOptions);
+            permutations, sameDayExits, strategyOptions, permutationSeed);
       }
     throw std::invalid_argument("unknown synthetic null model");
   }
@@ -671,153 +672,153 @@ namespace statistics
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::AllHighResLogPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::RobustProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::NonGranularProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::CumulativeReturnPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::NormalizedReturnPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::PessimisticReturnRatioPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::PalProfitabilityPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::GatedPerformanceScaledPalPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::ConfidenceAdjustedPalPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::EnhancedBarScorePolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::HybridEnhancedTradeAwarePolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::AccumulationSwingIndexPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::HybridSwingTradePolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::ProfitFactorGatedSwingPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::RegularizedLogProfitFactorPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedProfitabilityPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::BootStrappedLogProfitabilityPFPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   template<>
   std::unique_ptr<ValidationInterface> PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
-    return makeUnadjustedValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(permutations, sameDayExits, strategyOptions, nullModel);
+    return makeUnadjustedValidationWrapper<mkc_timeseries::LogReturnSharpeRatioPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 
   // GeoMeanPolicy
@@ -841,8 +842,8 @@ namespace statistics
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
-  { return makeUnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>(permutations, sameDayExits, strategyOptions, nullModel); }
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
+  { return makeUnadjustedValidationWrapper<mkc_timeseries::GeoMeanPolicy>(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed); }
 
   // MeanLogReturnPolicy
   template<>
@@ -865,10 +866,11 @@ namespace statistics
   std::unique_ptr<ValidationInterface>
   PolicyFactory::createUnadjustedValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(
       unsigned long permutations, bool sameDayExits, const mkc_timeseries::StrategyOptions& strategyOptions,
-      SyntheticNullModel nullModel)
+      SyntheticNullModel nullModel, std::optional<std::uint64_t> permutationSeed)
   {
     return makeUnadjustedValidationWrapper<mkc_timeseries::MeanLogReturnPolicy>(permutations, sameDayExits,
-                                                                              strategyOptions, nullModel);
+                                                                              strategyOptions, nullModel,
+                                                                              permutationSeed);
   }
 
   // Public factory methods
@@ -929,12 +931,13 @@ namespace statistics
                                                                                  unsigned long permutations,
                                                                                  bool sameDayExits,
                                                                                  const mkc_timeseries::StrategyOptions& strategyOptions,
-                                                                                 SyntheticNullModel nullModel)
+                                                                                 SyntheticNullModel nullModel,
+                                                                                 std::optional<std::uint64_t> permutationSeed)
   {
     auto it = unadjustedFactories_.find(policyName);
     if (it == unadjustedFactories_.end()) {
       throw std::invalid_argument("Policy not registered for Unadjusted validation: " + policyName);
     }
-    return it->second(permutations, sameDayExits, strategyOptions, nullModel);
+    return it->second(permutations, sameDayExits, strategyOptions, nullModel, permutationSeed);
   }
 } // namespace statistics

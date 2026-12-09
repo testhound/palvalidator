@@ -444,6 +444,63 @@ TEST_CASE("The settings report shows the bootstrap seed in bootstrap modes", "[V
              !ContainsSubstring("Bootstrap Seed"));
 }
 
+TEST_CASE("The permutation seed: option, profile key, where it applies, and the report", "[ValidationProfile]")
+{
+  using palvalidator::ValidationSettingsError;
+
+  // The option: decimal or 0x hexadecimal, the full 64-bit range
+  ValidationSettings decimal;
+  palvalidator::parseValidationSettingOption("--permutation-seed", "12345", decimal);
+  CHECK(*decimal.permutationSeed.value == 12345u);
+  CHECK(decimal.permutationSeed.source == "--permutation-seed");
+  ValidationSettings hex;
+  palvalidator::parseValidationSettingOption("--permutation-seed", "0xBEEFBEEFC0FFEE00", hex);
+  CHECK(*hex.permutationSeed.value == 0xBEEFBEEFC0FFEE00ull);
+  ValidationSettings largest;
+  palvalidator::parseValidationSettingOption("--permutation-seed", "18446744073709551615", largest);
+  CHECK(*largest.permutationSeed.value == 18446744073709551615ull);
+  for (const std::string bad : {"", "-1", "0x", "12a", "1.5", "18446744073709551616", "0xG1"})
+  {
+    INFO("value '" << bad << "'");
+    ValidationSettings s;
+    CHECK_THROWS_WITH(palvalidator::parseValidationSettingOption("--permutation-seed", bad, s),
+                      ContainsSubstring("--permutation-seed: expected a whole number from 0 to 2^64-1"));
+  }
+  CHECK_THROWS_AS(palvalidator::parseValidationSettingOption("--permutation-seed", "7", decimal),
+                  ValidationSettingsError);
+
+  // The profile key: a JSON whole number, read without loss
+  CHECK(*parse("\"permutationSeed\": 18446744073709551615").permutationSeed.value == 18446744073709551615ull);
+  CHECK(parse("\"permutationSeed\": 42").permutationSeed.source == "profile");
+  CHECK_THAT(parseError(profileText("\"permutationSeed\": \"0x2a\"")), ContainsSubstring("expected a whole number"));
+
+  // Only the Unadjusted method's permutation test uses it
+  CHECK_NOTHROW(palvalidator::checkOptionsApply(decimal, PipelineMode::PermutationAndBootstrap,
+                                                ValidationMethod::Unadjusted));
+  CHECK_THROWS_WITH(palvalidator::checkOptionsApply(decimal, PipelineMode::PermutationAndBootstrap,
+                                                    ValidationMethod::Masters),
+                    ContainsSubstring("--permutation-seed is not used by this run"));
+  CHECK_THROWS_WITH(palvalidator::checkOptionsApply(decimal, PipelineMode::BootstrapOnly, std::nullopt),
+                    ContainsSubstring("--permutation-seed is not used by this run"));
+
+  // Never a missing setting: it has a default
+  ValidationSettings s;
+  palvalidator::mergeSettings(s, parse("\"pipeline\": \"permutation-only\", \"permutations\": 2000, "
+                                       "\"pValueThreshold\": 0.1, \"sameDayExits\": false, "
+                                       "\"maxHoldingBarsLong\": 8, \"maxHoldingBarsShort\": 8, "
+                                       "\"method\": \"unadjusted\", \"nullModel\": \"N1\""));
+  CHECK(palvalidator::missingSettings(s).empty());
+
+  // The report: after the null model, with its source, for the Unadjusted method
+  ask(s, "");
+  CHECK_THAT(palvalidator::settingsReportLines(s, {"Some Policy (profile)", std::nullopt}),
+             !ContainsSubstring("Permutation Seed"));
+  s.permutationSeed.set(0xBEEFBEEFC0FFEE00ull, "default");
+  CHECK_THAT(palvalidator::settingsReportLines(s, {"Some Policy (profile)", std::nullopt}),
+             ContainsSubstring("Synthetic Null Model: N1_MaxDestruction (gaps and day shapes shuffled independently "
+                               "(Masters)) (profile)\nPermutation Seed: 0xbeefbeefc0ffee00 (default)\n"));
+}
+
 TEST_CASE("The cost model settings: profile keys, the fixed model's percentage, and the report",
           "[ValidationProfile]")
 {
