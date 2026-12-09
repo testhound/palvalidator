@@ -17,6 +17,7 @@
 #include "utils/ValidationTypes.h"
 #include "filtering/BootstrapSeeding.h"
 #include "filtering/ConfigSeeds.h"
+#include "filtering/MetaSelectionOptimism.h"
 #include "filtering/MetaVerdict.h"
 
 // Forward declarations for external types
@@ -180,7 +181,18 @@ namespace palvalidator
           const DateRange& inSampleDates,
           bool sameDayExits = false,
           const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
-          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
+          const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates = {});
+
+      /**
+       * @brief The selection-optimism figure of the last analysis (DESIGN.md 9.12): reported, not
+       *        a gate; empty when level 0 was not analyzed.
+       * @return The figure, or nothing.
+       */
+      const std::optional<meta::SelectionOptimism>& getSelectionOptimism() const
+      {
+        return mSelectionOptimism;
+      }
 
       /**
        * @brief Whether the last analyzed meta-strategy passed: level 0's verdict (DESIGN.md 9.10)
@@ -250,9 +262,42 @@ namespace palvalidator
           const DateRange& inSampleDates,
           bool sameDayExits = false,
           const StrategyOptions& metaStrategyOptions = defaultStrategyOptions,
-          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+          mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
+          const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates = {});
 
     private:
+      /**
+       * @brief Each candidate's closed out-of-sample trades, net of the cost model.
+       * @param candidates The candidates, in pattern order.
+       * @param baseSecurity The security.
+       * @param oosBacktestingDates The out-of-sample period.
+       * @param timeFrame Bar duration.
+       * @return The trades, each naming its candidate's position in candidates.
+       */
+      std::vector<meta::CandidateTrade> collectCandidateTrades(
+          const std::vector<std::shared_ptr<PalStrategy<Num>>>& candidates,
+          std::shared_ptr<Security<Num>> baseSecurity,
+          const DateRange& oosBacktestingDates,
+          TimeFrame::Duration timeFrame) const;
+
+      /**
+       * @brief The final selection stage's optimism for level 0 (DESIGN.md 9.12): reported, not a gate.
+       * @param candidates The permutation survivors, in pattern order.
+       * @param numAccepted How many the final stage accepted (each replicate selects as many).
+       * @param levelZero Level 0's result (its bound, backtest and hurdles).
+       * @param baseSecurity The security.
+       * @param oosBacktestingDates The out-of-sample period.
+       * @param timeFrame Bar duration.
+       * @return The figure, or why there is none.
+       */
+      meta::SelectionOptimism estimateSelectionOptimism(
+          const std::vector<std::shared_ptr<PalStrategy<Num>>>& candidates,
+          std::size_t numAccepted,
+          const PyramidResults& levelZero,
+          std::shared_ptr<Security<Num>> baseSecurity,
+          const DateRange& oosBacktestingDates,
+          TimeFrame::Duration timeFrame) const;
+
       // Pyramiding configuration class
       class PyramidConfiguration {
       public:
@@ -770,6 +815,8 @@ namespace palvalidator
       /// The selection-aware bound, computed at the first level of an analysis and reused by the
       /// others (it depends on the survivors only); reset at the start of each analysis.
       mutable std::optional<SelectionAwareBound> mSelectionAwareBound;
+      /// The selection-optimism figure of the last analysis (DESIGN.md 9.12).
+      std::optional<meta::SelectionOptimism> mSelectionOptimism;
 
       /// The key of the random stream for one place in the analysis.
       palvalidator::seeding::Key metaSeedKey(std::uint64_t site) const

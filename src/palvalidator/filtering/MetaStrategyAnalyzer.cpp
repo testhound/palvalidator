@@ -432,7 +432,8 @@ namespace palvalidator
 						   const DateRange& inSampleDates,
 						   bool sameDayExits,
 						   const StrategyOptions& metaStrategyOptions,
-						   mkc_timeseries::SyntheticNullModel nullModel)
+						   mkc_timeseries::SyntheticNullModel nullModel,
+						   const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates)
     {
       // CRITICAL VALIDATION: Ensure oosBacktestingDates occur after inSampleDates
       // This is a fundamental requirement for proper out-of-sample validation
@@ -488,7 +489,7 @@ namespace palvalidator
  
       analyzeMetaStrategyUnified(survivingStrategies, baseSecurity, oosBacktestingDates,
 				 timeFrame, outputStream, validationMethod,
-				 inSampleDates, sameDayExits, metaStrategyOptions, nullModel);
+				 inSampleDates, sameDayExits, metaStrategyOptions, nullModel, selectionCandidates);
     }
 
 
@@ -518,12 +519,14 @@ namespace palvalidator
 							  const DateRange& inSampleDates,
 							  bool sameDayExits,
 							  const StrategyOptions& metaStrategyOptions,
-							  mkc_timeseries::SyntheticNullModel nullModel)
+							  mkc_timeseries::SyntheticNullModel nullModel,
+							  const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates)
     {
       mMetaStrategyPassed   = false;
       mAnnualizedLowerBound = DecimalConstants<Num>::DecimalZero;
       mRequiredReturn       = DecimalConstants<Num>::DecimalZero;
       mSelectionAwareBound.reset();   // computed once per analysis, at the first level
+      mSelectionOptimism.reset();
 
       if (survivingStrategies.empty())
 	{
@@ -566,6 +569,15 @@ namespace palvalidator
 						      sameDayExits);
 	      allResults.push_back(std::move(result));
 	    }
+
+	  // The final selection stage's optimism, reported next to level 0's bound (DESIGN.md 9.12)
+	  if (const PyramidResults* levelZero = meta::findDecisiveLevel(allResults))
+	    {
+	      mSelectionOptimism = estimateSelectionOptimism(selectionCandidates, survivingStrategies.size(),
+							     *levelZero, baseSecurity, oosBacktestingDates, timeFrame);
+	      outputStream << "\n";
+	      meta::writeSelectionOptimism(*mSelectionOptimism, outputStream, "      [Meta] ");
+	    }
  
 	  // 2) Persist reports (unchanged)
 	  const std::string performanceFileName =
@@ -589,6 +601,82 @@ namespace palvalidator
 	  outputStream << "[Meta] Error in unified meta-strategy backtesting: " << e.what() << "\n";
 	  mMetaStrategyPassed = false;
 	}
+    }
+
+    std::vector<meta::CandidateTrade> MetaStrategyAnalyzer::collectCandidateTrades(
+        const std::vector<std::shared_ptr<PalStrategy<Num>>>& candidates,
+        std::shared_ptr<Security<Num>> baseSecurity,
+        const DateRange& oosBacktestingDates,
+        TimeFrame::Duration timeFrame) const
+    {
+      std::vector<std::vector<meta::CandidateTrade>> perCandidate(candidates.size());
+      concurrency::ThreadPoolExecutor<> executor;
+      std::vector<std::future<void>> pending;
+      pending.reserve(candidates.size());
+      for (std::size_t c = 0; c < candidates.size(); ++c)
+	{
+	  pending.push_back(executor.submit([&, c]() {
+	    // Backtested alone over the out-of-sample period, as the filtering stage does
+	    auto portfolio = std::make_shared<Portfolio<Num>>(candidates[c]->getStrategyName() + " Portfolio");
+	    portfolio->addSecurity(baseSecurity);
+	    auto cloned = candidates[c]->clone2(portfolio);
+	    auto bt = mkc_timeseries::BackTesterFactory<Num>::backTestStrategy(cloned, timeFrame, oosBacktestingDates);
+	    const auto& history = bt->getClosedPositionHistory();
+	    const auto trades = history.getTradeLevelReturns(*mCostModel);
+	    std::size_t i = 0;
+	    for (auto it = history.beginTradingPositions(); it != history.endTradingPositions() && i < trades.size();
+		 ++it, ++i)
+	      {
+		double sumLog = 0.0;
+		for (const auto& r : trades[i].getDailyReturns())
+		  sumLog += std::log1p(num::to_double(r));
+		perCandidate[c].emplace_back(c, it->second->isLongPosition(),
+					     static_cast<long>(it->second->getEntryDateTime().date().day_number()),
+					     static_cast<long>(it->second->getExitDateTime().date().day_number()),
+					     sumLog);
+	      }
+	  }));
+	}
+      for (auto& f : pending)
+	f.get();
+
+      std::vector<meta::CandidateTrade> all;
+      for (auto& v : perCandidate)
+	all.insert(all.end(), v.begin(), v.end());
+      return all;
+    }
+
+    meta::SelectionOptimism MetaStrategyAnalyzer::estimateSelectionOptimism(
+        const std::vector<std::shared_ptr<PalStrategy<Num>>>& candidates,
+        std::size_t numAccepted,
+        const PyramidResults& levelZero,
+        std::shared_ptr<Security<Num>> baseSecurity,
+        const DateRange& oosBacktestingDates,
+        TimeFrame::Duration timeFrame) const
+    {
+      if (candidates.empty())
+	return meta::SelectionOptimism::skipped("no permutation survivors supplied");
+      if (numAccepted == 0 || numAccepted > candidates.size())
+	return meta::SelectionOptimism::skipped("accepted count outside the candidates");
+      if (!levelZero.getBackTester())
+	return meta::SelectionOptimism::skipped("level 0 has no backtest");
+
+      const double years = levelZero.getBackTester()->getBacktestDurationYears();
+      if (!(years > 0.0))
+	return meta::SelectionOptimism::skipped("level 0 has no back-test length");
+
+      const auto trades = collectCandidateTrades(candidates, baseSecurity, oosBacktestingDates, timeFrame);
+      const meta::SelectionOptimismEstimator<palvalidator::seeding::Engine> estimator(
+	meta::kOptimismReplicates, meta::kOptimismBlockMonths);
+      auto rng = palvalidator::seeding::makeEngine(metaSeedKey(palvalidator::seeding::MetaSite::SELECTION_OPTIMISM));
+      auto distribution = estimator.estimate(trades, candidates.size(), numAccepted,
+					     oosBacktestingDates.getFirstDateTime().date(),
+					     oosBacktestingDates.getLastDateTime().date(), years, rng);
+
+      const double hurdle = costHurdles(*levelZero.getBackTester()).getBindingHurdle().getAsDouble();
+      return meta::SelectionOptimism(std::move(distribution), candidates.size(), trades.size(), numAccepted,
+				     meta::kOptimismBlockMonths,
+				     levelZero.getAnnualizedLowerBound().getAsDouble(), hurdle);
     }
 
     /**
@@ -3174,6 +3262,11 @@ namespace palvalidator
       // Level 0 alone decides (DESIGN.md 9.10)
       performanceFile << std::endl;
       writeMetaVerdict(meta::findDecisiveLevel(allResults), performanceFile, "");
+      if (mSelectionOptimism)
+	{
+	  performanceFile << std::endl;
+	  meta::writeSelectionOptimism(*mSelectionOptimism, performanceFile, "");
+	}
 
       performanceFile.close();
       outputStream << "\n      Comprehensive pyramiding analysis written to: " << performanceFileName << std::endl;
@@ -3287,6 +3380,8 @@ namespace palvalidator
       // Level 0 alone decides the verdict, the recommendation and the sizing (DESIGN.md 9.10)
       const PyramidResults* decisive = meta::findDecisiveLevel(allResults);
       writeMetaVerdict(decisive, outputStream, "      ");
+      if (mSelectionOptimism)
+	meta::writeSelectionOptimism(*mSelectionOptimism, outputStream, "      ");
       if (decisive != nullptr && decisive->getPassed())
 	{
 	  palvalidator::filtering::PositionSizingCalculator<Num>::recommendSizing(baseSecurity,
