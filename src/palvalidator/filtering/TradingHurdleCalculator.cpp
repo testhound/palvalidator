@@ -1,28 +1,13 @@
 #include "TradingHurdleCalculator.h"
-#include "DecimalConstants.h"
-#include <algorithm>
 
 namespace palvalidator
 {
-    namespace filtering
+  namespace filtering
+  {
+    Num TradingHurdleCalculator::calculateTradingCostHurdle(const Num& annualizedTrades,
+                                                            const Num& meanRoundTripCost) const
     {
-
-        TradingHurdleCalculator::TradingHurdleCalculator(const Num& slippagePerSide)
-            : mSlippagePerSide(slippagePerSide),
-              mSlippagePerRoundTrip(slippagePerSide * mkc_timeseries::DecimalConstants<Num>::DecimalTwo)
-        {
-        }
-
-      Num
-      TradingHurdleCalculator::calculateTradingSpreadCost(const Num& annualizedTrades,
-							  const std::optional<OOSSpreadStats>& oosSpreadStats) const
-      {
-	if (!oosSpreadStats)
-	    // Use precomputed default slippage per round trip when no OOS stats are provided
-	    return annualizedTrades * mSlippagePerRoundTrip;
-
-	const Num roundTrip = oosSpreadStats->mean;
-	return annualizedTrades * roundTrip;
-      }
-    } // namespace filtering
+      return annualizedTrades * meanRoundTripCost;
+    }
+  } // namespace filtering
 } // namespace palvalidator

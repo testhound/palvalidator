@@ -107,7 +107,7 @@ TEST_CASE("RobustnessStage: passing and failing paths", "[RobustnessStage]")
 
   // 1) Passing path: moderately positive returns -> should PASS
   {
-    StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf, std::nullopt);
+    StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf);
     
     // Set the cloned strategy (this is what RobustnessStage needs)
     ctx.clonedStrategy = strategy->clone2(portfolio);
@@ -129,7 +129,7 @@ TEST_CASE("RobustnessStage: passing and failing paths", "[RobustnessStage]")
 
   // 2) Failing path: strongly negative returns -> should FAIL robustness
   {
-    StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf, std::nullopt);
+    StrategyAnalysisContext ctx(strategy, testSecurity, inSample, oosSample, tf);
     
     // Set the cloned strategy (this is what RobustnessStage needs)
     ctx.clonedStrategy = strategy->clone2(portfolio);

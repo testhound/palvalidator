@@ -3918,3 +3918,22 @@ TEST_CASE("ClosedPositionHistory returns net of a TradeCostModel",
         REQUIRE(num::to_double(gross[0]) == Catch::Approx(0.01).epsilon(1e-9));
     }
 }
+
+TEST_CASE("ClosedPositionHistory::getMeanRoundTripCost", "[ClosedPositionHistory][TradeCostModel]")
+{
+    ClosedPositionHistory<D> history;
+    REQUIRE(history.getMeanRoundTripCost(FixedPerSideCostModel<D>(D("0.001"))) == D("0"));
+
+    ptime t(date(2024, 1, 15), hours(9) + minutes(30));
+    auto target = createSameBarPosition("@C", t, D("100.0"), D("102.0"));
+    target->setExitOrderType(OrderType::SELL_AT_LIMIT);
+    auto stop = createSameBarPosition("@C", t + hours(48), D("100.0"), D("99.0"));
+    stop->setExitOrderType(OrderType::SELL_AT_STOP);
+    history.addClosedPosition(target);
+    history.addClosedPosition(stop);
+
+    // Fixed 0.1%, targets exempt: (0.001 + 0.002) / 2.
+    REQUIRE(history.getMeanRoundTripCost(FixedPerSideCostModel<D>(D("0.001"))) == D("0.0015"));
+    // Tick/ATR: entries one tick at 100 (0.0001), the target nothing, the stop 0.0005.
+    REQUIRE(history.getMeanRoundTripCost(TickAtrCostModel<D>(D("0.01"), D("0.0005"))) == D("0.00035"));
+}

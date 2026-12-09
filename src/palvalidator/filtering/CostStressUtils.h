@@ -5,7 +5,6 @@
 #include <ostream>
 
 #include "FilteringTypes.h"                 // OOSSpreadStatsT / OOSSpreadStats
-#include "TradingHurdleCalculator.h"       // Simplified (individual strategies)
 #include "MetaTradingHurdleCalculator.h"   // Legacy (metastrategies)
 #include "TimeSeries.h"                    // DecimalConstants (if not already pulled)
 
@@ -14,9 +13,8 @@
  *  - CostStressHurdlesT: container for per-side slippages used and resulting hurdles
  *  - printCostStressConcise / printCostStressVerbose: logging helpers
  *  - cappedMeanPlusKQn: helper to cap mean+k*Qn at 3*mean (and floor at 0)
- *  - makeCostStressHurdles overloads:
- *      (1) for TradingHurdleCalculator (individual strategies)
- *      (2) for meta::MetaTradingHurdleCalculator (metastrategies; legacy high hurdle)
+ *  - makeCostStressHurdles for meta::MetaTradingHurdleCalculator (metastrategies; legacy high
+ *    hurdle). Single strategies use the trade cost model's hurdle (HurdleAnalysisStage).
  */
 
 namespace palvalidator {
@@ -145,65 +143,6 @@ inline NumT cappedMeanPlusKQn(const NumT& mean, const NumT& qn, double k)
   if (v > cap) v = cap;
   if (v < NumT(0)) v = NumT(0);
   return v;
-}
-
-// ============================================================================
-// Overload #1: INDIVIDUALS (simplified TradingHurdleCalculator)
-// Uses ONLY calculateTradingSpreadCost(...). No RF/premium or buffers.
-// ============================================================================
-
-template <typename NumT>
-inline CostStressHurdlesT<NumT>
-makeCostStressHurdles(const TradingHurdleCalculator& calc,
-                      const std::optional<OOSSpreadStatsT<NumT>>& statsOpt,
-                      const NumT& annualizedTrades,
-                      std::optional<NumT> configuredPerSide = std::nullopt)
-{
-  using mkc_timeseries::DecimalConstants;
-
-  CostStressHurdlesT<NumT> R{};
-
-  // Base hurdle: simplified calculator may internally use default per-side and/or OOS mean.
-  R.baseHurdle = calc.calculateTradingSpreadCost(annualizedTrades, statsOpt);
-
-  if (!statsOpt.has_value()) {
-    // No OOS stats → stressed hurdles degenerate to base (diagnostic only)
-    R.h_1q = R.h_2q = R.h_3q = R.baseHurdle;
-
-    // We may still wish to display what "configured per-side" was (if any)
-    R.perSideBase = configuredPerSide.value_or(NumT(0));
-    R.perSide1q = R.perSide2q = R.perSide3q = R.perSideBase;
-    return R;
-  }
-
-  // With stats: define stressed per-side slippages off (mean + k*Qn)/2
-  const auto& S = *statsOpt;
-
-  const NumT perSideFromMean = S.mean / DecimalConstants<NumT>::DecimalTwo; // mean/2
-  const NumT perSideBase = configuredPerSide.has_value()
-                         ? std::max(*configuredPerSide, perSideFromMean)
-                         : perSideFromMean;
-
-  const NumT perSide1q = cappedMeanPlusKQn(S.mean, S.qn, 1.0) / DecimalConstants<NumT>::DecimalTwo;
-  const NumT perSide2q = cappedMeanPlusKQn(S.mean, S.qn, 2.0) / DecimalConstants<NumT>::DecimalTwo;
-  const NumT perSide3q = cappedMeanPlusKQn(S.mean, S.qn, 3.0) / DecimalConstants<NumT>::DecimalTwo;
-
-  // Convert per-side → round-trip and multiply by trades/year to get stressed hurdles
-  const NumT two = DecimalConstants<NumT>::DecimalTwo;
-  const auto hurdleFromPerSide = [&](const NumT& perSide) {
-    return annualizedTrades * (two * perSide);
-  };
-
-  R.perSideBase = perSideBase;
-  R.perSide1q   = perSide1q;
-  R.perSide2q   = perSide2q;
-  R.perSide3q   = perSide3q;
-
-  R.h_1q = hurdleFromPerSide(R.perSide1q);
-  R.h_2q = hurdleFromPerSide(R.perSide2q);
-  R.h_3q = hurdleFromPerSide(R.perSide3q);
-
-  return R;
 }
 
 // ============================================================================

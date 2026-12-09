@@ -97,7 +97,6 @@ namespace palvalidator
        *                            MUST occur after inSampleBacktestingDates
        * @param timeFrame Time frame for analysis
        * @param outputStream Output stream for logging (typically a TeeStream)
-       * @param oosSpreadStats Optional OOS spread statistics for cost calibration
        * @param costModel The trade cost model the returns are net of (null: fixed 0.10% per side)
        * @return Vector of strategies that passed performance filtering
        * @throws std::invalid_argument if oosBacktestingDates does not occur after inSampleBacktestingDates
@@ -109,7 +108,6 @@ namespace palvalidator
       			 const DateRange& oosBacktestingDates,
       			 TimeFrame::Duration timeFrame,
       			 std::ostream& outputStream,
-      			 std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt,
       			 std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel = nullptr
       			 );
 

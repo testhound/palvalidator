@@ -32,11 +32,7 @@ namespace palvalidator::filtering::stages
     ctx.backtester = mkc_timeseries::BackTesterFactory<Num>::backTestStrategy(ctx.clonedStrategy, ctx.timeFrame, ctx.oosDates);
 
     // The bar-level and trade-level returns, both net of the cost model's costs (DESIGN.md 9.7).
-    // Without a model, the earlier fixed 0.10% per side with profit targets exempt.
-    static const mkc_timeseries::FixedPerSideCostModel<Num> kFixedDefault(
-      mkc_timeseries::DecimalConstants<Num>::DefaultEquitySlippage, true);
-    const mkc_timeseries::TradeCostModel<Num>& costModel =
-      ctx.costModel ? *ctx.costModel : static_cast<const mkc_timeseries::TradeCostModel<Num>&>(kFixedDefault);
+    const mkc_timeseries::TradeCostModel<Num>& costModel = effectiveCostModel(ctx);
 
     ctx.highResReturns = ctx.backtester->getAllHighResNetReturns(ctx.clonedStrategy.get(), costModel);
     ctx.tradeLevelReturns = ctx.backtester->getClosedTradeLevelNetReturns(ctx.clonedStrategy.get(), costModel);

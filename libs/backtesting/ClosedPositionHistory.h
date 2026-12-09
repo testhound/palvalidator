@@ -617,6 +617,22 @@ namespace mkc_timeseries
       return tradeReturns;
     }
     
+    /**
+     * @brief The mean round-trip cost of the closed trades under a cost model.
+     * @param costModel The cost of each side.
+     * @return The mean of entryCost + exitCost over the closed positions, a fraction; zero
+     *         without positions.
+     */
+    Decimal getMeanRoundTripCost(const TradeCostModel<Decimal>& costModel) const
+    {
+      if (mPositions.empty())
+        return DecimalConstants<Decimal>::DecimalZero;
+      Decimal sum = DecimalConstants<Decimal>::DecimalZero;
+      for (const auto& [when, pos] : mPositions)
+        sum += costModel.roundTripCost(*pos);
+      return sum / Decimal(static_cast<double>(mPositions.size()));
+    }
+
     std::vector<std::pair<boost::posix_time::ptime, Decimal>>
     getHighResBarReturnsWithDates() const
     {

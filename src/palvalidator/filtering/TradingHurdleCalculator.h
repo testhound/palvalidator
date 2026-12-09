@@ -1,8 +1,6 @@
 #pragma once
 
 #include "number.h"
-#include "filtering/FilteringTypes.h"
-#include <optional>
 
 namespace palvalidator
 {
@@ -11,40 +9,27 @@ namespace palvalidator
     using Num = num::DefaultNumber;
 
     /**
-     * @brief Helper class for calculating trading-related cost hurdles.
+     * @brief The single-strategy cost hurdle (DESIGN.md 9.7): the annualized cost of a
+     *        strategy's trades under the run's trade cost model.
      *
-     * This class encapsulates the logic for calculating the total annualized
-     * trading spread cost, which serves as a hurdle for strategy validation.
+     * The hurdle is trades per year × the mean round-trip cost of the strategy's own trades
+     * (TradeCostModel::roundTripCost). The bootstrap returns are already net of one round of
+     * these costs, so a lower bound above the hurdle covers the costs twice: a cost-stress
+     * margin, used by the advisory stages only.
+     *
+     * The calculator has no parameters; the costs come from the cost model through the mean
+     * round trip.
      */
     class TradingHurdleCalculator
     {
     public:
       /**
-       * @brief Constructor with cost assumptions.
-       * @param slippagePerSide Slippage assumption per side (default: 0.001 = 0.10%).
+       * @brief The annualized trading cost hurdle.
+       * @param annualizedTrades Trades per year (λ).
+       * @param meanRoundTripCost The mean round-trip cost of the strategy's trades, a fraction.
+       * @return annualizedTrades × meanRoundTripCost.
        */
-      explicit TradingHurdleCalculator(const Num& slippagePerSide = Num("0.001"));
-
-      /**
-       * @brief Calculates the total annualized trading spread cost.
-       *
-       * This method computes the cost hurdle based on the number of trades,
-       * the base slippage, and optional out-of-sample (OOS) spread statistics,
-       * which can provide a more realistic, data-driven cost estimate.
-       *
-       * @param annualizedTrades The number of annualized trades for the strategy.
-       * @param oosSpreadStats Optional OOS statistics (mean and Qn of spreads)
-       *                       to calibrate the cost. If not provided, the base
-       *                       slippage assumption is used.
-       * @return The total annualized trading spread cost.
-       */
-      Num calculateTradingSpreadCost(
-          const Num& annualizedTrades,
-          const std::optional<OOSSpreadStats>& oosSpreadStats) const;
-
-    private:
-      Num mSlippagePerSide;      ///< Default slippage assumption per side.
-      Num mSlippagePerRoundTrip; ///< Calculated default slippage per round trip.
+      Num calculateTradingCostHurdle(const Num& annualizedTrades, const Num& meanRoundTripCost) const;
     };
   } // namespace filtering
 } // namespace palvalidator

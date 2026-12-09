@@ -138,7 +138,6 @@ filterSurvivingStrategiesByPerformance(
     TimeFrame::Duration theTimeFrame,
     std::ostream& os,
     unsigned int numResamples,
-    std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt,
     bool tradeLevelBootstrapping = false,
     std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel = nullptr)
 {
@@ -172,7 +171,7 @@ filterSurvivingStrategiesByPerformance(
         return filter.filterByPerformance(survivingStrategies, baseSecurity,
                                           inSampleBacktestingDates,
                                           oosBacktestingDates, theTimeFrame, 
-                                          os, oosSpreadStats, costModel);
+                                          os, costModel);
     }
     
     // Bootstrap robustness analysis path
@@ -192,7 +191,6 @@ filterSurvivingStrategiesByPerformance(
         os,
         confidenceLevel,
         numResamples,
-        oosSpreadStats,
         costModel
     );
     
@@ -378,6 +376,23 @@ makeTradeCostModel(std::shared_ptr<ValidatorConfiguration<Num>> config, std::ost
                   << config->getInsampleDateRange().getLastDateTime() << ")" << std::endl;
     }
     logStream << "Model: " << model->describe() << std::endl;
+
+    // The in-sample EDGE spread estimate, reported only: from daily bars it is reliable for spreads
+    // of about 0.10% or more, and noise for one-tick markets (DESIGN.md 9.7).
+    try
+    {
+        const auto inSample = FilterTimeSeries(*config->getSecurity()->getTimeSeries(), config->getInsampleDateRange());
+        const auto edge = mkc_timeseries::EdgeSpreadEstimator::estimate(mkc_timeseries::OhlcPriceVectors(inSample));
+        if (edge)
+            logStream << "EDGE spread estimate (in-sample, reported only, not a cost): " << *edge * 100.0
+                      << "% round trip" << std::endl;
+        else
+            logStream << "EDGE spread estimate (in-sample): not available" << std::endl;
+    }
+    catch (const std::exception& e)
+    {
+        logStream << "EDGE spread estimate (in-sample): not available (" << e.what() << ")" << std::endl;
+    }
     logStream << "=== End Trade Cost Model ===" << std::endl;
     return model;
 }
@@ -447,7 +462,6 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
         timeFrame,
         bootlog,
         numBootstrapSamples,
-        oosSpreadStats,
         tradeLevelBootstrapping,
         costModel
     );
