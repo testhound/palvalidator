@@ -32,6 +32,14 @@ namespace palvalidator
     using std::runtime_error::runtime_error;
   };
 
+  /// The trade cost model (DESIGN.md 9.7): tick/ATR by exit type (the default), or a fixed
+  /// percentage per side.
+  enum class CostModelKind
+  {
+    kTickAtr,
+    kFixedPerSide
+  };
+
   /// One setting: its value once known, and where the value came from: the option as typed
   /// ("--permutations"), "prompt", "prompt, default" (Enter) or a fixed source.
   template <typename T> struct Setting
@@ -67,6 +75,9 @@ namespace palvalidator
     Setting<mkc_timeseries::SyntheticNullModel> nullModel;
     Setting<double> riskFreeRatePercent;
     Setting<double> riskPremiumPercent;
+    Setting<CostModelKind> costModel;
+    /// The fixed model's cost per side, in percent; used only with CostModelKind::kFixedPerSide.
+    Setting<double> costPerSidePercent;
 
     /// Profile keys whose settings this run does not use (dropUnusedProfileSettings), in the order
     /// of the question table; listed in the summary and reports.
@@ -133,6 +144,13 @@ namespace palvalidator
   /// The risk parameters as fractions: the prompt's defaults exactly as before ("0.03", "0.05")
   /// when Enter was pressed, otherwise percent / 100. Zero for a setting not set.
   utils::RiskParameters riskParameters(const ValidationSettings& settings);
+
+  /// The cost model: the setting, or tick/ATR when it is not set.
+  CostModelKind costModelKind(const ValidationSettings& settings);
+
+  /// The fixed model's cost per side as a fraction: 0.001 (0.10%) when not set, otherwise
+  /// percent / 100.
+  num::DefaultNumber costPerSideFraction(const ValidationSettings& settings);
 
   /// The exit rules; every exit setting must be set.
   utils::StrategyRunOptions strategyRunOptions(const ValidationSettings& settings);

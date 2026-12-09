@@ -2380,3 +2380,73 @@ TEST_CASE("BackTester::getClosedTradeLevelReturns", "[BackTester]")
             bt.getClosedTradeLevelReturns(strat.get(), true, DT("0.0")));
     }
 }
+
+TEST_CASE("BackTester net returns carry the cost model's costs", "[BackTester][TradeCostModel]")
+{
+    using DT = DecimalType;
+    const std::string sym = "@NET_RETURNS";
+    const TradingVolume oneUnit(1, TradingVolume::CONTRACTS);
+
+    auto mkBar = [&](int Y, int M, int D, const std::string& o, const std::string& c) {
+        DT ov = createDecimal(o), cv = createDecimal(c);
+        DT h = std::max(ov, cv), l = std::min(ov, cv);
+        return createTimeSeriesEntry(TimeSeriesDate(Y, M, D), ov, h, l, cv, 1);
+    };
+    auto b1 = mkBar(2020, Jan, 1, "100.00", "105.00");
+    auto b2 = mkBar(2020, Jan, 2, "105.00", "110.00");
+    auto b3 = mkBar(2020, Jan, 3, "110.00", "112.00");
+    auto ts = std::make_shared<OHLCTimeSeries<DT>>(TimeFrame::DAILY, TradingVolume::CONTRACTS);
+    ts->addEntry(*b1);
+    ts->addEntry(*b2);
+    ts->addEntry(*b3);
+
+    auto portfolio = std::make_shared<Portfolio<DT>>("port");
+    portfolio->addSecurity(std::make_shared<FuturesSecurity<DT>>(sym, sym, createDecimal("50.0"),
+                                                                 createDecimal("0.25"), ts));
+    auto strat = std::make_shared<PalLongStrategy<DT>>("net-strat", createLongPattern1(), portfolio);
+    DailyBackTester<DT> bt(TimeSeriesDate(2020, Jan, 1), TimeSeriesDate(2020, Jan, 3));
+    bt.addStrategy(strat);
+
+    // One closed long (entry 100, bar closes 105, stopped out at 108), and one open long entered
+    // at 110 and marked to 112.
+    {
+        auto closed = std::make_shared<TradingPositionLong<DT>>(sym, b1->getOpenValue(), *b1, oneUnit);
+        closed->addBar(*b2);
+        closed->ClosePosition(b2->getDateTime(), createDecimal("108.00"), OrderType::SELL_AT_STOP);
+        const_cast<ClosedPositionHistory<DT>&>(strat->getStrategyBroker().getClosedPositionHistory())
+            .addClosedPosition(closed);
+
+        auto open = std::make_shared<TradingPositionLong<DT>>(sym, b3->getOpenValue(), *b3, oneUnit);
+        auto& instrPos =
+            const_cast<InstrumentPosition<DT>&>(strat->getStrategyBroker().getInstrumentPosition(sym));
+        instrPos.addPosition(open);
+    }
+
+    SECTION("a zero-cost model gives the gross returns")
+    {
+        const FixedPerSideCostModel<DT> zero(createDecimal("0"));
+        REQUIRE(bt.getAllHighResNetReturns(strat.get(), zero) == bt.getAllHighResReturns(strat.get()));
+        const auto dated = bt.getAllHighResNetReturnsWithDates(strat.get(), zero);
+        const auto grossDated = bt.getAllHighResReturnsWithDates(strat.get());
+        REQUIRE(dated == grossDated);
+    }
+
+    SECTION("closed positions pay both sides, open positions their entry")
+    {
+        const FixedPerSideCostModel<DT> onePercent(createDecimal("0.01"));
+        const auto r = bt.getAllHighResNetReturns(strat.get(), onePercent);
+        REQUIRE(r.size() == 3);
+        REQUIRE(num::to_double(r[0]) == Catch::Approx((105.0 - 101.0) / 101.0).margin(1e-7));
+        REQUIRE(num::to_double(r[1]) == Catch::Approx((108.0 * 0.99 - 105.0) / 105.0).margin(1e-7));
+        REQUIRE(num::to_double(r[2]) == Catch::Approx((112.0 - 111.1) / 111.1).margin(1e-7));
+
+        const auto dated = bt.getAllHighResNetReturnsWithDates(strat.get(), onePercent);
+        REQUIRE(dated.size() == 3);
+        for (std::size_t i = 0; i < 3; ++i)
+            REQUIRE(dated[i].second == r[i]);
+
+        const auto trades = bt.getClosedTradeLevelNetReturns(strat.get(), onePercent);
+        REQUIRE(trades.size() == 1);
+        REQUIRE(trades[0].getDailyReturns() == std::vector<DT>(r.begin(), r.begin() + 2));
+    }
+}

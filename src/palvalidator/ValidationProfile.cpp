@@ -53,7 +53,7 @@ namespace palvalidator
           key == "maxHoldingBarsShort")
         return Kind::WholeNumber;
       if (key == "pValueThreshold" || key == "falseDiscoveryRate" || key == "riskFreeRatePercent" ||
-          key == "riskPremiumPercent")
+          key == "riskPremiumPercent" || key == "costPerSidePercent")
         return Kind::Number;
       if (key == "sameDayExits" || key == "partitionByFamily")
         return Kind::Boolean;

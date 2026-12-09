@@ -1976,6 +1976,8 @@ are Full and Permutation Testing Only; "bootstrap modes" are Full and Bootstrap 
 | 14 | Synthetic null model (N1) | never asked; option only (Section 8.17) | `nullModel` | `--null-model` (exists) | `N1`, `N0`, `N2` or the full names, case ignored; Unadjusted only |
 | 15 | Risk-free rate in % (3) | bootstrap modes (decision 6) | `riskFreeRatePercent` | `--risk-free-rate` | a number, in percent as at the prompt, −100 < r < 100 |
 | 16 | Risk premium in % (5) | bootstrap modes (decision 6) | `riskPremiumPercent` | `--risk-premium` | a number, in percent, −100 < r < 100 |
+| 17 | Trade cost model (tick/ATR) | never asked; option only (Section 9.7) | `costModel` | `--cost-model` | `tick-atr`, `fixed`; bootstrap modes |
+| 18 | Cost per side in % (0.10) | never asked; option only, with `costModel` `fixed` (Section 9.7) | `costPerSidePercent` | `--cost-per-side` | a number, in percent, 0 ≤ c < 100 |
 
 Also convenient: `--max-hold N` sets both holding periods, as palsearch's `--max-hold` does (no
 profile key; giving it with `--max-hold-long` or `--max-hold-short` is an error).

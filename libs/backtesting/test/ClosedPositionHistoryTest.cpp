@@ -3836,3 +3836,85 @@ TEST_CASE("ClosedPositionHistory::getTradeLevelReturns - exemptLimitExits has no
                 Catch::Approx(num::to_double(returnsWithExemption[i])).margin(1e-8));
     }
 }
+
+// ---------------------------------------------------------------------------
+// The returns net of a TradeCostModel
+// ---------------------------------------------------------------------------
+
+TEST_CASE("ClosedPositionHistory returns net of a TradeCostModel",
+          "[ClosedPositionHistory][TradeCostModel]")
+{
+    ClosedPositionHistory<D> history;
+    ptime t(date(2024, 1, 15), hours(9) + minutes(30));
+
+    // A two-bar long stopped out, a two-bar short closed at its target, a same-bar long time exit.
+    auto longStop = createMockLongPosition("@C", t, D("100.0"), D("98.0"), {D("101.0"), D("99.0")});
+    longStop->setExitOrderType(OrderType::SELL_AT_STOP);
+    auto shortTarget = createMockShortPosition("@C", t + hours(72), D("100.0"), D("96.0"), {D("99.0"), D("97.0")});
+    shortTarget->setExitOrderType(OrderType::COVER_AT_LIMIT);
+    auto sameBar = createSameBarPosition("@C", t + hours(144), D("100.0"), D("102.0"));
+    sameBar->setExitOrderType(OrderType::MARKET_ON_OPEN_SELL);
+    history.addClosedPosition(longStop);
+    history.addClosedPosition(shortTarget);
+    history.addClosedPosition(sameBar);
+
+    SECTION("the fixed model gives what the cost flags give")
+    {
+        for (const bool exempt : {false, true})
+        {
+            const auto byFlags = history.getTradeLevelReturns(true, D("0.001"), exempt);
+            const auto byModel = history.getTradeLevelReturns(FixedPerSideCostModel<D>(D("0.001"), exempt));
+            REQUIRE(byFlags.size() == byModel.size());
+            for (std::size_t i = 0; i < byFlags.size(); ++i)
+                REQUIRE(byFlags[i].getDailyReturns() == byModel[i].getDailyReturns());
+        }
+        const auto gross = history.getTradeLevelReturns();
+        const auto zero = history.getTradeLevelReturns(FixedPerSideCostModel<D>(D("0")));
+        for (std::size_t i = 0; i < gross.size(); ++i)
+            REQUIRE(gross[i].getDailyReturns() == zero[i].getDailyReturns());
+    }
+
+    SECTION("the tick/ATR model charges by exit type")
+    {
+        const TickAtrCostModel<D> model(D("0.01"), D("0.002"));
+        const auto trades = history.getTradeLevelReturns(model);
+        REQUIRE(trades.size() == 3);
+
+        // Long stop: entry 100 + 1 tick, exit 98 less the 0.2% allowance.
+        const double longEntry = 100.0 * (1 + 0.01 / 100);
+        REQUIRE(num::to_double(trades[0].getDailyReturns()[0]) == Catch::Approx((101.0 - longEntry) / longEntry).epsilon(1e-6));
+        REQUIRE(num::to_double(trades[0].getDailyReturns()[1]) == Catch::Approx((98.0 * 0.998 - 101.0) / 101.0).epsilon(1e-6));
+
+        // Short target: entry 100 less 1 tick, exit 96 with no cost.
+        const double shortEntry = 100.0 * (1 - 0.01 / 100);
+        REQUIRE(num::to_double(trades[1].getDailyReturns()[0]) == Catch::Approx(-(99.0 - shortEntry) / shortEntry).epsilon(1e-6));
+        REQUIRE(num::to_double(trades[1].getDailyReturns()[1]) == Catch::Approx(-(96.0 - 99.0) / 99.0).epsilon(1e-6));
+
+        // Same-bar time exit: one tick on each side.
+        const double exitNet = 102.0 * (1 - 0.01 / 102);
+        REQUIRE(num::to_double(trades[2].getDailyReturns()[0]) == Catch::Approx((exitNet - longEntry) / longEntry).epsilon(1e-6));
+    }
+
+    SECTION("the bar-level returns carry the same costs as the trade-level returns")
+    {
+        const TickAtrCostModel<D> model(D("0.01"), D("0.002"));
+        const auto trades = history.getTradeLevelReturns(model);
+        std::vector<D> flat;
+        for (const auto& trade : trades)
+            for (const auto& r : trade.getDailyReturns())
+                flat.push_back(r);
+        REQUIRE(history.getHighResBarReturns(model) == flat);
+
+        const auto dated = history.getHighResBarReturnsWithDates(model);
+        REQUIRE(dated.size() == flat.size());
+        for (std::size_t i = 0; i < flat.size(); ++i)
+            REQUIRE(dated[i].second == flat[i]);
+    }
+
+    SECTION("the gross bar-level returns are unchanged")
+    {
+        const auto gross = history.getHighResBarReturns();
+        REQUIRE(gross == history.getHighResBarReturns(FixedPerSideCostModel<D>(D("0"))));
+        REQUIRE(num::to_double(gross[0]) == Catch::Approx(0.01).epsilon(1e-9));
+    }
+}

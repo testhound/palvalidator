@@ -63,7 +63,8 @@ namespace palvalidator
     	   const DateRange& oosBacktestingDates,
     	   TimeFrame::Duration timeFrame,
     	   std::ostream& outputStream,
-    	   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats)
+    	   std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+    	   std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel)
     {
       // CRITICAL VALIDATION: Ensure we're using OOS dates for bootstrap analysis
       // This prevents accidental use of in-sample dates in the validation pipeline
@@ -120,7 +121,8 @@ namespace palvalidator
        inSampleBacktestingDates,
        oosBacktestingDates,
        timeFrame,
-       oosSpreadStats
+       oosSpreadStats,
+       costModel
        );
 
        // Execute pipeline (handles all gates with fail-fast)

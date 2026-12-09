@@ -87,6 +87,15 @@ namespace palvalidator
          << "%" << sourceSuffix(s.riskFreeRatePercent) << "\n";
       os << "Risk Premium: " << (risk.riskPremium * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred) << "%"
          << sourceSuffix(s.riskPremiumPercent) << "\n";
+      const std::string costSource = s.costModel.isSet() ? sourceSuffix(s.costModel) : " (default)";
+      if (costModelKind(s) == CostModelKind::kTickAtr)
+        os << "Cost Model: tick/ATR by exit type (one tick on entries and time exits, none on profit targets, "
+              "stops 5% of the in-sample average true range)"
+           << costSource << "\n";
+      else
+        os << "Cost Model: fixed per side, profit targets exempt" << costSource << "\n"
+           << "Cost Per Side: " << (costPerSideFraction(s) * mkc_timeseries::DecimalConstants<Num>::DecimalOneHundred)
+           << "%" << (s.costPerSidePercent.isSet() ? sourceSuffix(s.costPerSidePercent) : " (default)") << "\n";
     }
 
     if (!s.notUsedProfileKeys.empty()) {

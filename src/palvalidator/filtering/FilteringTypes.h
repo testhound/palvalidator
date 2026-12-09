@@ -6,6 +6,7 @@
 #include "DateRange.h"
 #include "TimeFrame.h"
 #include "TradeResampling.h"
+#include "TradeCostModel.h"
 #include <memory>
 #include <vector>
 #include <optional>
@@ -266,6 +267,9 @@ namespace palvalidator
       mkc_timeseries::DateRange oosDates;
       mkc_timeseries::TimeFrame::Duration timeFrame;
       std::optional<OOSSpreadStats> oosSpreadStats;
+      /// The trade cost model the returns are net of; null means the fixed 0.10% per side, profit
+      /// targets exempt (BacktestingStage).
+      std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel;
 
       // Populated during analysis
       std::shared_ptr<Portfolio<Num>> portfolio;
@@ -289,13 +293,15 @@ namespace palvalidator
         const mkc_timeseries::DateRange& inSample,
         const mkc_timeseries::DateRange& oos,
         mkc_timeseries::TimeFrame::Duration tf,
-        std::optional<OOSSpreadStats> spread = std::nullopt)
+        std::optional<OOSSpreadStats> spread = std::nullopt,
+        std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> cost = nullptr)
         : strategy(std::move(strat))
         , baseSecurity(std::move(sec))
         , inSampleDates(inSample)
         , oosDates(oos)
         , timeFrame(tf)
         , oosSpreadStats(spread)
+        , costModel(std::move(cost))
       {}
 
       bool hasAnnualizationFactor() const

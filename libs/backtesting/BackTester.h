@@ -400,6 +400,83 @@ namespace mkc_timeseries
 	.getTradeLevelReturns(applyCosts, costPerSide, exemptLimitExits);
     }
 
+    /**
+     * @brief The closed trades' returns net of a cost model's costs (getClosedTradeLevelReturns).
+     * @param strat Strategy pointer to extract closed trades from.
+     * @param costModel The cost of each side.
+     * @return Vector of Trade objects, closed positions only.
+     * @throws std::domain_error if a net entry price or a bar close is zero.
+     */
+    std::vector<Trade<Decimal>>
+    getClosedTradeLevelNetReturns(StrategyPtr strat, const TradeCostModel<Decimal>& costModel) const
+    {
+      return strat->getStrategyBroker().getClosedPositionHistory().getTradeLevelReturns(costModel);
+    }
+
+    /**
+     * @brief The per-bar returns of getAllHighResReturns(), net of a cost model's costs: closed
+     *        positions pay their entry and exit costs, open positions their entry cost.
+     * @param strat Strategy pointer.
+     * @param costModel The cost of each side.
+     * @return The per-bar returns of closed, then open, positions.
+     */
+    std::vector<Decimal> getAllHighResNetReturns(StrategyPtr strat, const TradeCostModel<Decimal>& costModel) const
+    {
+      std::vector<Decimal> all =
+        strat->getStrategyBroker().getClosedPositionHistory().getHighResBarReturns(costModel);
+      forEachOpenPositionBarReturn(strat, costModel,
+                                   [&](const boost::posix_time::ptime&, const Decimal& r) { all.push_back(r); });
+      return all;
+    }
+
+    /**
+     * @brief The timestamped per-bar returns of getAllHighResReturnsWithDates(), net of a cost
+     *        model's costs: closed positions pay their entry and exit costs, open positions their
+     *        entry cost.
+     * @param strat Strategy pointer.
+     * @param costModel The cost of each side.
+     * @return (timestamp, return) pairs of closed, then open, positions.
+     */
+    std::vector<std::pair<boost::posix_time::ptime, Decimal>>
+    getAllHighResNetReturnsWithDates(StrategyPtr strat, const TradeCostModel<Decimal>& costModel) const
+    {
+      auto all = strat->getStrategyBroker().getClosedPositionHistory().getHighResBarReturnsWithDates(costModel);
+      forEachOpenPositionBarReturn(strat, costModel, [&](const boost::posix_time::ptime& when, const Decimal& r) {
+        all.emplace_back(when, r);
+      });
+      return all;
+    }
+
+  private:
+    // Calls f(bar time, return) for every bar of every open position, marked to the bar closes
+    // from the entry price net of the model's entry cost.
+    template <class F>
+    void forEachOpenPositionBarReturn(StrategyPtr strat, const TradeCostModel<Decimal>& costModel, F f) const
+    {
+      for (auto it = strat->getPortfolio()->beginPortfolio(); it != strat->getPortfolio()->endPortfolio(); ++it)
+        {
+          const auto& instr = strat->getInstrumentPosition(it->second->getSymbol());
+          for (uint32_t u = 1; u <= instr.getNumPositionUnits(); ++u)
+            {
+              auto posPtr = *instr.getInstrumentPosition(u);
+              Decimal prevReferencePrice = costModel.effectiveEntryPrice(*posPtr);
+              for (auto curr = posPtr->beginPositionBarHistory(); curr != posPtr->endPositionBarHistory(); ++curr)
+                {
+                  const Decimal closeNow = curr->second.getCloseValue();
+                  Decimal r = DecimalConstants<Decimal>::DecimalZero;
+                  if (prevReferencePrice != DecimalConstants<Decimal>::DecimalZero)
+                    r = (closeNow - prevReferencePrice) / prevReferencePrice;
+                  if (posPtr->isShortPosition())
+                    r *= -1;
+                  f(curr->first, r);
+                  prevReferencePrice = closeNow;
+                }
+            }
+        }
+    }
+
+  public:
+
     std::vector<ExpandedBarMetrics<Decimal>> getExpandedHighResReturns(StrategyPtr strat) const
     {
       std::vector<ExpandedBarMetrics<Decimal>> allMetrics;

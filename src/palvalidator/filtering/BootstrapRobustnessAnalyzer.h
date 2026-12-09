@@ -223,6 +223,7 @@ namespace palvalidator::analysis
      * @param confidenceLevel Confidence level for bootstrap (e.g., 0.95)
      * @param numResamples Number of bootstrap resamples (e.g., 1000)
      * @param oosSpreadStats Optional spread statistics
+     * @param costModel The trade cost model the returns are net of (null: fixed 0.10% per side)
      * 
      * @return Robustness analysis results with accepted strategies
      */
@@ -235,7 +236,8 @@ namespace palvalidator::analysis
 				     std::ostream& outputStream,
 				     const Num& confidenceLevel,
 				     unsigned int numResamples,
-				     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt
+				     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt,
+				     std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel = nullptr
 				     );
     
   private:
@@ -265,7 +267,8 @@ namespace palvalidator::analysis
 										std::ostream& outputStream,
 										const Num& confidenceLevel,
 										unsigned int numResamples,
-										std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats
+										std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats,
+										std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel
 										);
     
     /**

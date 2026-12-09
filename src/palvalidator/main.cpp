@@ -89,6 +89,9 @@ using Num = num::DefaultNumber;
 
 // Global risk parameters (set once from user input)
 static RiskParameters g_riskParameters;
+// The trade cost model's settings (set once from the settings; DESIGN.md 9.7)
+static palvalidator::CostModelKind g_costModelKind = palvalidator::CostModelKind::kTickAtr;
+static Num g_costPerSide = Num("0.001");
 // Global flag to control whether BCa bootstrap statistics are collected
 static bool g_enableBcaStats = false;
 
@@ -136,7 +139,8 @@ filterSurvivingStrategiesByPerformance(
     std::ostream& os,
     unsigned int numResamples,
     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats = std::nullopt,
-    bool tradeLevelBootstrapping = false)
+    bool tradeLevelBootstrapping = false,
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> costModel = nullptr)
 {
     const Num confidenceLevel = Num("0.95");
 
@@ -168,7 +172,7 @@ filterSurvivingStrategiesByPerformance(
         return filter.filterByPerformance(survivingStrategies, baseSecurity,
                                           inSampleBacktestingDates,
                                           oosBacktestingDates, theTimeFrame, 
-                                          os, oosSpreadStats);
+                                          os, oosSpreadStats, costModel);
     }
     
     // Bootstrap robustness analysis path
@@ -188,7 +192,8 @@ filterSurvivingStrategiesByPerformance(
         os,
         confidenceLevel,
         numResamples,
-        oosSpreadStats
+        oosSpreadStats,
+        costModel
     );
     
     return results.getAcceptedStrategies();
@@ -350,6 +355,33 @@ std::tuple<Num, Num> computeBidAskSpreadAnalysis(std::shared_ptr<ValidatorConfig
     }
 }
 
+// The run's trade cost model (DESIGN.md 9.7), from the settings and the in-sample bars, written
+// to the bootstrap log.
+std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>>
+makeTradeCostModel(std::shared_ptr<ValidatorConfiguration<Num>> config, std::ostream& logStream)
+{
+    logStream << "\n=== Trade Cost Model ===" << std::endl;
+    std::shared_ptr<const mkc_timeseries::TradeCostModel<Num>> model;
+    if (g_costModelKind == palvalidator::CostModelKind::kFixedPerSide)
+        model = std::make_shared<mkc_timeseries::FixedPerSideCostModel<Num>>(g_costPerSide, true);
+    else
+    {
+        const auto& security = config->getSecurity();
+        const double atr = mkc_timeseries::TickAtrCostModel<Num>::averageTrueRangeFraction(
+            *security->getTimeSeries(), config->getInsampleDateRange());
+        model = std::make_shared<mkc_timeseries::TickAtrCostModel<Num>>(
+            mkc_timeseries::TickAtrCostModel<Num>::fromInSample(*security->getTimeSeries(),
+                                                                config->getInsampleDateRange(),
+                                                                security->getTick()));
+        logStream << "In-sample average true range: " << atr * 100.0 << "% of the previous close ("
+                  << config->getInsampleDateRange().getFirstDateTime() << " to "
+                  << config->getInsampleDateRange().getLastDateTime() << ")" << std::endl;
+    }
+    logStream << "Model: " << model->describe() << std::endl;
+    logStream << "=== End Trade Cost Model ===" << std::endl;
+    return model;
+}
+
 // Helper function for bootstrap analysis
 void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
                           std::shared_ptr<ValidatorConfiguration<Num>> config,
@@ -401,6 +433,9 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
     // Bundle as optional stats to pass down the pipeline
     std::optional<palvalidator::filtering::OOSSpreadStats> oosSpreadStats;
     oosSpreadStats.emplace(palvalidator::filtering::OOSSpreadStats{ spreadMedian, spreadQn });
+
+    // The trade cost model every bootstrap return is net of
+    const auto costModel = makeTradeCostModel(config, bootlog);
  
     // Apply performance-based filtering to Monte Carlo surviving strategies
     auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
@@ -413,7 +448,8 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
         bootlog,
         numBootstrapSamples,
         oosSpreadStats,
-        tradeLevelBootstrapping
+        tradeLevelBootstrapping,
+        costModel
     );
  
     // Identify strategies that were filtered out due to performance criteria
@@ -773,6 +809,11 @@ void usage()
     printf("                N0 and N2 are for robustness checks. Only with the Unadjusted method.\n");
     printf("  --risk-free-rate PCT      : Full and bootstrap-only: risk-free rate in %% (default 3)\n");
     printf("  --risk-premium PCT        : Full and bootstrap-only: risk premium in %% (default 5)\n");
+    printf("  --cost-model tick-atr|fixed : Full and bootstrap-only: the trade cost model the bootstrap\n");
+    printf("                returns are net of. tick-atr (the default): one tick on entries and time exits,\n");
+    printf("                none on profit targets, stops 5%% of the in-sample average true range. fixed:\n");
+    printf("                --cost-per-side on every side, profit targets exempt\n");
+    printf("  --cost-per-side PCT       : With --cost-model fixed: the cost per side in %% (default 0.10)\n");
     printf("  Settings not given are asked interactively.\n");
 }
 
@@ -1108,6 +1149,8 @@ int main(int argc, char **argv)
     // (DESIGN.md 9.6, decision 6).
     palvalidator::askRiskSettings(std::cin, std::cout, settings);
     g_riskParameters = palvalidator::riskParameters(settings);
+    g_costModelKind = palvalidator::costModelKind(settings);
+    g_costPerSide = palvalidator::costPerSideFraction(settings);
 
     // -- Summary --
     // The profile, then each validation setting with its source in parentheses: its option,
