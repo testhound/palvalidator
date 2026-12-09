@@ -97,7 +97,9 @@ static void flattenComparisons(PatternExpression* expr,
 }
 
 TEST_CASE("PalParseDriver builds correct AST for each comparison in QQQ_IR.txt", "[PalParseDriver][AST]") {
-    const string path = "dataset/QQQ_IR.txt";
+    // From the repo root (ctest's working directory) the file is under dataset/; from the
+    // test's build directory it is the copy CMake puts there.
+    const string path = filesystem::exists("dataset/QQQ_IR.txt") ? "dataset/QQQ_IR.txt" : "QQQ_IR.txt";
     REQUIRE(filesystem::exists(path));
 
     ifstream in(path);
