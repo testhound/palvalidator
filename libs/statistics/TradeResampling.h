@@ -193,6 +193,20 @@ namespace mkc_timeseries
   private:
     StatFn m_flatStatFunc;
   };
+
+  /**
+   * @brief The number of per-bar return observations in a set of trades.
+   * @param trades The trades; each contributes one observation per bar it holds.
+   * @return The sum of the trades' durations.
+   */
+  template <class Decimal>
+  std::size_t countTradeObservations(const std::vector<Trade<Decimal>>& trades)
+  {
+    std::size_t n = 0;
+    for (const auto& t : trades)
+      n += t.getDuration();
+    return n;
+  }
 } // namespace mkc_timeseries
 
 #endif

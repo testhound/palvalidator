@@ -953,6 +953,14 @@ TEST_CASE("BackTester::getEstimatedAnnualizedTrades", "[BackTester]") {
         REQUIRE(bt.getEstimatedAnnualizedTrades() == Catch::Approx(expected_annual_trades));
     }
 
+    SECTION("getBacktestDurationYears is the duration getEstimatedAnnualizedTrades divides by") {
+        MockAnnualizationBackTester bt(date(2020, Jan, 1), date(2022, Jan, 1));
+        bt.m_num_trades = 100;
+        const double years = (bt.getEndDate() - bt.getStartDate()).days() / 365.25;
+        REQUIRE(bt.getBacktestDurationYears() == Catch::Approx(years));
+        REQUIRE(bt.getEstimatedAnnualizedTrades() * bt.getBacktestDurationYears() == Catch::Approx(100.0));
+    }
+
     SECTION("Six-month period with 25 trades") {
         // Use non-weekend dates
         date start = date(2021, Jan, 1); // Friday

@@ -2442,3 +2442,71 @@ not carry more information about profitability: the PF > 1 event is the same. It
 from the cap. With about ten trades, many resamples have no losing trade and sit at PF = 1/0.01 =
 100. That concentrates the bootstrap distribution, and BCa fails more often: on SPY the tournament
 could not produce an interval for 14 strategies, against 3 with bar PF.
+
+### 9.9 Meta-strategy annualization: observations per year (done)
+
+**Principle.** A meta-strategy gate bootstraps a per-observation statistic (the geometric mean
+return per observation) and compounds its bounds to a year. The exponent is the number of
+observations the gate's series has per year: observations in the series ÷ back-test years
+(`computeObservationAnnualizationFactor`, years from `BackTester::getBacktestDurationYears`). Counting
+observations stays correct with overlapping and pyramided positions, where trades per year × a
+holding period does not.
+
+| Gate | Series bootstrapped | One observation is |
+|---|---|---|
+| Regular BCa (gate 2) | closed trades' per-bar net returns | a position-bar |
+| Multi-split (gate 4) | the same, in slices | a position-bar |
+| Regime mix (gate 5) | closed position-bars with dates | a position-bar |
+| Selection-aware (gate 3) | date-aligned average of the surviving components | a bar on which a component is in the market |
+| Block-length sensitivity (diagnostic) | all position-bars of the level, open positions included | a position-bar |
+
+A position-bar is one bar of one open position: a bar held by three pyramided positions is three
+observations. The selection-aware series is built from the survivors, not the pyramided strategy,
+so its factor is the same at every pyramid level. The hurdles do not use the factor (base = RF +
+premium; stress = base + trades per year × mean round trip). The factor is clamped to at least 1.
+
+Before: every gate used max(1, trades per year × median holding bars). For position-bars the new
+factor equals trades per year × mean holding bars to within 1% (trades per year also counts open
+positions); the change is mostly median → mean, and it changes the selection-aware factor, which
+was never a property of its series.
+
+**Pyramiding.** Compounding position-bars treats each pyramided position as a full-capital
+observation: level 3 assumes up to four times the exposure. The run log and the performance
+report state this for levels 1–3. The owner uses neither margin nor pyramiding, so **level 0 is
+the decisive level**.
+
+**Measurements** (tick/ATR costs; base hurdle 8% throughout). Factor = position-bars per year /
+selection-aware bars per year. LB = annualized geometric lower bound (%); regime mix = share of
+mixes passing. A level passes only if all four gates pass.
+
+Before (median hold):
+
+| Run | Level | Factor | Stress | Regular LB | Multi-split LB | Selection-aware LB | Regime mix | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| SPY 2017–2026 | 0 | 144 / 144 | 8.70 | 35.9 | 34.7 | 32.6 | 100% | pass |
+| SPY 2017–2026 | 3 | 245 / 245 | 9.16 | 58.4 | 52.5 | 61.6 | 100% | pass |
+| SPY 2021–2025 | 0 | 49 / 49 | 8.30 | 9.4 | **7.9** | 10.5 | 50% | **fail** |
+| SPY 2021–2025 | 1–3 | 57 / 57 | 8.33 | 11.1 | **7.8** | 12.3 | 100% | **fail** |
+| IEF | 0 | 54 / 54 | 8.44 | 3.4 | 1.8 | 4.2 | 0% | fail |
+| IEF | 2–3 | 66 / 66 | 8.53 | 4.5 | 1.9 | 5.1 | 0% | fail |
+| IEF, same-day exits | 0 | 35 / 35 | 8.25 | 3.2 | 2.2 | 3.1 | 0% | fail |
+| IEF, same-day exits | 1–3 | 38 / 38 | 8.27 | 3.4 | 2.6 | 3.4 | 0% | fail |
+
+After (observations per year):
+
+| Run | Level | Factor | Stress | Regular LB | Multi-split LB | Selection-aware LB | Regime mix | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| SPY 2017–2026 | 0 | 172 / 202 | 8.70 | 44.2 | 42.7 | 48.4 | 100% | pass |
+| SPY 2017–2026 | 3 | 325 / 202 | 9.16 | 84.1 | 75.4 | 48.4 | 100% | pass |
+| SPY 2021–2025 | 0 | 85 / 91 | 8.30 | 16.8 | 14.1 | 20.3 | 100% | **pass** |
+| SPY 2021–2025 | 1–3 | 101 / 91 | 8.33 | 20.5 | 14.3 | 20.3 | 100% | **pass** |
+| IEF | 0 | 90 / 100 | 8.44 | 5.7 | 3.0 | 7.8 | 0% | fail |
+| IEF | 2–3 | 111 / 100 | 8.53 | 7.7 | 3.2 | 7.7 | 33% | fail |
+| IEF, same-day exits | 0 | 54 / 57 | 8.25 | 4.9 | 3.5 | 5.1 | 0% | fail |
+| IEF, same-day exits | 1–3 | 59 / 57 | 8.27 | 5.4 | 4.1 | 5.1 | 0% | fail |
+
+SPY 2021–2025 is the reference run `SPY_Search_Dec_06_2026_2322` (in-sample to 2020-12-31,
+out-of-sample to 2025-12-05, 176 permutation survivors, 15 accepted). Its multi-split bound was
+below the stress hurdle with the median-hold factor and is above it with the observation count;
+it is the only verdict that changes. Single-strategy accept counts are unchanged
+(SPY 111, SPY 2021–2025 15, IEF 11, IEF same-day 7).

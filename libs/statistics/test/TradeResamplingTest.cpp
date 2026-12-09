@@ -916,3 +916,13 @@ TEST_CASE("Trade::mixed construction patterns produce equivalent trades", "[Trad
     REQUIRE(trade2 == trade3);
     REQUIRE(trade1 == trade3);
 }
+
+TEST_CASE("countTradeObservations sums the trades' bars", "[TradeResampling]")
+{
+    std::vector<Trade<D>> trades;
+    REQUIRE(countTradeObservations(trades) == 0);
+    trades.emplace_back(std::vector<D>{D("0.01"), D("-0.02"), D("0.005")});
+    trades.emplace_back(std::vector<D>{D("0.03")});
+    trades.emplace_back(std::vector<D>{});
+    REQUIRE(countTradeObservations(trades) == 4);
+}
