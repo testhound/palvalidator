@@ -157,7 +157,10 @@ void BidAskAnalyzer::writeAnalysisToStream(std::ostream& outputStream,
   
   if (verbose)
   {
-    outputStream << "\n(Note: Current slippage estimate assumption: 0.10%)" << std::endl;
+    outputStream << "\n(Note: palvalidator does not use these estimates for its costs. Its default cost model"
+                 << " charges one tick on entries and time exits, nothing on profit targets, and 5% of the"
+                 << " in-sample average true range on stops. From daily bars these estimators are reliable"
+                 << " only for spreads of about 0.10% or more.)" << std::endl;
     outputStream << "=== End Bid/Ask Spread Analysis ===" << std::endl;
   }
 }
