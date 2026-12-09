@@ -18,7 +18,7 @@ Holding Period: 1
 [Warning] In-sample period has 540 bars, fewer than the minimum 1000 (--min-is-bars)
 
 [Diagnostic] Edge Estimator Zero Spreads:
-  Total spreads calculated: 270
+  Total spreads calculated: 242
   Zero spreads: 0 (0.00%)
 In-sample% = 60.00%
 Out-of-sample% = 30.00%
@@ -55,9 +55,9 @@ Corwin-Schultz Estimator:
   Robust Qn: 0.0002%
 
 Edge Estimator (30-day):
-  Mean:      0.3429%
-  Median:    0.3632%
-  Robust Qn: 0.1890%
+  Mean:      0.4297%
+  Median:    0.4177%
+  Robust Qn: 0.1894%
 
 ================================
 
