@@ -2701,3 +2701,39 @@ out-of-sample to 2025-12-05, 176 permutation survivors, 15 accepted). Its multi-
 below the stress hurdle with the median-hold factor and is above it with the observation count;
 it is the only verdict that changes. Single-strategy accept counts are unchanged
 (SPY 111, SPY 2021–2025 15, IEF 11, IEF same-day 7).
+
+### 9.10 Meta-strategy verdict: level 0 decides; a skipped gate is not a pass (done)
+
+**Level 0 decides.** The meta-strategy's verdict, its recommendation and its position sizing
+come from pyramid level 0 alone. Levels 1–3 are analyzed and reported for information, labeled
+"information only" in the run log and the performance report; nothing ranks the levels.
+`didMetaStrategyPass()` is level 0's verdict. (Before, three rules picked a "best" passing level
+and could disagree: MAR then margin then lower bound for the stored result, the highest lower
+bound for the report file, and a `max_element` whose comparator was not a strict weak ordering
+for the summary and the sizing.)
+
+**Verdicts.** Each gate is PASS, FAIL or SKIP (it could not run, with the reason). A level is
+
+| Gates | Verdict |
+|---|---|
+| all PASS | PASS |
+| any FAIL | FAIL (a failure outweighs a skip; the reason names both) |
+| no FAIL, any SKIP | INSUFFICIENT DATA — not a pass, with the reason |
+
+A level with fewer than 2 returns or fewer than 2 closed trades is INSUFFICIENT DATA without
+running its gates (the trade-level bootstrap needs two trades; before, it threw and the whole
+meta analysis was abandoned). Skips: the selection-aware gate without component series; the
+multi-split gate on a series too short to slice; the regime-mix gate with too little data, a
+zero close, or fewer than two volatility regimes.
+
+**Hurdles.** Every gate requires its bound to clear both the base and the stress hurdle (§9.7).
+The regime-mix gate now compares each mix, and its median over the hurdle, with the larger of the
+two; the block-length sensitivity check uses both.
+
+**Selection-aware bound once.** Its series is built from the survivors and does not depend on the
+pyramid level, so it is computed at level 0 and reused; each level compares it with its own
+hurdles.
+
+**Effect** (SPY 2017–2026, SPY 2021–2025, IEF, IEF same-day exits): level-0 verdicts unchanged
+(pass, pass, fail, fail), no gate skipped. Every level-0 bound is unchanged; the regime-mix median
+over the hurdle falls by the stress − base gap (70, 30, 44, 25 bp).
