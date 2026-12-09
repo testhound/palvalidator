@@ -47,6 +47,9 @@ namespace
   constexpr const char* kInformationOnlyNote =
     "Information only: level 0 alone decides the meta-strategy's verdict, recommendation and sizing.";
 
+  /// A pyramid level needs at least this many closed trades for its gates to run.
+  constexpr uint32_t kMinClosedTradesPerLevel = 2;
+
   /// The gates' names in the logs and verdict reasons.
   constexpr const char* kRegularGate    = "Regular";
   constexpr const char* kMultiSplitGate = "Multi-split";
@@ -1689,15 +1692,23 @@ namespace palvalidator
       auto btResult = runPyramidBacktest(config, survivingStrategies, baseSecurity,
                                         oosBacktestingDates, timeFrame, outputStream, sameDayExits);
       
-      if (btResult.getMetaReturns().size() < 2U)
+      // The trade-level bootstrap needs at least two closed trades (it throws otherwise), and the
+      // regime-mix, losing-streak and drawdown analyses read closed trades too. A level without
+      // them is INSUFFICIENT DATA; the other levels still run.
+      const uint32_t closedTrades = btResult.getClosedPositionHistory().getNumPositions();
+      const bool tooFewReturns = btResult.getMetaReturns().size() < 2U;
+      if (tooFewReturns || closedTrades < kMinClosedTradesPerLevel)
       {
         outputStream << "      Not enough data from pyramid level " << config.getPyramidLevel() << ".\n";
-        const auto verdict = meta::LevelVerdict::insufficientData("fewer than 2 returns");
+        const auto verdict = meta::LevelVerdict::insufficientData(
+          tooFewReturns ? std::string("fewer than 2 returns")
+                        : "fewer than " + std::to_string(kMinClosedTradesPerLevel) + " closed trades ("
+                          + std::to_string(closedTrades) + ")");
         writeLevelResult(verdict, config.getPyramidLevel(), outputStream);
         DrawdownResults emptyDrawdown;
         return PyramidResults(config.getPyramidLevel(), config.getDescription(),
                               DecimalConstants<Num>::DecimalZero, DecimalConstants<Num>::DecimalZero,
-                              verdict, DecimalConstants<Num>::DecimalZero, 0,
+                              verdict, DecimalConstants<Num>::DecimalZero, closedTrades,
                               btResult.getBacktester(), emptyDrawdown,
                               DecimalConstants<Num>::DecimalZero, 0, 0);
       }
