@@ -11,6 +11,7 @@
 #include "StrategyIdentificationHelper.h"
 #include "PalStrategy.h"
 #include <optional>
+#include <limits>
 #include <iostream>
 
 namespace mkc_timeseries
@@ -68,6 +69,9 @@ namespace mkc_timeseries
          * @brief Called by subjects when a permutation backtest completes.
          * @param permutedBacktester The BackTester instance after running on synthetic data.
          * @param permutedTestStatistic The performance statistic from this permutation.
+         *        std::numeric_limits<Decimal>::lowest() marks a permutation without a statistic
+         *        (too few trades): it is not added to the statistic's accumulator, while the
+         *        trade and bar counts are.
          */
         void update(const BackTester<Decimal>& permutedBacktester,
                     const Decimal& permutedTestStatistic) override {
@@ -87,8 +91,12 @@ namespace mkc_timeseries
             uint32_t numTrades = StrategyIdentificationHelper<Decimal>::extractNumTrades(permutedBacktester);
             uint32_t numBarsInTrades = StrategyIdentificationHelper<Decimal>::extractNumBarsInTrades(permutedBacktester);
 
-            // Store all metrics using centralized hash computation
-            m_statsAggregator.addValue(strategyHash, strategy, MetricType::PERMUTED_TEST_STATISTIC, permutedTestStatistic);
+            // Store all metrics using centralized hash computation. A permutation whose statistic is
+            // the lowest representable value (the Masters policy's marker for a run below the minimum
+            // trade count) has no statistic, so it is left out of the statistic's accumulator; its
+            // trade and bar counts are still recorded.
+            if (permutedTestStatistic != std::numeric_limits<Decimal>::lowest())
+                m_statsAggregator.addValue(strategyHash, strategy, MetricType::PERMUTED_TEST_STATISTIC, permutedTestStatistic);
             m_statsAggregator.addValue(strategyHash, strategy, MetricType::NUM_TRADES, Decimal(numTrades));
             m_statsAggregator.addValue(strategyHash, strategy, MetricType::NUM_BARS_IN_TRADES, Decimal(numBarsInTrades));
 

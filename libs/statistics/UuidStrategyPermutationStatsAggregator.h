@@ -16,6 +16,9 @@
 #define __UUID_STRATEGY_PERMUTATION_STATS_AGGREGATOR_H 1
 
 #include <unordered_map>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <vector>
 #include <functional>
@@ -58,21 +61,116 @@ namespace mkc_timeseries
     class UuidStrategyPermutationStatsAggregator {
     private:
         using MetricType = typename PermutationTestObserver<Decimal>::MetricType;
-        
-        // Use pattern hash as primary key for stable identification across clones
-        std::unordered_map<unsigned long long,
-                          std::unordered_map<MetricType, ThreadSafeAccumulator<Decimal>>>
-                          m_strategyMetrics;
-        
-        // Map pattern hash back to strategy pointer for interface compatibility
-        std::unordered_map<unsigned long long, const PalStrategy<Decimal>*> m_hashToStrategy;
-        
-        // Additional mapping for debugging and analysis
-        std::unordered_map<unsigned long long, boost::uuids::uuid> m_hashToUuid;
-        std::unordered_map<unsigned long long, unsigned long long> m_hashToPatternHash;
-        
-        mutable std::shared_mutex m_mapMutex;
 
+        /**
+         * @class StrategyEntry
+         * @brief Everything recorded for one strategy (one combined hash): its metric accumulators
+         *        and the debugging mappings (the last strategy instance, UUID and pattern hash seen).
+         *
+         * Each entry has its own mutex, so threads recording different strategies never wait for
+         * each other; only the creation of an entry takes the aggregator's exclusive lock.
+         *
+         * @param strategy The first strategy instance recorded under this entry's hash.
+         */
+        class StrategyEntry {
+        public:
+            explicit StrategyEntry(const PalStrategy<Decimal>* strategy)
+                : mStrategy(strategy),
+                  mUuid(strategy->getInstanceId()),
+                  mPatternHash(strategy->getPatternHash())
+            {
+            }
+
+            StrategyEntry(const StrategyEntry&) = delete;
+            StrategyEntry& operator=(const StrategyEntry&) = delete;
+
+            /**
+             * @brief Records one value and refreshes the debugging mappings from this instance.
+             * @param strategy The strategy instance that produced the value.
+             * @param metric The metric the value belongs to.
+             * @param value The value.
+             */
+            void addValue(const PalStrategy<Decimal>* strategy, MetricType metric, const Decimal& value)
+            {
+                const boost::uuids::uuid uuid = strategy->getInstanceId();
+                const unsigned long long patternHash = strategy->getPatternHash();
+                std::lock_guard<std::mutex> lock(mMutex);
+                mStrategy = strategy;
+                mUuid = uuid;
+                mPatternHash = patternHash;
+                mMetrics[metric].addValue(value);
+            }
+
+            /**
+             * @brief Applies a reader to the accumulator of one metric.
+             * @param metric The metric.
+             * @param reader Called with the accumulator when the metric has one.
+             * @param missing Returned when the metric has no accumulator.
+             * @return The reader's result, or missing.
+             */
+            template <class Result, class Reader>
+            Result readMetric(MetricType metric, Reader reader, Result missing) const
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                auto it = mMetrics.find(metric);
+                return it == mMetrics.end() ? missing : reader(it->second);
+            }
+
+            /// @brief Returns the last strategy instance recorded under this entry.
+            const PalStrategy<Decimal>* getStrategy() const
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                return mStrategy;
+            }
+
+            /// @brief Returns the UUID of the last strategy instance recorded under this entry.
+            boost::uuids::uuid getUuid() const
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                return mUuid;
+            }
+
+            /// @brief Returns the pattern hash of the last strategy instance recorded under this entry.
+            unsigned long long getPatternHash() const
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                return mPatternHash;
+            }
+
+        private:
+            mutable std::mutex mMutex;
+            const PalStrategy<Decimal>* mStrategy;
+            boost::uuids::uuid mUuid;
+            unsigned long long mPatternHash;
+            std::unordered_map<MetricType, ThreadSafeAccumulator<Decimal>> mMetrics;
+        };
+
+        // Combined hash -> entry. Entries are never removed except by clear(), so a pointer to one
+        // stays valid while the map lock is held in either mode.
+        std::unordered_map<unsigned long long, std::unique_ptr<StrategyEntry>> mEntries;
+
+        mutable std::shared_mutex mMapMutex;
+
+        /// Returns the entry for a hash, or null; the caller holds mMapMutex in either mode.
+        const StrategyEntry* findEntry(unsigned long long hash) const
+        {
+            auto it = mEntries.find(hash);
+            return it == mEntries.end() ? nullptr : it->second.get();
+        }
+
+        /// Applies a reader to one strategy's metric accumulator under a shared map lock.
+        template <class Result, class Reader>
+        Result readMetric(const PalStrategy<Decimal>* strategy, MetricType metric, Reader reader,
+                          Result missing) const
+        {
+            if (!strategy) return missing;
+
+            // Use centralized combined hash computation for consistency
+            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
+            std::shared_lock<std::shared_mutex> mapLock(mMapMutex);
+            const StrategyEntry* entry = findEntry(hash);
+            return entry ? entry->readMetric(metric, reader, missing) : missing;
+        }
 
     public:
         /**
@@ -86,22 +184,28 @@ namespace mkc_timeseries
          * maintains the debugging mappings for analysis purposes. Uses combined hash
          * (pattern hash + strategy name hash) for stable identification across strategy
          * clones with proper disambiguation during permutation testing.
+         *
+         * Only the first value for a hash takes the exclusive map lock (to create its entry);
+         * later values take the shared lock and the entry's own mutex.
          */
         void addValue(unsigned long long strategyHash,
                       const PalStrategy<Decimal>* strategy,
                       MetricType metric,
                       const Decimal& value) {
-            // BUGFIX: Use unique_lock (write lock) instead of shared_lock for write operations
-            // The original shared_lock caused race conditions and memory corruption
-            std::unique_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            // Store strategy mappings for debugging and analysis
-            m_hashToStrategy[strategyHash] = strategy;
-            m_hashToUuid[strategyHash] = strategy->getInstanceId();
-            m_hashToPatternHash[strategyHash] = strategy->getPatternHash();
-            
-            // Add value to accumulator
-            m_strategyMetrics[strategyHash][metric].addValue(value);
+            {
+                std::shared_lock<std::shared_mutex> mapLock(mMapMutex);
+                auto it = mEntries.find(strategyHash);
+                if (it != mEntries.end()) {
+                    it->second->addValue(strategy, metric, value);
+                    return;
+                }
+            }
+
+            std::unique_lock<std::shared_mutex> mapLock(mMapMutex);
+            auto& entry = mEntries[strategyHash];
+            if (!entry)
+                entry = std::make_unique<StrategyEntry>(strategy);
+            entry->addValue(strategy, metric, value);
         }
 
         /**
@@ -111,24 +215,9 @@ namespace mkc_timeseries
          * @return Minimum value, or nullopt if no data available
          */
         std::optional<Decimal> getMin(const PalStrategy<Decimal>* strategy, MetricType metric) const {
-            if (!strategy) return std::nullopt;
-            
-            // Use centralized combined hash computation for consistency
-            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            
-            std::shared_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            auto stratIt = m_strategyMetrics.find(hash);
-            if (stratIt == m_strategyMetrics.end()) {
-                return std::nullopt;
-            }
-            
-            auto metricIt = stratIt->second.find(metric);
-            if (metricIt == stratIt->second.end()) {
-                return std::nullopt;
-            }
-            
-            return metricIt->second.getMin();
+            return readMetric(strategy, metric,
+                              [](const ThreadSafeAccumulator<Decimal>& a) { return a.getMin(); },
+                              std::optional<Decimal>());
         }
 
         /**
@@ -138,19 +227,9 @@ namespace mkc_timeseries
          * @return Maximum value, or nullopt if no data available
          */
         std::optional<Decimal> getMax(const PalStrategy<Decimal>* strategy, MetricType metric) const {
-            if (!strategy) return std::nullopt;
-            
-            // Use centralized combined hash computation for consistency
-            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            auto stratIt = m_strategyMetrics.find(hash);
-            if (stratIt == m_strategyMetrics.end()) return std::nullopt;
-            
-            auto metricIt = stratIt->second.find(metric);
-            if (metricIt == stratIt->second.end()) return std::nullopt;
-            
-            return metricIt->second.getMax();
+            return readMetric(strategy, metric,
+                              [](const ThreadSafeAccumulator<Decimal>& a) { return a.getMax(); },
+                              std::optional<Decimal>());
         }
 
         /**
@@ -160,19 +239,9 @@ namespace mkc_timeseries
          * @return Median value, or nullopt if no data available
          */
         std::optional<double> getMedian(const PalStrategy<Decimal>* strategy, MetricType metric) const {
-            if (!strategy) return std::nullopt;
-            
-            // Use centralized combined hash computation for consistency
-            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            auto stratIt = m_strategyMetrics.find(hash);
-            if (stratIt == m_strategyMetrics.end()) return std::nullopt;
-            
-            auto metricIt = stratIt->second.find(metric);
-            if (metricIt == stratIt->second.end()) return std::nullopt;
-            
-            return metricIt->second.getMedian();
+            return readMetric(strategy, metric,
+                              [](const ThreadSafeAccumulator<Decimal>& a) { return a.getMedian(); },
+                              std::optional<double>());
         }
 
         /**
@@ -182,19 +251,9 @@ namespace mkc_timeseries
          * @return Standard deviation, or nullopt if insufficient data
          */
         std::optional<double> getStdDev(const PalStrategy<Decimal>* strategy, MetricType metric) const {
-            if (!strategy) return std::nullopt;
-            
-            // Use centralized combined hash computation for consistency
-            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            auto stratIt = m_strategyMetrics.find(hash);
-            if (stratIt == m_strategyMetrics.end()) return std::nullopt;
-            
-            auto metricIt = stratIt->second.find(metric);
-            if (metricIt == stratIt->second.end()) return std::nullopt;
-            
-            return metricIt->second.getStdDev();
+            return readMetric(strategy, metric,
+                              [](const ThreadSafeAccumulator<Decimal>& a) { return a.getStdDev(); },
+                              std::optional<double>());
         }
 
         /**
@@ -203,11 +262,8 @@ namespace mkc_timeseries
          * Resets all accumulators and clears all mapping tables. Thread-safe operation.
          */
         void clear() {
-            std::unique_lock<std::shared_mutex> lock(m_mapMutex);
-            m_strategyMetrics.clear();
-            m_hashToStrategy.clear();
-            m_hashToUuid.clear();
-            m_hashToPatternHash.clear();
+            std::unique_lock<std::shared_mutex> lock(mMapMutex);
+            mEntries.clear();
         }
 
         // Debug/monitoring methods
@@ -217,8 +273,8 @@ namespace mkc_timeseries
          * @return Count of unique strategy instances
          */
         size_t getStrategyCount() const {
-            std::shared_lock<std::shared_mutex> lock(m_mapMutex);
-            return m_strategyMetrics.size();
+            std::shared_lock<std::shared_mutex> lock(mMapMutex);
+            return mEntries.size();
         }
 
         /**
@@ -228,19 +284,9 @@ namespace mkc_timeseries
          * @return Number of permutation samples, or 0 if no data
          */
         size_t getPermutationCount(const PalStrategy<Decimal>* strategy, MetricType metric) const {
-            if (!strategy) return 0;
-            
-            // Use centralized combined hash computation for consistency
-            unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> mapLock(m_mapMutex);
-            
-            auto stratIt = m_strategyMetrics.find(hash);
-            if (stratIt == m_strategyMetrics.end()) return 0;
-            
-            auto metricIt = stratIt->second.find(metric);
-            if (metricIt == stratIt->second.end()) return 0;
-            
-            return metricIt->second.getCount();
+            return readMetric(strategy, metric,
+                              [](const ThreadSafeAccumulator<Decimal>& a) { return static_cast<size_t>(a.getCount()); },
+                              static_cast<size_t>(0));
         }
 
         // Analysis methods for debugging
@@ -255,10 +301,9 @@ namespace mkc_timeseries
             
             // Use centralized combined hash computation for consistency
             unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> lock(m_mapMutex);
-            
-            auto it = m_hashToUuid.find(hash);
-            return (it != m_hashToUuid.end()) ? it->second : boost::uuids::nil_uuid();
+            std::shared_lock<std::shared_mutex> lock(mMapMutex);
+            const StrategyEntry* entry = findEntry(hash);
+            return entry ? entry->getUuid() : boost::uuids::nil_uuid();
         }
 
         /**
@@ -271,10 +316,9 @@ namespace mkc_timeseries
             
             // Use centralized combined hash computation for consistency
             unsigned long long hash = StrategyIdentificationHelper<Decimal>::extractCombinedHash(strategy);
-            std::shared_lock<std::shared_mutex> lock(m_mapMutex);
-            
-            auto it = m_hashToPatternHash.find(hash);
-            return (it != m_hashToPatternHash.end()) ? it->second : 0;
+            std::shared_lock<std::shared_mutex> lock(mMapMutex);
+            const StrategyEntry* entry = findEntry(hash);
+            return entry ? entry->getPatternHash() : 0;
         }
 
         /**
@@ -285,15 +329,12 @@ namespace mkc_timeseries
          * Useful for comparative analysis of different instances of the same pattern.
          */
         std::vector<const PalStrategy<Decimal>*> getStrategiesWithSamePattern(unsigned long long patternHash) const {
-            std::shared_lock<std::shared_mutex> lock(m_mapMutex);
+            std::shared_lock<std::shared_mutex> lock(mMapMutex);
             std::vector<const PalStrategy<Decimal>*> result;
             
-            for (const auto& pair : m_hashToPatternHash) {
-                if (pair.second == patternHash) {
-                    auto stratIt = m_hashToStrategy.find(pair.first);
-                    if (stratIt != m_hashToStrategy.end()) {
-                        result.push_back(stratIt->second);
-                    }
+            for (const auto& pair : mEntries) {
+                if (pair.second->getPatternHash() == patternHash) {
+                    result.push_back(pair.second->getStrategy());
                 }
             }
             
