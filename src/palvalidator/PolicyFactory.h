@@ -5,6 +5,7 @@
 #include "ValidationInterface.h"
 #include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
 #include "SyntheticNullModel.h"   // mkc_timeseries::SyntheticNullModel
+#include "SequentialStoppingPolicy.h"   // mkc_timeseries::SequentialTestParameters
 #include <cstdint>
 #include <optional>
 #include <memory>
@@ -107,7 +108,30 @@ public:
         bool sameDayExits = false,
         const mkc_timeseries::StrategyOptions& strategyOptions = mkc_timeseries::defaultStrategyOptions,
         mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
-        std::optional<std::uint64_t> permutationSeed = std::nullopt);
+        std::optional<std::uint64_t> permutationSeed = std::nullopt,
+        const mkc_timeseries::SequentialTestParameters& sequentialParameters =
+            mkc_timeseries::SequentialTestParameters());
+
+    /**
+     * @brief Create the Unadjusted validation of the matched design (the default): the total log
+     *        return (TotalLogReturnPolicy), with permutations whose trade count is within the
+     *        matching tolerance of the real pattern's, and sequential stopping.
+     *
+     * @param permutations         The cap on permutations drawn per pattern.
+     * @param sameDayExits         Same-day exits.
+     * @param strategyOptions      The strategies' options (maximum holding periods).
+     * @param nullModel            The synthetic null model.
+     * @param permutationSeed      The permutations' master seed; std::nullopt for unseeded.
+     * @param sequentialParameters The matching tolerance and the stopping rule.
+     * @return Unique pointer to ValidationInterface
+     */
+    static std::unique_ptr<ValidationInterface> createUnadjustedMatchedValidation(
+        unsigned long permutations,
+        bool sameDayExits,
+        const mkc_timeseries::StrategyOptions& strategyOptions,
+        mkc_timeseries::SyntheticNullModel nullModel,
+        std::optional<std::uint64_t> permutationSeed,
+        const mkc_timeseries::SequentialTestParameters& sequentialParameters);
     
     /**
      * @brief Register a policy for Masters validation
@@ -165,10 +189,11 @@ public:
                                               bool sameDayExits,
                                               const mkc_timeseries::StrategyOptions& strategyOptions,
                                               mkc_timeseries::SyntheticNullModel nullModel,
-                                              std::optional<std::uint64_t> permutationSeed)
+                                              std::optional<std::uint64_t> permutationSeed,
+                                              const mkc_timeseries::SequentialTestParameters& sequentialParameters)
             -> std::unique_ptr<ValidationInterface> {
             return createUnadjustedValidationWrapper<PolicyType>(permutations, sameDayExits, strategyOptions,
-                                                                 nullModel, permutationSeed);
+                                                                 nullModel, permutationSeed, sequentialParameters);
         };
     }
     
@@ -239,7 +264,8 @@ private:
                                              bool,
                                              const mkc_timeseries::StrategyOptions&,
                                              mkc_timeseries::SyntheticNullModel,
-                                             std::optional<std::uint64_t>)>;
+                                             std::optional<std::uint64_t>,
+                                             const mkc_timeseries::SequentialTestParameters&)>;
     
     // Static factory registries for each validation method
     static std::unordered_map<std::string, MastersFactoryFunction> mastersFactories_;
@@ -264,7 +290,8 @@ private:
         bool sameDayExits,
         const mkc_timeseries::StrategyOptions& strategyOptions,
         mkc_timeseries::SyntheticNullModel nullModel,
-        std::optional<std::uint64_t> permutationSeed);
+        std::optional<std::uint64_t> permutationSeed,
+        const mkc_timeseries::SequentialTestParameters& sequentialParameters);
 };
 
 /**

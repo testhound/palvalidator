@@ -103,6 +103,47 @@ std::string createPermutationTestSurvivorsFileName(const std::string& securitySy
         + "_PermutationTestSurvivors_" + getCurrentTimestamp() + ".txt";
 }
 
+std::string createPermutationPValuesFileName(const std::string& securitySymbol,
+                                             ValidationMethod method,
+                                             bool sameDayExits,
+                                             mkc_timeseries::SyntheticNullModel nullModel)
+{
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
+    std::filesystem::create_directories(methodDir);
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
+        + "_PermutationPValues_" + getCurrentTimestamp() + ".tsv";
+}
+
+template<typename Num>
+void writePermutationPValues(
+    const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, PermutationTestOutcome<Num>>>& outcomes,
+    const std::string& filename)
+{
+    std::ofstream out(filename);
+    if (!out.is_open())
+        throw std::runtime_error("Cannot open the permutation p-value file for writing: " + filename);
+
+    out << "strategy\tside\tpattern_hash\treal_trades\treal_statistic\tstatus\tp_value\tstop_reason\tdraws"
+           "\taccepted\tgreater\tties\n";
+    for (const auto& [strategy, outcome] : outcomes)
+    {
+        out << strategy->getStrategyName() << '\t'
+            << (strategy->getPalPattern()->isLongPattern() ? "long" : "short") << '\t'
+            << strategy->deterministicHashCode() << '\t'
+            << outcome.getRealTrades() << '\t'
+            << outcome.getRealStatistic() << '\t'
+            << permutationTestStatusText(outcome.getStatus()) << '\t'
+            << outcome.getPValue() << '\t'
+            << permutationStopReasonText(outcome.getStopReason()) << '\t'
+            << outcome.getDraws() << '\t'
+            << outcome.getAccepted() << '\t'
+            << outcome.getGreater() << '\t'
+            << outcome.getTies() << '\n';
+    }
+    if (!out)
+        throw std::runtime_error("Error writing the permutation p-value file: " + filename);
+}
+
 std::string createUnifiedMetaStrategyPerformanceFileName(const std::string& securitySymbol,
                                                         ValidationMethod method,
                                                         bool sameDayExits,
@@ -207,6 +248,11 @@ bool validateSurvivorFile(const std::string& filename)
 }
 
 // Explicit template instantiations for common numeric types
+template void writePermutationPValues<num::DefaultNumber>(
+    const std::vector<std::pair<std::shared_ptr<PalStrategy<num::DefaultNumber>>,
+                                PermutationTestOutcome<num::DefaultNumber>>>& outcomes,
+    const std::string& filename);
+
 template void writePermutationTestSurvivors<num::DefaultNumber>(
     const std::vector<std::shared_ptr<PalStrategy<num::DefaultNumber>>>& strategies,
     const std::string& filename);

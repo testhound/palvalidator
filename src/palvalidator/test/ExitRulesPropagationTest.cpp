@@ -66,6 +66,12 @@ namespace
     const Market& m = qqq();
     v.runPermutationTests(m.security, m.patterns, m.outOfSample, Num("0.05"), false, false);
     std::vector<std::shared_ptr<PalStrategy<Num>>> result;
+    // The Unadjusted method reports every pattern's outcome, tested or not (below the minimum,
+    // untestable); getAllTestedStrategies holds only the tested ones.
+    for (const auto& [strategy, outcome] : v.getPermutationOutcomes())
+      result.push_back(strategy);
+    if (!result.empty())
+      return result;
     for (const auto& [strategy, pValue] : v.getAllTestedStrategies())
       result.push_back(strategy);
     return result;

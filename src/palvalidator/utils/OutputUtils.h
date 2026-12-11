@@ -7,6 +7,8 @@
 #include <memory>
 #include "ValidationTypes.h"
 #include "BacktesterStrategy.h"   // mkc_timeseries::StrategyOptions, defaultStrategyOptions
+#include "PermutationTestOutcome.h"
+#include <utility>
 
 // Forward declarations
 namespace mkc_timeseries {
@@ -139,6 +141,39 @@ std::string createPermutationTestSurvivorsFileName(const std::string& securitySy
                                                   bool sameDayExits = false,
                                                   mkc_timeseries::SyntheticNullModel nullModel =
                                                       mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+
+/**
+ * @brief Create the per-pattern permutation p-value filename, next to the permutation survivors file
+ * @param securitySymbol Symbol of the security being validated
+ * @param method Validation method being used
+ * @param sameDayExits Whether same day exits are enabled
+ * @param nullModel The synthetic null model
+ * @return <method dir>/<SYM>_<method dir>_PermutationPValues_<timestamp>.tsv (the directory is created)
+ */
+std::string createPermutationPValuesFileName(const std::string& securitySymbol,
+                                             ValidationMethod method,
+                                             bool sameDayExits = false,
+                                             mkc_timeseries::SyntheticNullModel nullModel =
+                                                 mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
+
+/**
+ * @brief Write every pattern's permutation-test outcome, one tab-separated line per pattern in
+ *        pattern-file order, after a header line.
+ *
+ * Columns: strategy name, side (long/short), pattern hash (the strategy's deterministicHashCode,
+ * which keys its permutation streams), real trades, real statistic, status (tested,
+ * below_minimum, untestable), p-value, stop reason (none, bc, target, cap), draws, accepted,
+ * greater, ties. The p-value of a pattern that is not tested is 1, a placeholder: only tested
+ * patterns belong in any count, histogram or selection.
+ *
+ * @param outcomes (strategy, outcome) pairs, as ValidationInterface::getPermutationOutcomes gives them
+ * @param filename Output filename
+ * @throws std::runtime_error if the file cannot be opened
+ */
+template<typename Num>
+void writePermutationPValues(
+    const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, PermutationTestOutcome<Num>>>& outcomes,
+    const std::string& filename);
 
 /**
  * @brief Create a unified meta-strategy performance filename for the given security and method

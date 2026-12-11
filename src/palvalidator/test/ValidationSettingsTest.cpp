@@ -350,3 +350,38 @@ TEST_CASE("The cost model options", "[ValidationSettings]")
   CHECK_THROWS_WITH(palvalidator::checkOptionsApply(model, PipelineMode::PermutationOnly, std::nullopt),
                     ContainsSubstring("--cost-model is not used by this run"));
 }
+
+TEST_CASE("The Unadjusted method's cap on permutation draws", "[ValidationSettings]")
+{
+  using palvalidator::sequentialPermutationCap;
+  using palvalidator::sequentialPermutationCapSource;
+
+  // Nothing given: the default, 20,000.
+  CHECK(sequentialPermutationCap(ValidationSettings{}) == 20000);
+  CHECK(sequentialPermutationCapSource(ValidationSettings{}) == "default");
+
+  // A profile's permutations value (shared with the other methods) does not set the cap; its
+  // maxPermutations does.
+  ValidationSettings profile;
+  palvalidator::parseProfileSetting("permutations", "5000", profile);
+  CHECK(sequentialPermutationCap(profile) == 20000);
+  palvalidator::parseProfileSetting("maxPermutations", "15000", profile);
+  CHECK(sequentialPermutationCap(profile) == 15000);
+  CHECK(sequentialPermutationCapSource(profile) == "profile");
+
+  // --permutations on the command line overrides the profile's maxPermutations.
+  ValidationSettings permutationsOption = withOptions({{"--permutations", "25000"}});
+  palvalidator::parseProfileSetting("maxPermutations", "15000", permutationsOption);
+  CHECK(sequentialPermutationCap(permutationsOption) == 25000);
+  CHECK(sequentialPermutationCapSource(permutationsOption) == "--permutations");
+
+  // --max-permutations on the command line comes first.
+  ValidationSettings both = withOptions({{"--permutations", "20000"}, {"--max-permutations", "30000"}});
+  CHECK(sequentialPermutationCap(both) == 30000);
+  CHECK(sequentialPermutationCapSource(both) == "--max-permutations");
+
+  // It applies only to the Unadjusted method.
+  ValidationSettings masters = withOptions({{"--max-permutations", "30000"}});
+  CHECK_THROWS_WITH(palvalidator::checkOptionsApply(masters, PipelineMode::PermutationOnly, ValidationMethod::Masters),
+                    ContainsSubstring("--max-permutations is not used by this run"));
+}
