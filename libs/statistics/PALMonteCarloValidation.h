@@ -36,6 +36,7 @@
 #include "MonteCarloPermutationTest.h"
 #include "PalAst.h"
 #include "PermutationTestResultPolicy.h"
+#include "PermutationTestOutcome.h"
 #include "MultipleTestingCorrection.h"
 #include "PermutationStatisticsCollector.h"
 #include "PermutationTestSubject.h"
@@ -274,17 +275,24 @@ namespace mkc_timeseries
      * @param permutationSeed The permutations' master seed (DESIGN.md 8.9), given to every
      *                        strategy's MCPT so its p-value does not depend on the thread count or
      *                        on scheduling; std::nullopt (the default) for unseeded permutations.
+     * @param sequentialParameters The sequential test's matching tolerance and stopping rule, given
+     *                        to every strategy's MCPT when it takes them (the Unadjusted method's
+     *                        wiring); numPermutations is then the cap on draws.
+     *                        Taken by value (like the seed), so this constructor, not the one
+     *                        forwarding its arguments to the selection policy, is chosen.
      * @throw std::invalid_argument if numPermutations is zero (via base class constructor), or if
      *        a seed is given and McptType takes none.
      */
     explicit PALMonteCarloValidation(unsigned long numPermutations,
                                      bool sameDayExits,
                                      const StrategyOptions& strategyOptions,
-                                     std::optional<std::uint64_t> permutationSeed = std::nullopt)
+                                     std::optional<std::uint64_t> permutationSeed = std::nullopt,
+                                     SequentialTestParameters sequentialParameters = SequentialTestParameters())
       : Base(numPermutations),
         mSameDayExits(sameDayExits),
         mStrategyOptions(strategyOptions),
-        mPermutationSeed(permutationSeed)
+        mPermutationSeed(permutationSeed),
+        mSequentialParameters(sequentialParameters)
     {
         if constexpr (!kMcptTakesSeed)
           if (permutationSeed)
@@ -352,6 +360,20 @@ namespace mkc_timeseries
         return this->mStrategySelectionPolicy.getStrategyPValue(strategy);
     }
 
+    /**
+     * @brief Every pattern's permutation-test outcome from the last run, in pattern-file order,
+     *        when McptType returns PermutationTestOutcome (the sequential test); empty otherwise.
+     *
+     * Includes the patterns that were not tested (below the minimum, untestable at the cap); only
+     * tested patterns were given to the strategy selection policy.
+     *
+     * @return (strategy, outcome) pairs.
+     */
+    const std::vector<std::pair<StrategyPtr, PermutationTestOutcome<Decimal>>>& getPermutationOutcomes() const
+    {
+        return mPermutationOutcomes;
+    }
+
     /*!
      * @brief Runs permutation tests for the given strategies.
      *
@@ -394,6 +416,7 @@ namespace mkc_timeseries
         throw std::invalid_argument("Pattern set must not be null");
 
       this->mStrategySelectionPolicy.clearForNewTest();
+      mPermutationOutcomes.clear();
       
       // Clear statistics collector for new test run (only if observer pattern is supported)
       if constexpr (supports_observer_pattern) {
@@ -493,7 +516,18 @@ namespace mkc_timeseries
 
       for (auto& result : results)
         if (result)
-          this->mStrategySelectionPolicy.addStrategy(result->first, result->second);
+          {
+            if constexpr (kReturnsOutcome)
+              {
+                // Only tested patterns reach the selection policy (and so its count of tests); the
+                // others' p-value of 1 is a placeholder (DESIGN: per-pattern p-value file).
+                mPermutationOutcomes.emplace_back(result->second, result->first);
+                if (result->first.isTested())
+                  this->mStrategySelectionPolicy.addStrategy(result->first.getPValue(), result->second);
+              }
+            else
+              this->mStrategySelectionPolicy.addStrategy(result->first, result->second);
+          }
 
       // 4) Apply multiple testing correction (with family partitioning if requested)
       // All policies now support the partitionByFamily parameter
@@ -518,11 +552,18 @@ namespace mkc_timeseries
     static constexpr bool kMcptTakesSeed =
       std::is_constructible_v<McptType, std::shared_ptr<BackTester<Decimal>>, uint32_t, const Decimal&,
                               std::optional<std::uint64_t>>;
+    static constexpr bool kMcptTakesSequentialParameters =
+      std::is_constructible_v<McptType, std::shared_ptr<BackTester<Decimal>>, uint32_t, const Decimal&,
+                              std::optional<std::uint64_t>, const SequentialTestParameters&>;
+    static constexpr bool kReturnsOutcome = std::is_same_v<ResultType, PermutationTestOutcome<Decimal>>;
 
     // One strategy's MCPT, seeded when this validation has a permutation seed.
     McptType makeMcpt(std::shared_ptr<BackTester<Decimal>> bt, const Decimal& pValueSignificanceLevel) const
     {
-      if constexpr (kMcptTakesSeed)
+      if constexpr (kMcptTakesSequentialParameters)
+        return McptType(bt, static_cast<uint32_t>(this->mNumPermutations), pValueSignificanceLevel,
+                        mPermutationSeed, mSequentialParameters);
+      else if constexpr (kMcptTakesSeed)
         return McptType(bt, static_cast<uint32_t>(this->mNumPermutations), pValueSignificanceLevel,
                         mPermutationSeed);
       else
@@ -534,6 +575,8 @@ namespace mkc_timeseries
     bool mSameDayExits;
     StrategyOptions mStrategyOptions;
     std::optional<std::uint64_t> mPermutationSeed;
+    SequentialTestParameters mSequentialParameters;
+    std::vector<std::pair<StrategyPtr, PermutationTestOutcome<Decimal>>> mPermutationOutcomes;
 
     static std::shared_ptr<PalStrategy<Decimal>> makeStrategy(
       size_t                              idx,

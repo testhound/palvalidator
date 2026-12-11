@@ -153,6 +153,16 @@ namespace palvalidator
       f(s.permutationSeed, "permutationSeed",
         Use{true, false, false, isUnadjusted,
             "to the Unadjusted method's permutation test (the other methods' permutations are not seeded)"});
+      f(s.permutationDesign, "permutationDesign",
+        Use{true, false, false, isUnadjusted, "to the Unadjusted method's permutation test"});
+      f(s.matchTolerance, "matchTolerance",
+        Use{true, false, false, isUnadjusted, "to the Unadjusted method's matched permutation design"});
+      f(s.besagCliffordExtremes, "bcExtremes",
+        Use{true, false, false, isUnadjusted, "to the Unadjusted method's permutation test"});
+      f(s.targetPermutations, "targetPermutations",
+        Use{true, false, false, isUnadjusted, "to the Unadjusted method's permutation test"});
+      f(s.maxPermutations, "maxPermutations",
+        Use{true, false, false, isUnadjusted, "to the Unadjusted method's permutation test"});
       f(s.riskFreeRatePercent, "riskFreeRatePercent", bootstrap);
       f(s.riskPremiumPercent, "riskPremiumPercent", bootstrap);
       f(s.costModel, "costModel", bootstrap);
@@ -179,7 +189,8 @@ namespace palvalidator
     const char* const kSettingKeys[] = {
       "pipeline", "survivorFile", "permutations", "pValueThreshold", "bootstrapSamples", "bootstrapType",
       "sameDayExits", "maxHoldingBarsLong", "maxHoldingBarsShort", "method", "falseDiscoveryRate",
-      "partitionByFamily", "permutationPolicy", "nullModel", "permutationSeed", "riskFreeRatePercent", "riskPremiumPercent",
+      "partitionByFamily", "permutationPolicy", "nullModel", "permutationSeed", "permutationDesign", "matchTolerance",
+      "bcExtremes", "targetPermutations", "maxPermutations", "riskFreeRatePercent", "riskPremiumPercent",
       "costModel", "costPerSidePercent"};
 
     // The option for each profile key, for the shared value checks.
@@ -201,6 +212,11 @@ namespace palvalidator
         {"permutationPolicy", "--permutation-policy"},
         {"nullModel", "--null-model"},
         {"permutationSeed", "--permutation-seed"},
+        {"permutationDesign", "--permutation-design"},
+        {"matchTolerance", "--match-tolerance"},
+        {"bcExtremes", "--bc-extremes"},
+        {"targetPermutations", "--target-permutations"},
+        {"maxPermutations", "--max-permutations"},
         {"riskFreeRatePercent", "--risk-free-rate"},
         {"riskPremiumPercent", "--risk-premium"},
         {"costModel", "--cost-model"},
@@ -301,6 +317,28 @@ namespace palvalidator
       }
       else if (option == "--permutation-seed")
         setOnce(s.permutationSeed, parseSeed(label, value), label, source);
+      else if (option == "--permutation-design") {
+        PermutationDesign design;
+        if (v == "matched")
+          design = PermutationDesign::kMatched;
+        else if (v == "valid-only")
+          design = PermutationDesign::kValidOnly;
+        else
+          throw ValidationSettingsError(badValue(label, value, "matched or valid-only"));
+        setOnce(s.permutationDesign, design, label, source);
+      }
+      else if (option == "--match-tolerance")
+        setOnce(s.matchTolerance, parseNumber(label, value, 0.0, 10.0, "a number greater than 0 and below 10"), label,
+                source);
+      else if (option == "--bc-extremes")
+        setOnce(s.besagCliffordExtremes, static_cast<unsigned int>(parseCount(label, value, 1, 1000000)), label,
+                source);
+      else if (option == "--target-permutations")
+        setOnce(s.targetPermutations, static_cast<unsigned int>(parseCount(label, value, 1, kMaxUnsigned)), label,
+                source);
+      else if (option == "--max-permutations")
+        setOnce(s.maxPermutations, parseCount(label, value, 1, std::numeric_limits<unsigned long>::max()), label,
+                source);
       else if (option == "--risk-free-rate")
         setOnce(s.riskFreeRatePercent,
                 parseNumber(label, value, -100.0, 100.0, "a percentage between -100 and 100"), label, source);
@@ -333,6 +371,16 @@ namespace palvalidator
   bool isBootstrapMode(PipelineMode mode)
   {
     return mode == PipelineMode::PermutationAndBootstrap || mode == PipelineMode::BootstrapOnly;
+  }
+
+  PermutationDesign permutationDesign(const ValidationSettings& settings)
+  {
+    return settings.permutationDesign.value.value_or(PermutationDesign::kMatched);
+  }
+
+  std::string permutationDesignText(PermutationDesign design)
+  {
+    return design == PermutationDesign::kMatched ? "matched" : "valid-only";
   }
 
   bool isValidationSettingOption(const std::string& option)
@@ -383,6 +431,28 @@ namespace palvalidator
       throw ValidationSettingsError(s.costPerSidePercent.source +
                                     " is not used by this run: it applies only with the fixed cost model "
                                     "(--cost-model fixed).");
+    if (s.matchTolerance.fromCommandLine() && permutationDesign(s) != PermutationDesign::kMatched)
+      throw ValidationSettingsError(s.matchTolerance.source +
+                                    " is not used by this run: it applies only with the matched permutation "
+                                    "design (--permutation-design matched).");
+  }
+
+  unsigned long sequentialPermutationCap(const ValidationSettings& s)
+  {
+    if (s.maxPermutations.fromCommandLine())
+      return *s.maxPermutations.value;
+    if (s.permutations.fromCommandLine())
+      return *s.permutations.value;
+    return s.maxPermutations.value.value_or(kDefaultMaxPermutations);
+  }
+
+  std::string sequentialPermutationCapSource(const ValidationSettings& s)
+  {
+    if (s.maxPermutations.fromCommandLine())
+      return s.maxPermutations.source;
+    if (s.permutations.fromCommandLine())
+      return s.permutations.source;
+    return s.maxPermutations.isSet() ? s.maxPermutations.source : std::string("default");
   }
 
   void dropUnusedProfileSettings(ValidationSettings& s, PipelineMode pipeline, std::optional<ValidationMethod> method)
@@ -402,6 +472,12 @@ namespace palvalidator
       s.costPerSidePercent.source.clear();
       s.notUsedProfileKeys.push_back("costPerSidePercent");
     }
+    if (s.matchTolerance.isSet() && s.matchTolerance.source == "profile" &&
+        permutationDesign(s) != PermutationDesign::kMatched) {
+      s.matchTolerance.value.reset();
+      s.matchTolerance.source.clear();
+      s.notUsedProfileKeys.push_back("matchTolerance");
+    }
   }
 
   std::vector<std::string> missingSettings(const ValidationSettings& s)
@@ -418,6 +494,8 @@ namespace palvalidator
       // Not questions without an answer: the policy file's default, the null model's and the
       // permutation seed's defaults, and the cost model's (tick/ATR; the fixed model's 0.10%).
       if (setting.isSet() || k == "permutationPolicy" || k == "nullModel" || k == "permutationSeed" ||
+          k == "permutationDesign" || k == "matchTolerance" || k == "bcExtremes" || k == "targetPermutations" ||
+          k == "maxPermutations" ||
           k == "costModel" || k == "costPerSidePercent")
         return;
       if (k == "method" && pipeline == PipelineMode::BootstrapOnly)

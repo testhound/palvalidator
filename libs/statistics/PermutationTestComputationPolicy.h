@@ -15,6 +15,9 @@
  *     computing the final p-value from extreme and total counts.
  *   - NoEarlyStoppingPolicy / ThresholdEarlyStoppingPolicy for controlling
  *     whether the permutation loop may terminate before all permutations run.
+ *   - SequentialStoppingPolicy, SequentialPermutationTally and SequentialTestParameters for
+ *     the sequential test (Besag-Clifford stopping, a target and a cap) with an acceptance
+ *     policy (PermutationAcceptancePolicy.h), as the Unadjusted method uses.
  *   - DefaultPermuteMarketChangesPolicy, the main driver that orchestrates
  *     synthetic series generation, backtesting, and statistical aggregation.
  */
@@ -44,6 +47,13 @@
 #include "ParallelExecutors.h"
 #include "ParallelFor.h"
 #include "RngUtils.h"
+#include "PermutationAcceptancePolicy.h"
+#include "PermutationTestOutcome.h"
+#include "SequentialStoppingPolicy.h"
+#include <type_traits>
+#include <vector>
+#include <stdexcept>
+#include <algorithm>
 
 namespace mkc_timeseries
 {
@@ -319,6 +329,7 @@ namespace mkc_timeseries
     Decimal  m_failingMultiplier;
   };
 
+
   // ============================================================================
   // DefaultPermuteMarketChangesPolicy
   // ============================================================================
@@ -391,6 +402,26 @@ namespace mkc_timeseries
    *   behaviour exactly and ensures existing unit tests are unaffected.
    *   Use ThresholdEarlyStoppingPolicy<Decimal> to enable early stopping for
    *   production runs (typically 3-8x faster on clearly failing strategies).
+   *   SequentialStoppingPolicy selects the sequential test instead (see below).
+   *
+   * @tparam AcceptancePolicy
+   *   Which permutations count (PermutationAcceptancePolicy.h); read only by the sequential test.
+   *   Defaults to AcceptAllPermutations.
+   *
+   * **The sequential test** (EarlyStoppingPolicy = SequentialStoppingPolicy, result policy
+   * OutcomeReturnPolicy; the Unadjusted method's wiring). The real pattern, already backtested in
+   * theBackTester, is tested only if it has at least BackTestResultPolicy::getMinStrategyTrades()
+   * trades and the acceptance policy accepts its own counts; otherwise the outcome is
+   * kBelowMinimum and no permutations run. Permutations are drawn in index order, each accepted or
+   * not by AcceptancePolicy (constructed from the real trade count and the matching tolerance), and
+   * SequentialPermutationTally decides when to stop and computes the p-value; numPermutations is
+   * the cap on draws. With a pool Executor the permutations run in batches of 100 and each batch is
+   * replayed in index order, discarding the draws past the stop, so a seeded test gives the same
+   * outcome with any executor, and a run to a larger cap repeats a smaller run's draws. The
+   * permuted and the real backtests are treated alike: each permutation runs on a clone of
+   * theBackTester (same date range) with the strategy cloned by clone_shallow (same options and
+   * same-day-exits setting), on a synthetic series built from the same security, and the same
+   * statistic policy reads both. Both are gross of trading costs.
    */
   template <class Decimal,
             class BackTestResultPolicy,
@@ -400,7 +431,8 @@ namespace mkc_timeseries
             typename Executor                                  = concurrency::ThreadPoolExecutor<>,
             typename PValueComputationPolicy                   = StandardPValueComputationPolicy<Decimal>,
             SyntheticNullModel NullModel                       = SyntheticNullModel::N1_MaxDestruction,
-            typename EarlyStoppingPolicy                       = NoEarlyStoppingPolicy<Decimal>>
+            typename EarlyStoppingPolicy                       = NoEarlyStoppingPolicy<Decimal>,
+            typename AcceptancePolicy                          = AcceptAllPermutations>
   class DefaultPermuteMarketChangesPolicy : public PermutationTestSubject<Decimal>
   {
     static_assert(has_return_type<_PermutationTestResultPolicy>::value,
@@ -439,6 +471,18 @@ namespace mkc_timeseries
      */
     explicit DefaultPermuteMarketChangesPolicy(std::optional<std::uint64_t> masterSeed)
       : mMasterSeed(masterSeed)
+    {}
+
+    /**
+     * @brief A policy with the sequential test's parameters, seeded or not.
+     * @param masterSeed The master seed; std::nullopt gives the unseeded policy.
+     * @param parameters The matching tolerance and the stopping rule; read only by the sequential
+     *                   test (EarlyStoppingPolicy = SequentialStoppingPolicy).
+     */
+    DefaultPermuteMarketChangesPolicy(std::optional<std::uint64_t> masterSeed,
+                                      const SequentialTestParameters& parameters)
+      : mMasterSeed(masterSeed),
+        mParameters(parameters)
     {}
 
     ~DefaultPermuteMarketChangesPolicy()
@@ -487,6 +531,9 @@ namespace mkc_timeseries
         throw std::invalid_argument(
           "DefaultPermuteMarketChangesPolicy::runPermutationTest: "
           "theBackTester cannot be null");
+
+      if constexpr (kSequentialTest)
+        return runSequentialTest(theBackTester, numPermutations, baseLineTestStat);
 
       // Grab the baseline strategy and its security/portfolio ONCE (before parallel work).
       auto aStrategy = *(theBackTester->beginStrategies());
@@ -683,7 +730,188 @@ namespace mkc_timeseries
     }
 
   private:
+    /// Whether EarlyStoppingPolicy selects the sequential test.
+    static constexpr bool kSequentialTest = detail::IsSequentialStopping<EarlyStoppingPolicy>::value;
+
+    /// Permutations run between index-order replays with a pool executor; 1 when serial.
+    static constexpr uint32_t kSequentialBatch =
+        std::is_same_v<Executor, concurrency::SingleThreadExecutor> ? 1u : 100u;
+
+    /**
+     * @brief One drawn permutation, as the sequential test records it: failed (the default
+     *        constructor), or accepted or not with its comparison to the real statistic.
+     * @param accepted  Whether the acceptance policy accepted the permutation.
+     * @param greater   Whether its statistic is greater than the real one.
+     * @param tie       Whether its statistic equals the real one.
+     * @param statistic Its statistic.
+     */
+    class SequentialDraw
+    {
+    public:
+      SequentialDraw()
+        : mFailed(true), mAccepted(false), mGreater(false), mTie(false),
+          mStatistic(DecimalConstants<Decimal>::DecimalZero)
+      {}
+
+      SequentialDraw(bool accepted, bool greater, bool tie, const Decimal& statistic)
+        : mFailed(false), mAccepted(accepted), mGreater(greater), mTie(tie), mStatistic(statistic)
+      {}
+
+      bool isFailed() const noexcept { return mFailed; }
+      bool isAccepted() const noexcept { return mAccepted; }
+      bool isGreater() const noexcept { return mGreater; }
+      bool isTie() const noexcept { return mTie; }
+      const Decimal& getStatistic() const noexcept { return mStatistic; }
+
+    private:
+      bool mFailed;
+      bool mAccepted;
+      bool mGreater;
+      bool mTie;
+      Decimal mStatistic;
+    };
+
+    // The sequential test (class documentation): the real pattern's minimum, then permutations in
+    // index order until SequentialStoppingPolicy stops, maxDraws (numPermutations) the cap.
+    ReturnType runSequentialTest(std::shared_ptr<BackTester<Decimal>> theBackTester,
+                                 uint32_t maxDraws,
+                                 const Decimal& baseLineTestStat)
+    {
+      static_assert(std::is_same_v<ReturnType, PermutationTestOutcome<Decimal>>,
+                    "the sequential test (SequentialStoppingPolicy) needs OutcomeReturnPolicy");
+
+      auto aStrategy = *(theBackTester->beginStrategies());
+      if (aStrategy->beginPortfolio() == aStrategy->endPortfolio())
+        throw std::runtime_error(
+          "DefaultPermuteMarketChangesPolicy::runPermutationTest: "
+          "Strategy portfolio is empty - use getRandomPalStrategy(security) "
+          "to create strategy with populated portfolio");
+
+      auto theSecurity       = aStrategy->beginPortfolio()->second;
+      auto originalPortfolio = aStrategy->getPortfolio();
+      if (!theSecurity)
+        throw std::runtime_error(
+          "DefaultPermuteMarketChangesPolicy::runPermutationTest: Security is null");
+      if (!originalPortfolio)
+        throw std::runtime_error(
+          "DefaultPermuteMarketChangesPolicy::runPermutationTest: Portfolio is null");
+
+      // The real pattern: theBackTester has run it on the unpermuted series.
+      const uint32_t realTrades = theBackTester->getNumTrades();
+      std::size_t realBars = 0;
+      if constexpr (AcceptancePolicy::kNeedsBars)
+        realBars = theBackTester->getAllHighResReturns(aStrategy.get()).size();
+      const AcceptancePolicy acceptance(realTrades, mParameters.getMatchTolerance());
+      if (realTrades < BackTestResultPolicy::getMinStrategyTrades() || !acceptance.accepts(realTrades, realBars))
+        return PermutationTestOutcome<Decimal>(DecimalConstants<Decimal>::DecimalOne,
+                                               PermutationTestStatus::kBelowMinimum,
+                                               PermutationStopReason::kNone,
+                                               0, 0, 0, 0, realTrades, baseLineTestStat);
+
+      // Seeded: each permutation's stream from (master seed, domain, strategy, permutation).
+      std::optional<rng_utils::CRNKey> permutationKey;
+      if (mMasterSeed)
+        permutationKey.emplace(*mMasterSeed,
+                               std::vector<std::uint64_t>{kPermutationDomain,
+                                                          static_cast<std::uint64_t>(aStrategy->deterministicHashCode())});
+
+      // One permutation into its slot: TLS cache/portfolio/backtester, one per worker thread, as in
+      // the fixed-count loop.
+      auto work = [&](uint32_t permIndex, SequentialDraw& slot)
+      {
+        static thread_local RandomMersenne tls_rng = RandomMersenne::withStream(
+            static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
+        static thread_local std::unique_ptr<CacheType>           tls_cache;
+        static thread_local std::shared_ptr<Portfolio<Decimal>>  tls_portfolio;
+        static thread_local std::shared_ptr<BackTester<Decimal>> tls_bt;
+        static thread_local const Security<Decimal>*             tls_security_key = nullptr;
+
+        if (tls_security_key != theSecurity.get())
+          {
+            tls_cache        = std::make_unique<CacheType>(theSecurity);
+            tls_portfolio    = std::make_shared<Portfolio<Decimal>>(*originalPortfolio);
+            tls_bt           = theBackTester->clone();
+            tls_security_key = theSecurity.get();
+          }
+
+        try
+          {
+            if (permutationKey)
+              tls_rng.seed_u64(permutationKey->make_seed_for(permIndex));
+            auto& synSec = tls_cache->shuffleAndRebuild(tls_rng);
+            tls_portfolio->replaceSecurity(synSec);
+
+            auto clonedStrat = aStrategy->clone_shallow(tls_portfolio);
+            tls_bt->setSingleStrategy(clonedStrat);
+            tls_bt->backtest();
+
+            const uint32_t trades = tls_bt->getNumTrades();
+            std::size_t bars = 0;
+            if constexpr (AcceptancePolicy::kNeedsBars)
+              bars = tls_bt->getAllHighResReturns(clonedStrat.get()).size();
+            const bool accepted = acceptance.accepts(trades, bars);
+            const Decimal testStat = BackTestResultPolicy::getPermutationTestStatistic(tls_bt);
+            slot = SequentialDraw(accepted, testStat > baseLineTestStat, testStat == baseLineTestStat, testStat);
+
+            this->notifyObservers(*tls_bt, testStat);
+          }
+        catch (const std::exception& ex)
+          {
+            slot = SequentialDraw();
+            std::cerr << "DefaultPermuteMarketChangesPolicy: permutation failed: " << ex.what() << '\n';
+            tls_security_key = nullptr;
+          }
+        catch (...)
+          {
+            slot = SequentialDraw();
+            std::cerr << "DefaultPermuteMarketChangesPolicy: permutation failed with unknown exception\n";
+            tls_security_key = nullptr;
+          }
+      };
+
+      _PermutationTestStatisticsCollectionPolicy testStatCollector;
+      SequentialPermutationTally tally(mParameters.getStoppingPolicy(), maxDraws);
+      uint32_t failed = 0;
+      Executor executor{};
+      std::vector<SequentialDraw> slots(kSequentialBatch);
+
+      for (uint32_t start = 0; start < maxDraws && !tally.isStopped(); start += kSequentialBatch)
+        {
+          const uint32_t count = std::min(kSequentialBatch, maxDraws - start);
+          if constexpr (kSequentialBatch == 1u)
+            work(start, slots[0]);
+          else
+            concurrency::parallel_for_chunked(count, executor,
+                                              [&](uint32_t j) { work(start + j, slots[j]); }, 1u);
+
+          // Replay in index order; draws past the stop are discarded.
+          for (uint32_t j = 0; j < count && !tally.isStopped(); ++j)
+            {
+              const SequentialDraw& d = slots[j];
+              if (d.isFailed())
+                ++failed;
+              else if (d.isAccepted())
+                testStatCollector.updateTestStatistic(d.getStatistic());
+              tally.record(!d.isFailed() && d.isAccepted(), d.isGreater(), d.isTie());
+            }
+        }
+
+      if (failed > 0)
+        {
+          const double failRate = static_cast<double>(failed) / static_cast<double>(tally.getDraws());
+          std::cerr << "DefaultPermuteMarketChangesPolicy: " << failed << " of " << tally.getDraws()
+                    << " permutations failed (" << static_cast<int>(failRate * 100.0) << "%).\n";
+          if (failRate > 0.05)
+            throw std::runtime_error(
+              "DefaultPermuteMarketChangesPolicy::runPermutationTest: "
+              "more than 5% of permutations failed — p-value is unreliable");
+        }
+
+      return tally.makeOutcome<Decimal>(realTrades, baseLineTestStat);
+    }
+
     std::optional<std::uint64_t> mMasterSeed;
+    SequentialTestParameters mParameters;
   };
 
 } // namespace mkc_timeseries

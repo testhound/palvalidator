@@ -2,6 +2,7 @@
 
 #include "number.h"
 #include "SyntheticNullModel.h"
+#include "SequentialStoppingPolicy.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -48,6 +49,15 @@ struct ValidationParameters
     /// The Unadjusted method's permutation master seed (--permutation-seed; DESIGN.md 8.9); none for
     /// the other methods, whose permutations are not seeded.
     std::optional<std::uint64_t> permutationSeed;
+    /// The Unadjusted method's permutation design: true for the matched design (TotalLogReturnPolicy,
+    /// trade-count-matched permutations), false for the valid-only design (the chosen policy).
+    bool matchedPermutationDesign = true;
+    /// The Unadjusted method's sequential test: matching tolerance and stopping rule (the cap is
+    /// `maxPermutations`).
+    mkc_timeseries::SequentialTestParameters sequentialParameters;
+    /// The Unadjusted method's cap on permutation draws (palvalidator::sequentialPermutationCap);
+    /// the other methods use `permutations`.
+    unsigned long maxPermutations = 20000;
     /// The run's settings as reported (DESIGN.md 9.6): the profile line and every setting with its
     /// source (SettingsReport). Written at the head of the detailed surviving-patterns report and the
     /// bootstrap log; empty when the caller does not give it (the reports then keep their old lines).
