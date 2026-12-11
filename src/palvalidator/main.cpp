@@ -596,6 +596,26 @@ void printStrategyRunOptions(const palvalidator::utils::StrategyRunOptions& runO
     }
 }
 
+/**
+ * @brief Warns that a method's permutation p-values still use the old counting.
+ *
+ * Benjamini-Hochberg, Masters and Romano-Wolf still compare the real pattern with every permutation,
+ * including those on which the statistic is undefined or whose trade count is far from the real
+ * pattern's, so their p-values are miscalibrated (U-shaped on real data). The Unadjusted method's
+ * trade-count-matched sequential test fixes this; moving these methods to it is the follow-up listed
+ * in PR #367 ("Clients still on the old counting").
+ * @param methodName The method's name as printed.
+ */
+void printOldPermutationCountingWarning(const std::string& methodName)
+{
+    std::cout << "\nWARNING: " << methodName << " p-values still use the old permutation counting (every "
+              << "permutation counts, including those on which the statistic is undefined or whose trade count "
+              << "is far from the real pattern's). They are miscalibrated: on real data they pile up near 0 and 1. "
+              << "The Unadjusted method (--method unadjusted) uses the corrected trade-count-matched test; moving "
+              << methodName << " to it is the follow-up listed in PR #367 (\"Clients still on the old counting\")."
+              << std::endl;
+}
+
 // Orchestrator for Masters Validation
 void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config,
                              const ValidationParameters& params,
@@ -607,6 +627,7 @@ void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config
 {
     std::cout << "\nUsing Masters validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Masters");
     
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
@@ -637,6 +658,7 @@ void runValidationForRomanoWolf(std::shared_ptr<ValidatorConfiguration<Num>> con
 {
     std::cout << "\nUsing Romano-Wolf validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Romano-Wolf");
 
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
@@ -667,6 +689,7 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
 {
     std::cout << "\nUsing Benjamini-Hochberg validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Benjamini-Hochberg");
     
     std::cout << "[INFO] False Discovery Rate (FDR) set to: " << params.falseDiscoveryRate << std::endl;
 
