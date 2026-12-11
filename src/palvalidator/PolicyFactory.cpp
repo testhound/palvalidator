@@ -207,7 +207,8 @@ namespace statistics
   // N2_BlockDays for robustness checks (--null-model; makeUnadjustedValidationWrapper).
   //
   // The permutation test is sequential (SequentialStoppingPolicy: Besag-Clifford, a target and a
-  // cap, the cap being the permutation count) with the point-estimate p-value; Acceptance decides
+  // cap; the cap is palvalidator::sequentialPermutationCap, default 20,000, and at least 40
+  // accepted permutations are needed there) with the point-estimate p-value; Acceptance decides
   // which permutations count: TradeCountMatchedAcceptance in the matched design (with
   // TotalLogReturnPolicy), MinimumTradesAcceptance<PolicyType> in the valid-only design. Patterns
   // below the statistic's minimum trade count, or untestable at the cap, are not tested: they do
