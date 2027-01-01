@@ -157,6 +157,10 @@ namespace mkc_timeseries
      * @param masterSeed            The permutations' master seed (DESIGN.md 8.9), given to a
      *                              computation policy constructible from it; std::nullopt (the
      *                              default) for an unseeded policy.
+     * @param sequentialParameters  The sequential test's matching tolerance and stopping rule, given
+     *                              to a computation policy constructible from (seed, parameters);
+     *                              ignored by other computation policies. With the sequential test,
+     *                              numPermutations is the cap on draws.
      *
      * @throws MonteCarloPermutationException If numPermutations is 0 or < 10, if the backtester
      *         does not contain exactly one strategy, or if a seed is given and the computation
@@ -165,13 +169,15 @@ namespace mkc_timeseries
     MonteCarloPermuteMarketChanges (std::shared_ptr<BackTester<Decimal>> backtester,
                                     uint32_t numPermutations,
 				    const Decimal& pValueSignificalLevel = DecimalConstants<Decimal>::SignificantPValue,
-                                    std::optional<std::uint64_t> masterSeed = std::nullopt)
+                                    std::optional<std::uint64_t> masterSeed = std::nullopt,
+                                    const SequentialTestParameters& sequentialParameters = SequentialTestParameters())
       : MonteCarloPermutationTest<Decimal, ReturnType>(),
         mBackTester (backtester),
         mNumPermutations(numPermutations),
         mBaseLineTestStat(DecimalConstants<Decimal>::DecimalZero),
 	mPValueSignificalLevel(pValueSignificalLevel),
-        mMasterSeed(masterSeed)
+        mMasterSeed(masterSeed),
+        mSequentialParameters(sequentialParameters)
     {
       if constexpr (!std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>>)
         if (masterSeed)
@@ -244,10 +250,13 @@ namespace mkc_timeseries
 
   private:
     // The computation policy, seeded when it takes a seed (the constructor rejects a seed it
-    // does not take).
+    // does not take), with the sequential test's parameters when it takes them.
     _ComputationPolicy makeComputationPolicy() const
     {
-      if constexpr (std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>>)
+      if constexpr (std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>,
+                                            const SequentialTestParameters&>)
+        return _ComputationPolicy(mMasterSeed, mSequentialParameters);
+      else if constexpr (std::is_constructible_v<_ComputationPolicy, std::optional<std::uint64_t>>)
         return _ComputationPolicy(mMasterSeed);
       else
         return _ComputationPolicy();
@@ -258,6 +267,7 @@ namespace mkc_timeseries
     Decimal mBaseLineTestStat;
     Decimal  mPValueSignificalLevel;
     std::optional<std::uint64_t> mMasterSeed;
+    SequentialTestParameters mSequentialParameters;
   };
 
 

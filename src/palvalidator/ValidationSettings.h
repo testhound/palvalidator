@@ -41,6 +41,18 @@ namespace palvalidator
     kFixedPerSide
   };
 
+  /// The Unadjusted method's permutation-test design (--permutation-design): which permutations
+  /// count and with which statistic.
+  enum class PermutationDesign
+  {
+    /// The total log return, with permutations whose trade count is within the matching tolerance
+    /// of the real pattern's (the default).
+    kMatched,
+    /// The chosen permutation-test policy's statistic, with the permutations on which it is defined
+    /// (at least its minimum trades and bars).
+    kValidOnly
+  };
+
   /// One setting: its value once known, and where the value came from: the option as typed
   /// ("--permutations"), "prompt", "prompt, default" (Enter) or a fixed source.
   template <typename T> struct Setting
@@ -76,6 +88,18 @@ namespace palvalidator
     Setting<mkc_timeseries::SyntheticNullModel> nullModel;
     /// The Unadjusted method's permutation master seed (--permutation-seed; DESIGN.md 8.9).
     Setting<std::uint64_t> permutationSeed;
+    /// The Unadjusted method's permutation-test design (--permutation-design; default matched).
+    Setting<PermutationDesign> permutationDesign;
+    /// The matched design's trade-count tolerance (--match-tolerance; default 0.25, i.e. +-25%).
+    Setting<double> matchTolerance;
+    /// The Unadjusted method's Besag-Clifford count of extremes (--bc-extremes; default 10).
+    Setting<unsigned int> besagCliffordExtremes;
+    /// The Unadjusted method's target number of accepted permutations (--target-permutations;
+    /// default 1000).
+    Setting<unsigned int> targetPermutations;
+    /// The Unadjusted method's cap on permutation draws (--max-permutations; default 20,000). See
+    /// sequentialPermutationCap for its precedence over --permutations.
+    Setting<unsigned long> maxPermutations;
     Setting<double> riskFreeRatePercent;
     Setting<double> riskPremiumPercent;
     Setting<CostModelKind> costModel;
@@ -147,6 +171,25 @@ namespace palvalidator
   /// The risk parameters as fractions: the prompt's defaults exactly as before ("0.03", "0.05")
   /// when Enter was pressed, otherwise percent / 100. Zero for a setting not set.
   utils::RiskParameters riskParameters(const ValidationSettings& settings);
+
+  /// The permutation-test design: the setting, or the matched design when it is not set.
+  PermutationDesign permutationDesign(const ValidationSettings& settings);
+
+  /// The Unadjusted method's default cap on permutation draws (kDefaultMaxPermutations).
+  inline constexpr unsigned long kDefaultMaxPermutations = 20000;
+
+  /// The Unadjusted method's cap on permutation draws, in order of precedence:
+  /// --max-permutations on the command line; --permutations on the command line; maxPermutations
+  /// in the profile; kDefaultMaxPermutations. A profile's permutations value (shared with the
+  /// Benjamini-Hochberg, Masters and Romano-Wolf methods) does not set it.
+  unsigned long sequentialPermutationCap(const ValidationSettings& settings);
+
+  /// Where sequentialPermutationCap's value comes from: "--max-permutations", "--permutations",
+  /// "profile" or "default".
+  std::string sequentialPermutationCapSource(const ValidationSettings& settings);
+
+  /// The design as reported: "matched" or "valid-only".
+  std::string permutationDesignText(PermutationDesign design);
 
   /// The cost model: the setting, or tick/ATR when it is not set.
   CostModelKind costModelKind(const ValidationSettings& settings);

@@ -111,6 +111,27 @@ void PatternReporter::writeRejectedPatterns(
     
     writeRejectedPatternsHeader(rejectedPatternsFile, rejectedStrategiesWithPValues.size(), 
                                pValueThreshold, method);
+
+    // The Unadjusted method's patterns that were not tested (below the statistic's minimum trade
+    // count, or too few accepted permutations at the cap) have no p-value and are not listed as
+    // rejected; they are counted here, and listed in the permutation p-values file.
+    std::size_t belowMinimum = 0;
+    std::size_t untestable = 0;
+    for (const auto& entry : validation->getPermutationOutcomes())
+    {
+        if (entry.second.getStatus() == mkc_timeseries::PermutationTestStatus::kBelowMinimum)
+            ++belowMinimum;
+        else if (entry.second.getStatus() == mkc_timeseries::PermutationTestStatus::kUntestable)
+            ++untestable;
+    }
+    if (belowMinimum + untestable > 0)
+    {
+        rejectedPatternsFile << "=== Patterns Not Tested ===" << std::endl;
+        rejectedPatternsFile << "Below the minimum trade count (not permuted): " << belowMinimum << std::endl;
+        rejectedPatternsFile << "Untestable (too few accepted permutations at the cap): " << untestable << std::endl;
+        rejectedPatternsFile << "These have no p-value; they are listed in the permutation p-values file."
+                             << std::endl << std::endl;
+    }
     
     if (rejectedStrategiesWithPValues.empty())
     {

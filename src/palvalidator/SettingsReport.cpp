@@ -54,6 +54,27 @@ namespace palvalidator
       if (method == ValidationMethod::Unadjusted && s.permutationSeed.isSet())
         os << "Permutation Seed: " << config::seedText(*s.permutationSeed.value) << sourceSuffix(s.permutationSeed)
            << "\n";
+      if (method == ValidationMethod::Unadjusted) {
+        auto orDefault = [](const auto& setting) {
+          return setting.isSet() ? sourceSuffix(setting) : std::string(" (default)");
+        };
+        const PermutationDesign design = permutationDesign(s);
+        os << "Permutation Design: " << permutationDesignText(design);
+        if (design == PermutationDesign::kMatched)
+          os << " (total log return; a permutation counts when its trade count is within +-"
+             << s.matchTolerance.value.value_or(0.25) * 100.0 << "% of the real pattern's)";
+        else
+          os << " (the policy's statistic; a permutation counts when the statistic is defined on it)";
+        os << orDefault(s.permutationDesign) << "\n";
+        if (design == PermutationDesign::kMatched)
+          os << "Match Tolerance: " << s.matchTolerance.value.value_or(0.25) << orDefault(s.matchTolerance) << "\n";
+        os << "Sequential Stopping: Besag-Clifford " << s.besagCliffordExtremes.value.value_or(10u) << " extremes"
+           << orDefault(s.besagCliffordExtremes) << ", target " << s.targetPermutations.value.value_or(1000u)
+           << " accepted permutations" << orDefault(s.targetPermutations)
+           << ", cap " << sequentialPermutationCap(s) << " permutations (" << sequentialPermutationCapSource(s)
+           << "; at least " << mkc_timeseries::SequentialStoppingPolicy().getMinAcceptedAtCap()
+           << " accepted there); patterns below the statistic's minimum trade count are not tested\n";
+      }
       os << "P-Value Threshold: " << Num(s.pValueThreshold.value.value_or(0.05)) << sourceSuffix(s.pValueThreshold)
          << "\n";
       if (method == ValidationMethod::BenjaminiHochberg)

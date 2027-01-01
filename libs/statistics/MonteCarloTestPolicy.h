@@ -509,6 +509,75 @@ public:
   };
 
   /**
+   * @class TotalLogReturnPolicy
+   * @brief Permutation test statistic: the strategy's total log return over the backtest.
+   *
+   * The sum of log(1 + r) over the strategy's high-resolution bar returns (closed trades and
+   * positions still open at the end, marked to market): the same series
+   * RegularizedLogProfitFactorPolicy reads, from BackTester::getAllHighResReturns, gross of trading
+   * costs. Each bar's growth 1 + r is floored at StatUtils::DefaultRuinEps before the log, the ruin
+   * floor the other log-return statistics use. The sum is taken in double precision and returned as
+   * a Decimal. A backtest with no trades or no bars has a total log return of 0.
+   *
+   * Unlike the ratio statistics, the total log return is defined for any number of trades, so it
+   * needs no substitute value: in the Unadjusted method's matched design (TradeCountMatchedAcceptance)
+   * every accepted permutation has a trade count close to the real pattern's. The minimum number of
+   * trades applies to the real pattern only: below it the pattern is not tested.
+   *
+   * @tparam Decimal Numeric type (e.g., num::DefaultNumber).
+   */
+  template <class Decimal>
+  class TotalLogReturnPolicy
+  {
+  public:
+    /**
+     * @brief The total log return of a single-strategy backtest.
+     * @param bt A backtester holding exactly one strategy, already backtested.
+     * @return Sum of log(max(1 + r, ruin floor)) over the high-resolution bar returns; 0 without bars.
+     * @throws BackTesterException if bt does not hold exactly one strategy.
+     */
+    static Decimal getPermutationTestStatistic(std::shared_ptr<BackTester<Decimal>> bt)
+    {
+      if (bt->getNumStrategies() != 1)
+        throw BackTesterException(
+          "TotalLogReturnPolicy::getPermutationTestStatistic - expected one strategy, got "
+          + std::to_string(bt->getNumStrategies()));
+
+      auto strat = *(bt->beginStrategies());
+      const std::vector<Decimal> barSeries = bt->getAllHighResReturns(strat.get());
+      return Decimal(totalLogReturn(barSeries));
+    }
+
+    /**
+     * @brief The total log return of a series of percent-as-fraction bar returns.
+     * @param barReturns Bar returns as fractions (0.01 = 1%).
+     * @return Sum of log(max(1 + r, StatUtils::DefaultRuinEps)), in double precision.
+     */
+    static double totalLogReturn(const std::vector<Decimal>& barReturns)
+    {
+      double sum = 0.0;
+      for (const auto& r : barReturns)
+        sum += std::log(std::max(1.0 + num::to_double(r), StatUtils<Decimal>::DefaultRuinEps));
+      return sum;
+    }
+
+    /**
+     * @brief The minimum number of real trades for the pattern to be tested.
+     * @return 9, the bootstrap's and the previous default statistic's minimum.
+     */
+    static unsigned int getMinStrategyTrades() { return 9; }
+
+    /**
+     * @brief The value the old counting substitutes below the minimum (kept for the interface).
+     * @return 0, the total log return of no trades.
+     */
+    static Decimal getMinTradeFailureTestStatistic()
+    {
+      return DecimalConstants<Decimal>::DecimalZero;
+    }
+  };
+
+  /**
    * @class CumulativeReturnPolicy
    * @brief Permutation test policy using the cumulative return from closed-trade history.
    *

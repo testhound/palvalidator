@@ -70,6 +70,9 @@
 #include "filtering/PerformanceFilter.h"
 #include "filtering/MetaStrategyAnalyzer.h"
 #include "filtering/TradingHurdleCalculator.h"
+#include "diagnostics/DetectableEdge.h"
+#include "diagnostics/PermutationPValueSummary.h"
+#include "diagnostics/PermutationPowerSummary.h"
 #include "filtering/BootstrapRobustnessAnalyzer.h"
 
 // Reporting modules
@@ -457,6 +460,84 @@ void generateReports(const std::vector<std::shared_ptr<PalStrategy<Num>>>& strat
     // The function is kept for potential future reporting functionality
 }
 
+// The power the permutation diagnostics' detectable edge is computed at.
+constexpr double kDetectionPower = 0.80;
+
+/**
+ * @brief The permutation stage's diagnostics (pal-validation-pipeline-assessment.md, sections 3.6
+ *        and 3.7): the tested patterns' p-values against what data with no edge gives, and the
+ *        test's power by trade count.
+ *
+ * Each tested pattern is backtested again over the out-of-sample range, as the bootstrap stage
+ * does, for its closed trades' gross log returns (the spread for the detectable edge) and its
+ * trades per year; the detectable edge is compared with the pattern's profit target. Reporting
+ * only: nothing is selected.
+ * @param outcomes Every pattern's permutation-test outcome.
+ * @param config The run's configuration (security, date ranges).
+ * @param pValueThreshold The selection threshold, also the detectable edge's alpha.
+ * @param stopping The sequential test's stopping rule, for each pattern's p-value distribution
+ *        with no edge.
+ * @param maxDraws The sequential test's cap on permutation draws.
+ * @param os The stream the reports are written to.
+ */
+void writePermutationDiagnostics(
+    const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, mkc_timeseries::PermutationTestOutcome<Num>>>&
+        outcomes,
+    std::shared_ptr<ValidatorConfiguration<Num>> config, double pValueThreshold,
+    const mkc_timeseries::SequentialStoppingPolicy& stopping, std::uint32_t maxDraws, std::ostream& os)
+{
+    using palvalidator::diagnostics::DetectableEdge;
+    using palvalidator::diagnostics::PatternPower;
+
+    const auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
+
+    std::vector<palvalidator::diagnostics::TestedPValue> pValues;
+    std::vector<PatternPower> powers;
+    std::size_t untested = 0;
+    for (const auto& [strategy, outcome] : outcomes)
+    {
+        if (!outcome.isTested())
+        {
+            ++untested;
+            continue;
+        }
+        pValues.emplace_back(
+            num::to_double(outcome.getPValue()),
+            palvalidator::diagnostics::SequentialNullDistribution::forTestedPattern(
+                stopping.getBesagCliffordExtremes(), stopping.getTargetAccepted(), stopping.getMinAcceptedAtCap(),
+                maxDraws, outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kBesagClifford,
+                outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kCap, outcome.getAccepted(),
+                outcome.getDraws()));
+
+        auto portfolio = std::make_shared<Portfolio<Num>>(strategy->getStrategyName() + " Portfolio");
+        portfolio->addSecurity(config->getSecurity());
+        auto clone = strategy->clone2(portfolio);
+        auto backtester =
+            mkc_timeseries::BackTesterFactory<Num>::backTestStrategy(clone, timeFrame, config->getOosDateRange());
+
+        std::vector<double> tradeLogReturns;
+        for (const auto& trade : backtester->getClosedTradeLevelReturns(clone.get()))
+        {
+            double logReturn = 0.0;
+            for (const auto& r : trade.getDailyReturns())
+                logReturn += std::log1p(num::to_double(r));
+            tradeLogReturns.push_back(logReturn);
+        }
+        const double tradesPerYear = tradeLogReturns.empty() ? 0.0 : backtester->getEstimatedAnnualizedTrades();
+        const DetectableEdge edge(tradeLogReturns, tradesPerYear, pValueThreshold, kDetectionPower);
+        const double profitTarget = strategy->getPalPattern()->getProfitTargetAsDecimal().getAsDouble() / 100.0;
+        powers.emplace_back(tradeLogReturns.size(),
+                            edge.isDefined() ? std::optional<double>(edge.getPerTradeEdge()) : std::nullopt,
+                            edge.isDefined() ? std::optional<double>(edge.getAnnualizedEdge()) : std::nullopt,
+                            profitTarget);
+    }
+
+    palvalidator::diagnostics::PermutationPValueSummary(std::move(pValues), pValueThreshold).write(os);
+    os << "\n";
+    palvalidator::diagnostics::PermutationPowerSummary(std::move(powers), untested, pValueThreshold, kDetectionPower)
+        .write(os);
+}
+
 // This is the common worker function that runs the validation and prints results.
 // It is called by the higher-level functions AFTER the validation object has been created.
 void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
@@ -487,6 +568,47 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
             partitionByFamily);
  
         std::cout << "\nMonte Carlo validation completed." << std::endl;
+
+        // Every pattern's permutation-test outcome (the Unadjusted method's sequential test): the
+        // per-pattern p-value file, and the counts by status. Only tested patterns were selected
+        // from; the p-value of 1 given to the others is a placeholder.
+        const auto outcomes = validation->getPermutationOutcomes();
+        if (!outcomes.empty())
+        {
+            std::size_t tested = 0, belowMinimum = 0, untestable = 0, bc = 0, target = 0, cap = 0;
+            unsigned long long draws = 0;
+            for (const auto& entry : outcomes)
+            {
+                const auto& outcome = entry.second;
+                tested += outcome.isTested();
+                belowMinimum += outcome.getStatus() == mkc_timeseries::PermutationTestStatus::kBelowMinimum;
+                untestable += outcome.getStatus() == mkc_timeseries::PermutationTestStatus::kUntestable;
+                bc += outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kBesagClifford;
+                target += outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kTarget;
+                cap += outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kCap;
+                draws += outcome.getDraws();
+            }
+            std::cout << "Patterns: " << outcomes.size() << "; tested " << tested << ", below the minimum trade count "
+                      << belowMinimum << " (not permuted), untestable at the cap " << untestable << std::endl;
+            std::cout << "Sampling stopped by: Besag-Clifford " << bc << ", target " << target << ", cap " << cap
+                      << "; permutations drawn " << draws << std::endl;
+            const std::string pValueFileName = createPermutationPValuesFileName(
+                config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
+            writePermutationPValues(outcomes, pValueFileName);
+            std::cout << "Per-pattern permutation p-values written to: " << pValueFileName << std::endl;
+
+            const std::string diagnosticsFileName = createPermutationDiagnosticsFileName(
+                config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
+            std::ofstream diagnosticsFile(diagnosticsFileName);
+            TeeStream diagnosticsLog(std::cout, diagnosticsFile);
+            diagnosticsLog << std::endl;
+            writePermutationDiagnostics(outcomes, config, num::to_double(params.pValueThreshold),
+                                        params.sequentialParameters.getStoppingPolicy(),
+                                        static_cast<std::uint32_t>(params.maxPermutations), diagnosticsLog);
+            diagnosticsLog << std::flush;
+            std::cout << "Permutation diagnostics written to: " << diagnosticsFileName << std::endl;
+        }
+
         std::cout << "Number of surviving strategies = " << validation->getNumSurvivingStrategies() << std::endl;
  
         if (validation->getNumSurvivingStrategies() > 0)
@@ -566,6 +688,26 @@ void printStrategyRunOptions(const palvalidator::utils::StrategyRunOptions& runO
     }
 }
 
+/**
+ * @brief Warns that a method's permutation p-values still use the old counting.
+ *
+ * Benjamini-Hochberg, Masters and Romano-Wolf still compare the real pattern with every permutation,
+ * including those on which the statistic is undefined or whose trade count is far from the real
+ * pattern's, so their p-values are miscalibrated (U-shaped on real data). The Unadjusted method's
+ * trade-count-matched sequential test fixes this; moving these methods to it is the follow-up listed
+ * in PR #367 ("Clients still on the old counting").
+ * @param methodName The method's name as printed.
+ */
+void printOldPermutationCountingWarning(const std::string& methodName)
+{
+    std::cout << "\nWARNING: " << methodName << " p-values still use the old permutation counting (every "
+              << "permutation counts, including those on which the statistic is undefined or whose trade count "
+              << "is far from the real pattern's). They are miscalibrated: on real data they pile up near 0 and 1. "
+              << "The Unadjusted method (--method unadjusted) uses the corrected trade-count-matched test; moving "
+              << methodName << " to it is the follow-up listed in PR #367 (\"Clients still on the old counting\")."
+              << std::endl;
+}
+
 // Orchestrator for Masters Validation
 void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config,
                              const ValidationParameters& params,
@@ -577,6 +719,7 @@ void runValidationForMasters(std::shared_ptr<ValidatorConfiguration<Num>> config
 {
     std::cout << "\nUsing Masters validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Masters");
     
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
@@ -607,6 +750,7 @@ void runValidationForRomanoWolf(std::shared_ptr<ValidatorConfiguration<Num>> con
 {
     std::cout << "\nUsing Romano-Wolf validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Romano-Wolf");
 
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
@@ -637,6 +781,7 @@ void runValidationForBenjaminiHochberg(std::shared_ptr<ValidatorConfiguration<Nu
 {
     std::cout << "\nUsing Benjamini-Hochberg validation with " << policyName
               << " and " << params.permutations << " permutations." << std::endl;
+    printOldPermutationCountingWarning("Benjamini-Hochberg");
     
     std::cout << "[INFO] False Discovery Rate (FDR) set to: " << params.falseDiscoveryRate << std::endl;
 
@@ -669,7 +814,11 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
                                 const palvalidator::utils::StrategyRunOptions& runOptions)
 {
     std::cout << "\nUsing Unadjusted validation with " << policyName
-              << " and " << params.permutations << " permutations." << std::endl;
+              << ", sequential permutations (" << (params.matchedPermutationDesign ? "matched" : "valid-only")
+              << " design; Besag-Clifford " << params.sequentialParameters.getStoppingPolicy().getBesagCliffordExtremes()
+              << ", target " << params.sequentialParameters.getStoppingPolicy().getTargetAccepted()
+              << ", cap " << params.maxPermutations << " with at least "
+              << params.sequentialParameters.getStoppingPolicy().getMinAcceptedAtCap() << " accepted)." << std::endl;
  
     if (partitionByFamily) {
         std::cout << "Pattern partitioning: By detailed family (Category, SubType, Direction)" << std::endl;
@@ -677,13 +826,22 @@ void runValidationForUnadjusted(std::shared_ptr<ValidatorConfiguration<Num>> con
     printStrategyRunOptions(runOptions);
  
     try {
-        auto validation = statistics::PolicyFactory::createUnadjustedValidation(
-            policyName,
-            params.permutations,
-            runOptions.getSameDayExits(),
-            runOptions.toStrategyOptions(),
-            params.nullModel,
-            params.permutationSeed);
+        auto validation = params.matchedPermutationDesign
+            ? statistics::PolicyFactory::createUnadjustedMatchedValidation(
+                  params.maxPermutations,
+                  runOptions.getSameDayExits(),
+                  runOptions.toStrategyOptions(),
+                  params.nullModel,
+                  params.permutationSeed,
+                  params.sequentialParameters)
+            : statistics::PolicyFactory::createUnadjustedValidation(
+                  policyName,
+                  params.maxPermutations,
+                  runOptions.getSameDayExits(),
+                  runOptions.toStrategyOptions(),
+                  params.nullModel,
+                  params.permutationSeed,
+                  params.sequentialParameters);
         runValidationWorker(std::move(validation), config, params, ValidationMethod::Unadjusted, policyName,
                             numBootstrapSamples, partitionByFamily, tradeLevelBootstrapping, runOptions);
     } catch (const std::exception& e) {
@@ -726,7 +884,9 @@ void usage()
     printf("an option the run does not use (for example --false-discovery-rate with Masters) is an error.\n");
     printf("  --pipeline full|permutation-only|bootstrap-only : Pipeline mode (default full)\n");
     printf("  --survivor-file FILE      : Bootstrap-only: the Monte Carlo permutation survivors file\n");
-    printf("  --permutations N          : Number of permutations (default 10000)\n");
+    printf("  --permutations N          : Number of permutations (default 10000). Masters, Romano-Wolf,\n");
+    printf("                BH: the fixed count. Unadjusted: given here, the cap on draws unless\n");
+    printf("                --max-permutations is also given (a profile's value does not set the cap)\n");
     printf("  --p-value-threshold P     : p-value threshold, 0 < P < 1 (default 0.05)\n");
     printf("  --bootstrap-samples N     : Number of bootstrap samples (default 15000)\n");
     printf("  --bootstrap-type trade|bar : Bootstrap type (default trade)\n");
@@ -752,6 +912,19 @@ void usage()
     printf("                (default 0xbeefbeefc0ffee00, the bootstraps' master seed). Each strategy's\n");
     printf("                permutations come from streams keyed on it and the pattern, so the results do\n");
     printf("                not depend on the thread count or scheduling\n");
+    printf("  --permutation-design matched|valid-only : The Unadjusted method's permutation design.\n");
+    printf("                matched (the default): the total log return, counting only permutations\n");
+    printf("                whose trade count is within --match-tolerance of the real pattern's.\n");
+    printf("                valid-only: the chosen policy's statistic, counting permutations on which\n");
+    printf("                it is defined\n");
+    printf("  --match-tolerance T       : Matched design: the trade-count tolerance, 0 < T < 10 (default\n");
+    printf("                0.25: from real/1.25 to real*1.25 trades)\n");
+    printf("  --bc-extremes H           : Unadjusted: stop when H permutations are as extreme as the real\n");
+    printf("                pattern (Besag-Clifford; default 10)\n");
+    printf("  --target-permutations N   : Unadjusted: stop after N accepted permutations (default 1000)\n");
+    printf("  --max-permutations N      : Unadjusted: the cap on permutations drawn (default 20000).\n");
+    printf("                Precedence: --max-permutations, then --permutations (command line only),\n");
+    printf("                then the profile's maxPermutations, then 20000\n");
     printf("  --risk-free-rate PCT      : Full and bootstrap-only: risk-free rate in %% (default 3)\n");
     printf("  --risk-premium PCT        : Full and bootstrap-only: risk premium in %% (default 5)\n");
     printf("  --cost-model tick-atr|fixed : Full and bootstrap-only: the trade cost model the bootstrap\n");
@@ -1053,7 +1226,26 @@ int main(int argc, char **argv)
                 ? " default: the configured default" : ": the configured default";
     }
 
-    if (permutationMode) {
+    // The Unadjusted method's permutation design (--permutation-design; default matched). The
+    // matched design's statistic is the total log return (TotalLogReturnPolicy), not a policy
+    // chosen here: the policy question is not asked, and a policy other than "default" is an error.
+    const bool matchedUnadjusted = permutationMode && validationMethod == ValidationMethod::Unadjusted &&
+        palvalidator::permutationDesign(settings) == palvalidator::PermutationDesign::kMatched;
+    if (matchedUnadjusted) {
+        if (settings.permutationPolicy.isSet() && *settings.permutationPolicy.value != "default") {
+            std::cout << "Error: " << settings.permutationPolicy.source
+                      << " is not used by this run: the Unadjusted method's matched permutation design (the "
+                         "default) uses the total log return; give --permutation-design valid-only to choose "
+                         "a policy." << std::endl;
+            return 1;
+        }
+        selectedPolicy = "TotalLogReturnPolicy";
+        selectedPolicySource = "the matched permutation design";
+        std::cout << "\nPermutation-test statistic: total log return [TotalLogReturnPolicy] ("
+                  << selectedPolicySource << ")" << std::endl;
+    }
+
+    if (permutationMode && !matchedUnadjusted) {
         if (commandLinePolicy) {
             std::cout << "\nPermutation-test policy: " << statistics::PolicySelector::describe(selectedPolicy)
                       << " (" << selectedPolicySource << ")" << std::endl;
@@ -1096,6 +1288,25 @@ int main(int argc, char **argv)
         settings.permutationSeed.set(palvalidator::config::kDefaultCrnMasterSeed, "default");
     if (permutationMode && validationMethod == ValidationMethod::Unadjusted)
         params.permutationSeed = settings.permutationSeed.value;
+
+    // The Unadjusted method's sequential permutation test: the design, the matching tolerance and
+    // the stopping rule (Besag-Clifford count, target) and the cap (sequentialPermutationCap).
+    params.maxPermutations = palvalidator::sequentialPermutationCap(settings);
+    params.matchedPermutationDesign =
+        palvalidator::permutationDesign(settings) == palvalidator::PermutationDesign::kMatched;
+    try {
+        params.sequentialParameters = mkc_timeseries::SequentialTestParameters(
+            settings.matchTolerance.value.value_or(0.25),
+            settings.besagCliffordExtremes.value.value_or(10u),
+            settings.targetPermutations.value.value_or(1000u));
+    }
+    catch (const std::invalid_argument&) {
+        std::cout << "Error: the target number of permutations (--target-permutations, "
+                  << settings.targetPermutations.value.value_or(1000u)
+                  << ") must be at least the Besag-Clifford count (--bc-extremes, "
+                  << settings.besagCliffordExtremes.value.value_or(10u) << ")." << std::endl;
+        return 1;
+    }
 
     // Risk parameters, asked in the bootstrap modes only: only the meta-strategy uses them
     // (DESIGN.md 9.6, decision 6).

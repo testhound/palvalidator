@@ -50,10 +50,11 @@ namespace palvalidator
     Kind kindOf(const std::string& key)
     {
       if (key == "permutations" || key == "bootstrapSamples" || key == "maxHoldingBarsLong" ||
-          key == "maxHoldingBarsShort" || key == "permutationSeed")
+          key == "maxHoldingBarsShort" || key == "permutationSeed" || key == "bcExtremes" ||
+          key == "targetPermutations" || key == "maxPermutations")
         return Kind::WholeNumber;
       if (key == "pValueThreshold" || key == "falseDiscoveryRate" || key == "riskFreeRatePercent" ||
-          key == "riskPremiumPercent" || key == "costPerSidePercent")
+          key == "riskPremiumPercent" || key == "costPerSidePercent" || key == "matchTolerance")
         return Kind::Number;
       if (key == "sameDayExits" || key == "partitionByFamily")
         return Kind::Boolean;

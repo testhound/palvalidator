@@ -7,6 +7,7 @@
 #include "DateRange.h"
 #include "PalStrategy.h"
 #include "PermutationStatisticsCollector.h"
+#include "PermutationTestOutcome.h"
 #include "number.h"
 
 using namespace mkc_timeseries;
@@ -86,4 +87,17 @@ public:
      */
     virtual void setStrategyOptions(const mkc_timeseries::StrategyOptions& strategyOptions,
                                     bool sameDayExits) = 0;
+
+    /**
+     * @brief Every pattern's permutation-test outcome from the last run, in pattern-file order,
+     *        including the patterns that were not tested (below the minimum, untestable at the
+     *        cap); for the per-pattern p-value file.
+     * @return (strategy, outcome) pairs; empty for methods that do not run the sequential test
+     *         (only the Unadjusted method does).
+     */
+    virtual std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, PermutationTestOutcome<Num>>>
+    getPermutationOutcomes() const
+    {
+        return {};
+    }
 };
