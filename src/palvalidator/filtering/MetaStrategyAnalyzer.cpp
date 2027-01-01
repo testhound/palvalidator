@@ -4,6 +4,9 @@
 #include <numeric>
 #include <iomanip>
 #include <map>
+#include <cmath>
+#include <sstream>
+#include <stdexcept>
 #include "BackTester.h"
 #include "Portfolio.h"
 #include "DecimalConstants.h"
@@ -402,6 +405,39 @@ namespace palvalidator
     {
       return mHurdleCalculator.calculateHurdles(Num(bt.getEstimatedAnnualizedTrades()),
 						bt.getClosedPositionHistory().getMeanRoundTripCost(*mCostModel));
+    }
+
+    meta::MetaLevelZeroTrades MetaStrategyAnalyzer::backTestLevelZero(
+        const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+        std::shared_ptr<Security<Num>> baseSecurity,
+        const DateRange& dates,
+        TimeFrame::Duration timeFrame,
+        const StrategyOptions& metaStrategyOptions,
+        bool sameDayExits) const
+    {
+      // Level 0's configuration and backtest, as the analysis builds them.
+      const auto configs = createPyramidConfigurations(metaStrategyOptions);
+      const auto& levelZero = configs.front();
+      if (levelZero.getPyramidLevel() != meta::kDecisivePyramidLevel)
+        throw std::logic_error("backTestLevelZero: the first pyramid configuration is not level 0");
+      std::ostringstream unused;
+      const auto result = runPyramidBacktest(levelZero, survivingStrategies, baseSecurity, dates, timeFrame, unused,
+                                             sameDayExits);
+      const auto& bt = result.getBacktester();
+
+      std::vector<double> tradeLogReturns;
+      for (const auto& trade : bt->getClosedPositionHistory().getTradeLevelReturns(*mCostModel))
+        {
+          double logReturn = 0.0;
+          for (const auto& r : trade.getDailyReturns())
+            logReturn += std::log1p(num::to_double(r));
+          tradeLogReturns.push_back(logReturn);
+        }
+
+      const auto hurdles = costHurdles(*bt);
+      return meta::MetaLevelZeroTrades(std::move(tradeLogReturns), bt->getEstimatedAnnualizedTrades(),
+                                       bt->getBacktestDurationYears(), num::to_double(hurdles.getBaseHurdle()),
+                                       num::to_double(hurdles.getStressHurdle()));
     }
 
     /**

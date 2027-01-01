@@ -201,6 +201,17 @@ namespace palvalidator
     f.historicDataFormat = mkc_palsetup::FileOperations::validatorFileFormat(f.timeFrame);
     periodDates(split, "inSample", f.inSampleStartDate, f.inSampleEndDate);
     periodDates(split, "outOfSample", f.oosStartDate, f.oosEndDate);
+    // The reserve may be empty (no bars, null dates) or, in an older file, absent.
+    if (split.IsObject() && split.HasMember("reserved"))
+      {
+        const rapidjson::Value& reserved = split["reserved"];
+        if (reserved.IsObject() && reserved.HasMember("first") && reserved.HasMember("last") &&
+            !reserved["first"].IsNull() && !reserved["last"].IsNull())
+          {
+            setup.reservedStartDate = stringMember(reserved, "first", "split.reserved");
+            setup.reservedEndDate = stringMember(reserved, "last", "split.reserved");
+          }
+      }
 
     setup.longSide = readSide(doc, "long", setup.targetMultiple, setup.warnings);
     setup.shortSide = readSide(doc, "short", setup.targetMultiple, setup.warnings);

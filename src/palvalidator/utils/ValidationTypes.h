@@ -3,6 +3,7 @@
 #include "number.h"
 #include "SyntheticNullModel.h"
 #include "SequentialStoppingPolicy.h"
+#include "holdout/HoldoutRequest.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -62,6 +63,9 @@ struct ValidationParameters
     /// source (SettingsReport). Written at the head of the detailed surviving-patterns report and the
     /// bootstrap log; empty when the caller does not give it (the reports then keep their old lines).
     std::string settingsReport;
+    /// --holdout: the settings file's reserved period, read once at the end if the level-0
+    /// meta-strategy passes (pal-validation-pipeline-assessment.md, section 3.1); none without it.
+    std::optional<palvalidator::holdout::HoldoutRequest> holdout;
 };
 
 /**

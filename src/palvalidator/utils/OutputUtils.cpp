@@ -125,6 +125,16 @@ std::string createPermutationDiagnosticsFileName(const std::string& securitySymb
         + "_PermutationDiagnostics_" + getCurrentTimestamp() + ".txt";
 }
 
+std::string createHoldoutFileName(const std::string& securitySymbol,
+                                  ValidationMethod method,
+                                  bool sameDayExits,
+                                  mkc_timeseries::SyntheticNullModel nullModel)
+{
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
+    std::filesystem::create_directories(methodDir);
+    return methodDir + "/" + securitySymbol + "_" + methodDir + "_Holdout_" + getCurrentTimestamp() + ".txt";
+}
+
 template<typename Num>
 void writePermutationPValues(
     const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, PermutationTestOutcome<Num>>>& outcomes,
