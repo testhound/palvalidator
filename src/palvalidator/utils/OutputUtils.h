@@ -156,6 +156,20 @@ std::string createPermutationDiagnosticsFileName(const std::string& securitySymb
                                                  mkc_timeseries::SyntheticNullModel nullModel);
 
 /**
+ * @brief Create the holdout report filename, next to the bootstrap log
+ *        (pal-validation-pipeline-assessment.md, section 3.1)
+ * @param securitySymbol Symbol of the security being validated
+ * @param method Validation method being used
+ * @param sameDayExits Whether same day exits are enabled
+ * @param nullModel The synthetic null model
+ * @return <method dir>/<SYM>_<method dir>_Holdout_<timestamp>.txt (the directory is created)
+ */
+std::string createHoldoutFileName(const std::string& securitySymbol,
+                                  ValidationMethod method,
+                                  bool sameDayExits,
+                                  mkc_timeseries::SyntheticNullModel nullModel);
+
+/**
  * @brief Create the per-pattern permutation p-value filename, next to the permutation survivors file
  * @param securitySymbol Symbol of the security being validated
  * @param method Validation method being used

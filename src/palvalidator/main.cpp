@@ -73,6 +73,10 @@
 #include "diagnostics/DetectableEdge.h"
 #include "diagnostics/PermutationPValueSummary.h"
 #include "diagnostics/PermutationPowerSummary.h"
+#include "holdout/HoldoutDecision.h"
+#include "holdout/HoldoutPlan.h"
+#include "holdout/HoldoutReadLog.h"
+#include "holdout/HoldoutRequest.h"
 #include "filtering/BootstrapRobustnessAnalyzer.h"
 
 // Reporting modules
@@ -200,6 +204,205 @@ filterSurvivingStrategiesByPerformance(
     return results.getAcceptedStrategies();
 }
 
+/**
+ * @brief The holdout a --holdout run reads: the settings file's reserved period, checked.
+ * @param setup The settings file's contents.
+ * @param config The run's configuration (security, out-of-sample range).
+ * @param pipelineMode The run's pipeline mode.
+ * @return The request, with the read log next to the settings file.
+ * @throws std::runtime_error if the reserve is empty, is not after the out-of-sample period or
+ *         goes past the data, or the pipeline does not run the bootstrap stage.
+ */
+palvalidator::holdout::HoldoutRequest makeHoldoutRequest(const palvalidator::SettingsModeSetup& setup,
+                                                         const ValidatorConfiguration<Num>& config,
+                                                         PipelineMode pipelineMode)
+{
+    if (pipelineMode == PipelineMode::PermutationOnly)
+        throw std::runtime_error("the permutation-only pipeline runs no meta-strategy, so there is nothing to read "
+                                 "the holdout for");
+    if (setup.reservedStartDate.empty())
+        throw std::runtime_error("the settings file " + setup.settingsFile +
+                                 " has no reserved period (split.reserved is empty); make one with palsetup's reserve "
+                                 "percentage or palsearch --setup --oos-end");
+    const std::string& first = setup.reservedStartDate;
+    const std::string& last = setup.reservedEndDate;
+    if ((first.size() > 8) != (last.size() > 8))
+        throw std::runtime_error("the reserved period's dates " + first + " and " + last + " are not in the same form");
+    const DateRange dates = (first.size() > 8)
+        ? DateRange(boost::posix_time::from_iso_string(first), boost::posix_time::from_iso_string(last))
+        : DateRange(boost::gregorian::from_undelimited_string(first), boost::gregorian::from_undelimited_string(last));
+    if (dates.getFirstDateTime() <= config.getOosDateRange().getLastDateTime())
+        throw std::runtime_error("the reserved period starts at " + first +
+                                 ", not after the out-of-sample period");
+    if (dates.getLastDateTime() > config.getSecurity()->getTimeSeries()->getLastDateTime())
+        throw std::runtime_error("the reserved period ends at " + last + ", after the data's last bar");
+    const std::string symbol = config.getSecurity()->getSymbol();
+    const std::filesystem::path readLog =
+        (std::filesystem::absolute(setup.settingsFile).lexically_normal().parent_path() / (symbol + "_holdout_reads.txt"));
+    return palvalidator::holdout::HoldoutRequest(dates, first, last, symbol, setup.dataContentHash, readLog);
+}
+
+// The power the holdout decision's detectable edge is stated at, before the holdout is read.
+constexpr double kHoldoutDetectionPower = 0.80;
+
+namespace
+{
+  /// A date range's length in years, as BackTester::getBacktestDurationYears() measures it.
+  double rangeYears(const DateRange& range)
+  {
+    const auto seconds = (range.getLastDateTime() - range.getFirstDateTime()).total_seconds();
+    return seconds > 0 ? static_cast<double>(seconds) / (365.25 * 24.0 * 3600.0) : 0.0;
+  }
+
+  std::string percentText(double fraction)
+  {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(2) << 100.0 * fraction << "%";
+    return os.str();
+  }
+}
+
+/**
+ * @brief The holdout decision (pal-validation-pipeline-assessment.md, section 3.1): the level-0
+ *        meta-strategy, backtested once over the settings file's reserved period.
+ *
+ * The holdout is read only if the meta-strategy passed out of sample; otherwise it stays unread.
+ * Before reading, the decision rule and its power (from the out-of-sample trades) are written,
+ * and earlier reads of any of the reserved bars are listed from the read log: a repeat read is
+ * still made, but reported as no longer unbiased. After reading, the read is recorded in the log.
+ * @param analyzer The analyzer that analyzed the meta-strategy out of sample.
+ * @param strategies The meta-strategy's strategies.
+ * @param baseSecurity The security.
+ * @param oosDates The out-of-sample range.
+ * @param timeFrame The bars' time frame.
+ * @param metaStrategyOptions The meta-strategy's options (holding periods).
+ * @param sameDayExits Whether same-day exits are allowed.
+ * @param holdout The reserved period and the read log.
+ * @param alpha The t-test's significance level (the run's p-value threshold).
+ * @param os Where the report goes.
+ */
+void readHoldout(const MetaStrategyAnalyzer& analyzer,
+                 const std::vector<std::shared_ptr<PalStrategy<Num>>>& strategies,
+                 std::shared_ptr<Security<Num>> baseSecurity,
+                 const DateRange& oosDates,
+                 TimeFrame::Duration timeFrame,
+                 const mkc_timeseries::StrategyOptions& metaStrategyOptions,
+                 bool sameDayExits,
+                 const palvalidator::holdout::HoldoutRequest& holdout,
+                 double alpha,
+                 std::ostream& os)
+{
+    using namespace palvalidator::holdout;
+
+    os << "\n" << std::string(80, '=') << "\n";
+    os << "HOLDOUT (reserved period " << holdout.getFirstText() << " to " << holdout.getLastText() << ")\n";
+    os << std::string(80, '=') << "\n";
+
+    if (!analyzer.didMetaStrategyPass())
+    {
+        os << "Not read: the level-0 meta-strategy did not pass out of sample. The reserved period stays unread.\n";
+        return;
+    }
+
+    // The decision rule and its power, stated before the holdout is read.
+    const double holdoutYears = rangeYears(holdout.getDates());
+    const auto oos = analyzer.backTestLevelZero(strategies, baseSecurity, oosDates, timeFrame, metaStrategyOptions,
+                                                sameDayExits);
+    const HoldoutPlan plan(oos.getTradeLogReturns(), oos.getTradesPerYear(), holdoutYears, alpha,
+                           kHoldoutDetectionPower);
+    os << "Decision rule, stated before reading: the level-0 meta-strategy (" << strategies.size()
+       << " patterns), net of the run's cost model, passes if\n"
+       << "  1. a one-sided t-test finds its mean trade log return above 0 at p <= " << alpha << ", and\n"
+       << "  2. its annualized return is above the hurdle (the larger of the base and the stress hurdle\n"
+       << "     for its holdout trades, as the meta-strategy's gates use).\n";
+    os << "Out of sample: " << plan.getOosTradeCount() << " trades, " << std::fixed << std::setprecision(1)
+       << plan.getTradesPerYear() << " per year, annualized return " << percentText(plan.getOosAnnualizedReturn())
+       << ", hurdle " << percentText(oos.getBindingHurdle()) << ".\n";
+    os << "Reserved period: " << std::setprecision(2) << holdoutYears << " years, about "
+       << std::setprecision(0) << plan.getExpectedTradeCount() << " trades expected.\n";
+    os.unsetf(std::ios::floatfield);
+    os << std::setprecision(6);
+    if (plan.isDefined())
+    {
+        os << "Power: the t-test detects, with probability " << percentText(plan.getPower())
+           << ", an annualized edge of about " << percentText(plan.getDetectableAnnualizedReturn())
+           << ". If the out-of-sample edge were the true edge, it would find it with probability about "
+           << percentText(plan.getPowerAtOosEdge())
+           << " (an upper estimate: the out-of-sample edge is what survived selection).\n";
+    }
+    else
+    {
+        os << "Power: not computed (too few out-of-sample trades with different returns, or fewer than 2 "
+              "trades expected in the reserved period).\n";
+    }
+
+    // Earlier reads of any of the reserved bars.
+    std::vector<std::string> patternTexts;
+    for (const auto& strategy : strategies)
+    {
+        std::ostringstream text;
+        LogPalPattern::LogPattern(strategy->getPalPattern(), text);
+        patternTexts.push_back(text.str());
+    }
+    const std::string patternsHash = patternSetHash(patternTexts);
+    const HoldoutReadLog readLog(holdout.getReadLogFile());
+    try
+    {
+        const auto earlier = readLog.findEarlierReads(holdout.getSymbol(), holdout.getFirstText(),
+                                                      holdout.getLastText());
+        if (earlier.empty())
+            os << "Earlier reads: none recorded in " << readLog.getFile().string() << ".\n";
+        else
+        {
+            os << "\n*** WARNING: this holdout has been read before (" << earlier.size() << " time"
+               << (earlier.size() == 1 ? "" : "s") << ", " << readLog.getFile().string() << "). ***\n"
+               << "*** Its result is no longer an unbiased test: anything changed after an earlier read   ***\n"
+               << "*** was chosen with knowledge of these bars.                                            ***\n";
+            for (const auto& read : earlier)
+                os << "    " << read.getTime() << ": " << read.getFirst() << " to " << read.getLast() << ", "
+                   << (read.getPatternsHash() == patternsHash ? "the same patterns" : "different patterns") << ", "
+                   << (read.getDataContentHash() == holdout.getDataContentHash() ? "the same data" : "different data")
+                   << ", " << read.getVerdict() << "\n";
+            os << "\n";
+        }
+    }
+    catch (const std::exception& e)
+    {
+        os << "*** WARNING: the holdout read log cannot be read (" << e.what()
+           << "); earlier reads are unknown. ***\n";
+    }
+
+    // The one read.
+    const auto trades = analyzer.backTestLevelZero(strategies, baseSecurity, holdout.getDates(), timeFrame,
+                                                   metaStrategyOptions, sameDayExits);
+    const HoldoutDecision decision(trades.getTradeLogReturns(), trades.getYears(), trades.getBindingHurdle(), alpha);
+    os << "Holdout: " << decision.getTradeCount() << " trades over " << std::fixed << std::setprecision(2)
+       << decision.getYears() << " years";
+    os.unsetf(std::ios::floatfield);
+    os << std::setprecision(6);
+    os << "; mean trade log return " << decision.getMeanLogReturn() << ", standard deviation "
+       << decision.getStdDev();
+    if (decision.getTStatistic())
+        os << ", t = " << *decision.getTStatistic() << ", p = " << *decision.getPValue();
+    os << ".\n";
+    os << "Annualized return " << percentText(decision.getAnnualizedReturn()) << "; hurdles: base "
+       << percentText(trades.getBaseHurdle()) << ", stress " << percentText(trades.getStressHurdle()) << ".\n";
+    os << "HOLDOUT VERDICT: " << verdictText(decision.getVerdict()) << " (" << decision.getReason() << ")\n";
+
+    try
+    {
+        readLog.record(HoldoutRead(localTimeNow(), holdout.getSymbol(), holdout.getDataContentHash(),
+                                   holdout.getFirstText(), holdout.getLastText(), patternsHash, strategies.size(),
+                                   decision.getTradeCount(), decision.getPValue(), decision.getAnnualizedReturn(),
+                                   decision.getHurdle(), verdictText(decision.getVerdict())));
+        os << "This read is recorded in " << readLog.getFile().string() << ".\n";
+    }
+    catch (const std::exception& e)
+    {
+        os << "*** WARNING: this read could not be recorded (" << e.what() << "). ***\n";
+    }
+}
+
 // Analyze meta-strategy performance using unified PalMetaStrategy approach
 template<typename Num>
 void filterMetaStrategy(
@@ -217,7 +420,10 @@ void filterMetaStrategy(
     const mkc_timeseries::StrategyOptions& metaStrategyOptions =
         mkc_timeseries::defaultStrategyOptions,
     mkc_timeseries::SyntheticNullModel nullModel = mkc_timeseries::SyntheticNullModel::N1_MaxDestruction,
-    const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates = {})
+    const std::vector<std::shared_ptr<PalStrategy<Num>>>& selectionCandidates = {},
+    const std::optional<palvalidator::holdout::HoldoutRequest>& holdout = std::nullopt,
+    double holdoutAlpha = 0.05,
+    std::ostream* holdoutReport = nullptr)
 {
     const Num confidenceLevel = Num("0.95");
  
@@ -241,6 +447,14 @@ void filterMetaStrategy(
                                  selectionCandidates);
  
     os << std::string(80, '=') << std::endl;
+
+    if (holdout)
+    {
+        std::ostream& report = holdoutReport ? *holdoutReport : os;
+        readHoldout(analyzer, survivingStrategies, baseSecurity, backtestingDates, theTimeFrame, metaStrategyOptions,
+                    sameDayExits, *holdout, holdoutAlpha, report);
+        report << std::string(80, '=') << std::endl;
+    }
 }
 
 // Legacy function - now delegated to PatternReporter
@@ -403,6 +617,20 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
         }
     }
  
+    // --holdout: its report goes to the bootstrap log and to a file of its own.
+    std::ofstream holdoutFile;
+    std::unique_ptr<TeeStream> holdoutReport;
+    if (params.holdout)
+    {
+        const std::string holdoutPath = createHoldoutFileName(config->getSecurity()->getSymbol(), validationMethod,
+                                                              sameDayExits, params.nullModel);
+        holdoutFile.open(holdoutPath);
+        if (!holdoutFile)
+            throw std::runtime_error("cannot write the holdout report " + holdoutPath);
+        holdoutReport = std::make_unique<TeeStream>(bootlog, holdoutFile);
+        bootlog << "Holdout report: " << holdoutPath << std::endl;
+    }
+
     if (!filteredStrategies.empty())
     {
         filterMetaStrategy<Num>(filteredStrategies,
@@ -418,7 +646,17 @@ void runBootstrapAnalysis(const std::vector<std::shared_ptr<PalStrategy<Num>>>& 
                                 sameDayExits,
                                 metaStrategyOptions,
                                 params.nullModel,
-                                survivingStrategies);   // the permutation survivors (DESIGN.md 9.12)
+                                survivingStrategies,    // the permutation survivors (DESIGN.md 9.12)
+                                params.holdout,
+                                num::to_double(params.pValueThreshold),
+                                holdoutReport.get());
+    }
+    else if (holdoutReport)
+    {
+        *holdoutReport << "\nHOLDOUT (reserved period " << params.holdout->getFirstText() << " to "
+                       << params.holdout->getLastText() << ")\n"
+                       << "Not read: no strategy passed the bootstrap stage. The reserved period stays unread."
+                       << std::endl;
     }
  
     bootlog << "Performance filtering results: " << filteredStrategies.size() << " passed, "
@@ -866,6 +1104,12 @@ void usage()
     printf("  --target-multiple : Settings-file mode: which Risk_Reward files to use when the settings\n");
     printf("                file records no search (default 1.0)\n");
     printf("  --ir        : Settings-file mode: the pattern file (default: the one the settings file records)\n");
+    printf("  --holdout   : Settings-file mode: after the meta-strategy passes out of sample, read the\n");
+    printf("                settings file's reserved period once as a final go/no-go: a one-sided t-test\n");
+    printf("                on its trades at the p-value threshold, and its annualized return above the\n");
+    printf("                hurdle. Each read is recorded in <SYM>_holdout_reads.txt next to the settings\n");
+    printf("                file; a repeat read is reported as no longer unbiased. Needs a non-empty\n");
+    printf("                reserve and a pipeline that runs the bootstrap stage.\n");
     printf("  --permutation-policy-file FILE : The permutation-test policies offered for selection, and the\n");
     printf("                default (default: PALVALIDATOR_PERMUTATION_POLICIES, else\n");
     printf("                ./permutation_test_policies.json, else the installed\n");
@@ -949,6 +1193,8 @@ int main(int argc, char **argv)
     // --profile NAME|FILE and --no-prompts (DESIGN.md 9.6).
     std::optional<std::string> profileArg;
     bool noPrompts = false;
+    // --holdout (pal-validation-pipeline-assessment.md, section 3.1).
+    bool holdoutRequested = false;
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "--help" || a == "-h") {
@@ -965,6 +1211,10 @@ int main(int argc, char **argv)
         }
         if (a == "--no-prompts") {
             noPrompts = true;
+            continue;
+        }
+        if (a == "--holdout") {
+            holdoutRequested = true;
             continue;
         }
         if (a == "--profile") {
@@ -1034,6 +1284,11 @@ int main(int argc, char **argv)
     if (settingsRequest && !configurationFileName.empty()) {
         std::cout << "Error: give either a configuration file (" << configurationFileName
                   << ") or --settings (" << settingsRequest->settingsFile << "), not both." << std::endl;
+        return 1;
+    }
+    if (!settingsRequest && holdoutRequested) {
+        std::cout << "Error: --holdout is used only with --settings (the reserved period comes from the settings file)."
+                  << std::endl;
         return 1;
     }
     if (!settingsRequest && (targetMultipleArg || irFileArg)) {
@@ -1211,6 +1466,22 @@ int main(int argc, char **argv)
     const palvalidator::utils::StrategyRunOptions strategyRunOptions = palvalidator::strategyRunOptions(settings);
     const ValidationMethod validationMethod = *settings.method.value;
     const bool partitionByFamily = settings.partitionByFamily.value.value_or(false);
+
+    // --holdout: the settings file's reserved period, checked now so a long run does not end in
+    // an error (pal-validation-pipeline-assessment.md, section 3.1).
+    if (holdoutRequested) {
+        try {
+            params.holdout = makeHoldoutRequest(*settingsSetup, *config, pipelineMode);
+        }
+        catch (const std::exception& e) {
+            std::cout << "Error: --holdout: " << e.what() << std::endl;
+            return 1;
+        }
+        std::cout << "Holdout: the reserved period " << params.holdout->getFirstText() << " to "
+                  << params.holdout->getLastText()
+                  << " is read once at the end, only if the level-0 meta-strategy passes out of sample; reads "
+                     "are recorded in " << params.holdout->getReadLogFile().string() << std::endl;
+    }
 
     // The permutation-test policy: --permutation-policy, else the prompt (permutation modes, when
     // interactive_mode), else the configured default (DESIGN.md 8.13).

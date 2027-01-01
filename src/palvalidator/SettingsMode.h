@@ -59,6 +59,9 @@ namespace palvalidator
     mkc_timeseries::ValidatorConfigurationFields fields;   ///< as the config CSV would hold them
     SideTargetStop longSide, shortSide;
     std::optional<mkc_palsetup::TradeExitSettings> exits;   ///< the search's; shown, not used (none: palsetup alone)
+    /// The reserved period's first and last bar (split.reserved), as the file writes them; both
+    /// empty when the file has no reserve. Read only with --holdout.
+    std::string reservedStartDate, reservedEndDate;
     std::vector<std::string> warnings;
   };
 

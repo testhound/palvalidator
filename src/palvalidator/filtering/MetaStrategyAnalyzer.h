@@ -19,6 +19,7 @@
 #include "filtering/ConfigSeeds.h"
 #include "filtering/MetaSelectionOptimism.h"
 #include "filtering/MetaVerdict.h"
+#include "filtering/MetaLevelZeroTrades.h"
 
 // Forward declarations for external types
 namespace mkc_timeseries {
@@ -225,6 +226,30 @@ namespace palvalidator
       {
         return mRequiredReturn;
       }
+
+      /**
+       * @brief Backtests the level-0 meta-strategy over a date range, exactly as the level-0 gates
+       *        do (no pyramiding, the user's holding periods, no position if both sides fire), for
+       *        the holdout decision (pal-validation-pipeline-assessment.md, section 3.1).
+       *
+       * Runs no gate and changes nothing the analysis reported.
+       * @param survivingStrategies The meta-strategy's strategies, in the order the analysis used.
+       * @param baseSecurity The security.
+       * @param dates The range to backtest.
+       * @param timeFrame The bars' time frame.
+       * @param metaStrategyOptions The options analyzeMetaStrategy() was given (holding periods).
+       * @param sameDayExits Whether same-day stop and target exits are allowed.
+       * @return The closed trades' log returns net of the cost model, the trade rate, the range's
+       *         length in years and the hurdles for those trades.
+       * @throws BackTesterException if the backtest fails (for example, an empty range).
+       */
+      meta::MetaLevelZeroTrades backTestLevelZero(
+          const std::vector<std::shared_ptr<PalStrategy<Num>>>& survivingStrategies,
+          std::shared_ptr<Security<Num>> baseSecurity,
+          const DateRange& dates,
+          TimeFrame::Duration timeFrame,
+          const StrategyOptions& metaStrategyOptions,
+          bool sameDayExits) const;
 
     private:
       void performBlockLengthSensitivity(const std::vector<Num>& metaReturns,
