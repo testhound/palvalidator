@@ -143,6 +143,19 @@ std::string createPermutationTestSurvivorsFileName(const std::string& securitySy
                                                       mkc_timeseries::SyntheticNullModel::N1_MaxDestruction);
 
 /**
+ * @brief Create the permutation diagnostics filename, next to the per-pattern p-value file
+ * @param securitySymbol Symbol of the security being validated
+ * @param method Validation method being used
+ * @param sameDayExits Whether same day exits are enabled
+ * @param nullModel The synthetic null model
+ * @return <method dir>/<SYM>_<method dir>_PermutationDiagnostics_<timestamp>.txt (the directory is created)
+ */
+std::string createPermutationDiagnosticsFileName(const std::string& securitySymbol,
+                                                 ValidationMethod method,
+                                                 bool sameDayExits,
+                                                 mkc_timeseries::SyntheticNullModel nullModel);
+
+/**
  * @brief Create the per-pattern permutation p-value filename, next to the permutation survivors file
  * @param securitySymbol Symbol of the security being validated
  * @param method Validation method being used

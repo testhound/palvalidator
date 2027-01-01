@@ -114,6 +114,17 @@ std::string createPermutationPValuesFileName(const std::string& securitySymbol,
         + "_PermutationPValues_" + getCurrentTimestamp() + ".tsv";
 }
 
+std::string createPermutationDiagnosticsFileName(const std::string& securitySymbol,
+                                                 ValidationMethod method,
+                                                 bool sameDayExits,
+                                                 mkc_timeseries::SyntheticNullModel nullModel)
+{
+    std::string methodDir = getValidationMethodDirectoryName(method, sameDayExits, nullModel);
+    std::filesystem::create_directories(methodDir);
+    return methodDir + "/" + securitySymbol + "_" + getValidationMethodDirectoryName(method, sameDayExits, nullModel)
+        + "_PermutationDiagnostics_" + getCurrentTimestamp() + ".txt";
+}
+
 template<typename Num>
 void writePermutationPValues(
     const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, PermutationTestOutcome<Num>>>& outcomes,
