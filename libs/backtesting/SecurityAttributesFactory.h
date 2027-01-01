@@ -807,6 +807,41 @@ namespace mkc_timeseries
 			 std::string("SPDR S&P Retail ETF"),
 			 createDecimal("0.35"),
 			 boost::gregorian::from_undelimited_string("20060619"));
+
+      addUnLeveragedETF (std::string("XME"),
+			 std::string("SPDR S&P Metals & Mining ETF"),
+			 createDecimal("0.35"),
+			 boost::gregorian::from_undelimited_string("20060622"));
+
+      addUnLeveragedETF (std::string("IYR"),
+			 std::string("iShares U.S. Real Estate ETF"),
+			 createDecimal("0.39"),
+			 boost::gregorian::from_undelimited_string("20000619"));
+
+      addUnLeveragedETF (std::string("KIE"),
+			 std::string("SPDR S&P Insurance ETF"),
+			 createDecimal("0.35"),
+			 boost::gregorian::from_undelimited_string("20051115"));
+
+      addUnLeveragedETF (std::string("EWP"),
+			 std::string("iShares MSCI Spain ETF"),
+			 createDecimal("0.50"),
+			 boost::gregorian::from_undelimited_string("19960401"));
+
+      addUnLeveragedETF (std::string("FEZ"),
+			 std::string("SPDR EURO STOXX 50 ETF"),
+			 createDecimal("0.29"),
+			 boost::gregorian::from_undelimited_string("20021021"));
+
+      addUnLeveragedETF (std::string("EZA"),
+			 std::string("iShares MSCI South Africa ETF"),
+			 createDecimal("0.59"),
+			 boost::gregorian::from_undelimited_string("20030207"));
+
+      addUnLeveragedETF (std::string("ILF"),
+			 std::string("iShares Latin America 40 ETF"),
+			 createDecimal("0.47"),
+			 boost::gregorian::from_undelimited_string("20011026"));
     }
 
     void initialize1XLeveragedETFs()
