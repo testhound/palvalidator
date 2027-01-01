@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -11,16 +12,147 @@
 #include "diagnostics/DetectableEdge.h"
 #include "diagnostics/PermutationPValueSummary.h"
 #include "diagnostics/PermutationPowerSummary.h"
+#include "diagnostics/SequentialNullDistribution.h"
+#include "SequentialStoppingPolicy.h"
 
 using Catch::Approx;
 using palvalidator::diagnostics::DetectableEdge;
 using palvalidator::diagnostics::PatternPower;
 using palvalidator::diagnostics::PermutationPowerSummary;
 using palvalidator::diagnostics::PermutationPValueSummary;
+using palvalidator::diagnostics::SequentialNullDistribution;
+using palvalidator::diagnostics::TestedPValue;
+
+// ---------------------------------------------------------------------------------------------
+// SequentialNullDistribution
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("SequentialNullDistribution: exact at the Besag-Clifford values, P(p = 1) = 1/(h + 1)",
+          "[PermutationDiagnostics]")
+{
+  const SequentialNullDistribution d(10, 1000);
+  for (std::uint32_t l : {10u, 11u, 20u, 200u, 500u, 1000u})
+    CHECK(d.probabilityAtOrBelow(10.0 / l) == Approx(10.0 / l).epsilon(1e-9));
+  CHECK(d.probabilityAtOrBelow(1.0) == 1.0);
+  CHECK(1.0 - d.probabilityAtOrBelow(0.999) == Approx(1.0 / 11.0));   // P(p = 1)
+  CHECK(d.probabilityAtOrBelow(0.5) == Approx(0.5));
+  // Below h / n only the target stops: p = (k + 1) / 1001, k < 10.
+  CHECK(d.probabilityAtOrBelow(0.0009) == 0.0);
+  CHECK(d.probabilityAtOrBelow(1.0 / 1001.0) == Approx(1.0 / 1001.0));
+  CHECK(d.probabilityAtOrBelow(0.001) == Approx(1.0 / 1001.0));
+  CHECK(d.probabilityAtOrBelow(0.0099) == Approx(9.0 / 1001.0));
+  CHECK(d.probabilityAtOrBelow(0.00999) == Approx(10.0 / 1001.0));   // all 10 target values
+  // P(p <= 0.05): Besag-Clifford l = 200..1000 plus the 10 target values.
+  CHECK(d.probabilityAtOrBelow(0.05) == Approx(10.0 * (1.0 / 200 - 1.0 / 1001) + 10.0 / 1001));
+  // Between attainable values the probability stays at the value below.
+  CHECK(d.probabilityAtOrBelow(0.0499) == Approx(d.probabilityAtOrBelow(10.0 / 201)));
+  CHECK(d.probabilityAtOrBelow(-0.1) == 0.0);
+}
+
+TEST_CASE("SequentialNullDistribution: fewer accepted permutations than h (a cap stop)", "[PermutationDiagnostics]")
+{
+  // n = 5 < h = 10: every outcome is a cap stop with p = (k + 1) / 6, k = 0..5.
+  const SequentialNullDistribution d(10, 5);
+  CHECK(d.probabilityAtOrBelow(1.0 / 6.0) == Approx(1.0 / 6.0));
+  CHECK(d.probabilityAtOrBelow(0.5) == Approx(0.5));
+  CHECK(d.probabilityAtOrBelow(0.99) == Approx(5.0 / 6.0));
+  CHECK_THROWS_AS(SequentialNullDistribution(0, 5), std::invalid_argument);
+  CHECK_THROWS_AS(SequentialNullDistribution(10, 0), std::invalid_argument);
+}
+
+TEST_CASE("SequentialNullDistribution: a pattern too rarely accepted is conditioned on a Besag-Clifford stop",
+          "[PermutationDiagnostics]")
+{
+  // n = 30 below a minimum of 40 at the cap: tested only after 10 extremes among l <= 30 accepted.
+  const SequentialNullDistribution d(10, 30, false);
+  const double bcStop = 1.0 - 10.0 / 31.0;
+  CHECK(d.probabilityAtOrBelow(10.0 / 30.0) == Approx(10.0 * (1.0 / 30 - 1.0 / 31) / bcStop));
+  CHECK(d.probabilityAtOrBelow(0.3) == 0.0);   // below h / n: no tested outcome
+  CHECK(1.0 - d.probabilityAtOrBelow(0.999) == Approx((1.0 / 11.0) / bcStop));
+  CHECK_THROWS_AS(SequentialNullDistribution(10, 5, false), std::invalid_argument);
+
+  // From a stop: a Besag-Clifford stop after 12 accepted of 4,000 draws would have had 60 at a
+  // 20,000 cap (tested); after 12 of 8,000 draws, 30 (conditioned).
+  const auto tested = SequentialNullDistribution::forTestedPattern(10, 1000, 40, 20000, true, false, 12, 4000);
+  CHECK(tested.getAvailableAccepted() == 60);
+  CHECK(tested.isTestedWithoutBesagClifford());
+  const auto conditioned = SequentialNullDistribution::forTestedPattern(10, 1000, 40, 20000, true, false, 12, 8000);
+  CHECK(conditioned.getAvailableAccepted() == 30);
+  CHECK_FALSE(conditioned.isTestedWithoutBesagClifford());
+  // Fast acceptance, target and cap stops.
+  CHECK(SequentialNullDistribution::forTestedPattern(10, 1000, 40, 20000, true, false, 15, 20).getAvailableAccepted() ==
+        1000);
+  CHECK(SequentialNullDistribution::forTestedPattern(10, 1000, 40, 20000, false, false, 1000, 1500)
+          .getAvailableAccepted() == 1000);
+  const auto cap = SequentialNullDistribution::forTestedPattern(10, 1000, 40, 20000, false, true, 55, 20000);
+  CHECK(cap.getAvailableAccepted() == 55);
+  CHECK(cap.isTestedWithoutBesagClifford());
+}
+
+TEST_CASE("SequentialNullDistribution: matches the stopping rule run on simulated patterns with no edge",
+          "[PermutationDiagnostics]")
+{
+  // Simulated null patterns through the production tally: the real statistic and every accepted
+  // permutation's are i.i.d. continuous. Three acceptance rates give Besag-Clifford and target
+  // stops, tested cap stops, and patterns too rarely accepted to be tested at the cap (tested
+  // only after an early Besag-Clifford stop, which favors large p-values).
+  constexpr std::uint32_t h = 10, target = 200, cap = 2000, minAtCap = 20;
+  const double acceptance[3] = {1.0, 0.05, 0.005};
+  const mkc_timeseries::SequentialStoppingPolicy stopping(h, target, minAtCap);
+  std::mt19937_64 rng(20270102);
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  std::vector<TestedPValue> tested;
+  for (int i = 0; i < 9000; ++i)
+    {
+      const double real = u(rng);
+      mkc_timeseries::SequentialPermutationTally t(stopping, cap);
+      while (!t.isStopped())
+        {
+          const bool accepted = u(rng) < acceptance[i % 3];
+          t.record(accepted, u(rng) > real, false);
+        }
+      const auto o = t.makeOutcome<double>(9, real);
+      if (!o.isTested())
+        continue;
+      tested.emplace_back(o.getPValue(),
+                          SequentialNullDistribution::forTestedPattern(
+                            h, target, minAtCap, cap,
+                            o.getStopReason() == mkc_timeseries::PermutationStopReason::kBesagClifford,
+                            o.getStopReason() == mkc_timeseries::PermutationStopReason::kCap, o.getAccepted(),
+                            o.getDraws()));
+    }
+  const PermutationPValueSummary s(tested, 0.05);
+  REQUIRE(s.getTestedCount() > 5000);
+  for (double x : {0.005, 0.01, 0.05, 0.1, 0.5, 0.9, 0.95, 0.999})
+    {
+      const double expected = s.expectedAtOrBelowUnderNull(x);
+      const double observed = static_cast<double>(s.countAtOrBelow(x));
+      const double n = static_cast<double>(s.getTestedCount());
+      const double sd = std::sqrt(expected * (1.0 - expected / n));
+      INFO("x = " << x << ": observed " << observed << ", expected " << expected);
+      CHECK(std::fabs(observed - expected) <= 4.0 * sd + 1.0);
+    }
+  CHECK(s.getPi0() == Approx(1.0).epsilon(0.05));
+  // The uniform expectation is wrong at the top: about 1/11 of the p-values are 1.
+  const double top = static_cast<double>(s.getTestedCount() - s.countAtOrBelow(0.95)) / s.getTestedCount();
+  CHECK(top > 0.08);
+}
 
 // ---------------------------------------------------------------------------------------------
 // PermutationPValueSummary
 // ---------------------------------------------------------------------------------------------
+
+namespace
+{
+  // The p-values with the production defaults' null (h = 10, target 1,000) for every pattern.
+  std::vector<TestedPValue> withDefaultNull(const std::vector<double>& pValues)
+  {
+    std::vector<TestedPValue> tested;
+    for (double p : pValues)
+      tested.emplace_back(p, SequentialNullDistribution(10, 1000));
+    return tested;
+  }
+}
 
 TEST_CASE("PermutationPValueSummary: survivors, the no-edge expectation and pi0", "[PermutationDiagnostics]")
 {
@@ -28,28 +160,32 @@ TEST_CASE("PermutationPValueSummary: survivors, the no-edge expectation and pi0"
   std::vector<double> p = {0.05, 0.001, 0.2};
   p.insert(p.end(), 10, 0.6);
   p.insert(p.end(), 7, 0.9);
-  const PermutationPValueSummary s(p, 0.05);
+  const PermutationPValueSummary s(withDefaultNull(p), 0.05);
+  const SequentialNullDistribution null(10, 1000);
 
   CHECK(s.getTestedCount() == 20);
   CHECK(s.getSurvivorCount() == 2);
-  CHECK(s.getExpectedSurvivorsUnderNull() == Approx(1.0));
+  CHECK(s.getExpectedSurvivorsUnderNull() == Approx(20.0 * null.probabilityAtOrBelow(0.05)));
   CHECK(s.countAtOrBelow(0.001) == 1);
-  // 17 of 20 above 0.5: pi0 = 0.85 / 0.5 = 1.7 (not capped).
+  // 17 of 20 above 0.5, against 10 expected: pi0 = 1.7 (not capped).
   CHECK(s.getPi0() == Approx(1.7));
 }
 
 TEST_CASE("PermutationPValueSummary: the histogram's bins and no-edge counts", "[PermutationDiagnostics]")
 {
-  const PermutationPValueSummary s({0.0, 0.001, 0.0011, 0.05, 0.96, 1.0}, 0.05);
+  const PermutationPValueSummary s(withDefaultNull({0.0, 0.001, 0.0011, 0.05, 0.96, 1.0}), 0.05);
+  const SequentialNullDistribution null(10, 1000);
   const auto bins = s.getHistogram();
   REQUIRE(bins.size() == 14);
   CHECK(bins.front().getLower() == 0.0);
   CHECK(bins.front().getUpper() == Approx(0.001));
-  CHECK(bins[0].getCount() == 2);    // [0, 0.001]: 0 and 0.001
-  CHECK(bins[1].getCount() == 1);    // (0.001, 0.01]
-  CHECK(bins[2].getCount() == 1);    // (0.01, 0.05]
+  CHECK(bins[0].getCount() == 2);     // [0, 0.001]: 0 and 0.001
+  CHECK(bins[1].getCount() == 1);     // (0.001, 0.01]
+  CHECK(bins[2].getCount() == 1);     // (0.01, 0.05]
   CHECK(bins.back().getCount() == 2); // (0.95, 1]
-  CHECK(bins[2].getExpectedUnderNull() == Approx(0.04 * 6));
+  CHECK(bins[2].getExpectedUnderNull() ==
+        Approx(6.0 * (null.probabilityAtOrBelow(0.05) - null.probabilityAtOrBelow(0.01))));
+  CHECK(bins.back().getExpectedUnderNull() == Approx(6.0 / 11.0));   // p = 1 with probability 1/11
   std::size_t total = 0;
   double expected = 0.0;
   for (const auto& b : bins)
@@ -61,27 +197,12 @@ TEST_CASE("PermutationPValueSummary: the histogram's bins and no-edge counts", "
   CHECK(expected == Approx(6.0));
 }
 
-TEST_CASE("PermutationPValueSummary: uniform p-values look like no edge", "[PermutationDiagnostics]")
-{
-  std::mt19937_64 rng(7);
-  std::uniform_real_distribution<double> u(0.0, 1.0);
-  std::vector<double> p(20000);
-  for (auto& x : p)
-    x = u(rng);
-  const PermutationPValueSummary s(p, 0.05);
-  CHECK(static_cast<double>(s.getSurvivorCount()) == Approx(s.getExpectedSurvivorsUnderNull()).epsilon(0.1));
-  CHECK(s.getPi0() == Approx(1.0).epsilon(0.03));
-  for (const auto& b : s.getHistogram())
-    if (b.getExpectedUnderNull() >= 100.0)
-      CHECK(static_cast<double>(b.getCount()) == Approx(b.getExpectedUnderNull()).epsilon(0.15));
-}
-
 TEST_CASE("PermutationPValueSummary: invalid input is refused; no patterns is reported", "[PermutationDiagnostics]")
 {
-  CHECK_THROWS_AS(PermutationPValueSummary({0.5}, 0.0), std::invalid_argument);
-  CHECK_THROWS_AS(PermutationPValueSummary({0.5}, 1.0), std::invalid_argument);
-  CHECK_THROWS_AS(PermutationPValueSummary({1.5}, 0.05), std::invalid_argument);
-  CHECK_THROWS_AS(PermutationPValueSummary({-0.1}, 0.05), std::invalid_argument);
+  CHECK_THROWS_AS(PermutationPValueSummary(withDefaultNull({0.5}), 0.0), std::invalid_argument);
+  CHECK_THROWS_AS(PermutationPValueSummary(withDefaultNull({0.5}), 1.0), std::invalid_argument);
+  CHECK_THROWS_AS(PermutationPValueSummary(withDefaultNull({1.5}), 0.05), std::invalid_argument);
+  CHECK_THROWS_AS(PermutationPValueSummary(withDefaultNull({-0.1}), 0.05), std::invalid_argument);
 
   const PermutationPValueSummary empty({}, 0.05);
   CHECK(empty.getPi0() == 1.0);
@@ -92,7 +213,7 @@ TEST_CASE("PermutationPValueSummary: invalid input is refused; no patterns is re
 
 TEST_CASE("PermutationPValueSummary: the report names survivors, the expectation and pi0", "[PermutationDiagnostics]")
 {
-  const PermutationPValueSummary s({0.01, 0.3, 0.7, 0.9}, 0.05);
+  const PermutationPValueSummary s(withDefaultNull({0.01, 0.3, 0.7, 0.9}), 0.05);
   std::ostringstream os;
   s.write(os);
   const std::string text = os.str();

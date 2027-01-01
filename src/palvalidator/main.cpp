@@ -475,19 +475,23 @@ constexpr double kDetectionPower = 0.80;
  * @param outcomes Every pattern's permutation-test outcome.
  * @param config The run's configuration (security, date ranges).
  * @param pValueThreshold The selection threshold, also the detectable edge's alpha.
+ * @param stopping The sequential test's stopping rule, for each pattern's p-value distribution
+ *        with no edge.
+ * @param maxDraws The sequential test's cap on permutation draws.
  * @param os The stream the reports are written to.
  */
 void writePermutationDiagnostics(
     const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, mkc_timeseries::PermutationTestOutcome<Num>>>&
         outcomes,
-    std::shared_ptr<ValidatorConfiguration<Num>> config, double pValueThreshold, std::ostream& os)
+    std::shared_ptr<ValidatorConfiguration<Num>> config, double pValueThreshold,
+    const mkc_timeseries::SequentialStoppingPolicy& stopping, std::uint32_t maxDraws, std::ostream& os)
 {
     using palvalidator::diagnostics::DetectableEdge;
     using palvalidator::diagnostics::PatternPower;
 
     const auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
 
-    std::vector<double> pValues;
+    std::vector<palvalidator::diagnostics::TestedPValue> pValues;
     std::vector<PatternPower> powers;
     std::size_t untested = 0;
     for (const auto& [strategy, outcome] : outcomes)
@@ -497,7 +501,13 @@ void writePermutationDiagnostics(
             ++untested;
             continue;
         }
-        pValues.push_back(num::to_double(outcome.getPValue()));
+        pValues.emplace_back(
+            num::to_double(outcome.getPValue()),
+            palvalidator::diagnostics::SequentialNullDistribution::forTestedPattern(
+                stopping.getBesagCliffordExtremes(), stopping.getTargetAccepted(), stopping.getMinAcceptedAtCap(),
+                maxDraws, outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kBesagClifford,
+                outcome.getStopReason() == mkc_timeseries::PermutationStopReason::kCap, outcome.getAccepted(),
+                outcome.getDraws()));
 
         auto portfolio = std::make_shared<Portfolio<Num>>(strategy->getStrategyName() + " Portfolio");
         portfolio->addSecurity(config->getSecurity());
@@ -592,7 +602,9 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
             std::ofstream diagnosticsFile(diagnosticsFileName);
             TeeStream diagnosticsLog(std::cout, diagnosticsFile);
             diagnosticsLog << std::endl;
-            writePermutationDiagnostics(outcomes, config, num::to_double(params.pValueThreshold), diagnosticsLog);
+            writePermutationDiagnostics(outcomes, config, num::to_double(params.pValueThreshold),
+                                        params.sequentialParameters.getStoppingPolicy(),
+                                        static_cast<std::uint32_t>(params.maxPermutations), diagnosticsLog);
             diagnosticsLog << std::flush;
             std::cout << "Permutation diagnostics written to: " << diagnosticsFileName << std::endl;
         }
