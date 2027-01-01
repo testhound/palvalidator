@@ -17,44 +17,49 @@ namespace palvalidator::diagnostics
                                            0.5, 0.6,   0.7,  0.8,  0.9, 0.95, 1.0};
   }
 
-  PermutationPValueSummary::PermutationPValueSummary(std::vector<double> testedPValues, double threshold)
+  PermutationPValueSummary::PermutationPValueSummary(std::vector<TestedPValue> testedPValues, double threshold)
     : mPValues(std::move(testedPValues)), mThreshold(threshold)
   {
     if (!(threshold > 0.0 && threshold < 1.0))
       throw std::invalid_argument("PermutationPValueSummary: the threshold must be in (0, 1)");
-    for (double p : mPValues)
-      if (!(p >= 0.0 && p <= 1.0))
+    for (const auto& t : mPValues)
+      if (!(t.getPValue() >= 0.0 && t.getPValue() <= 1.0))
         throw std::invalid_argument("PermutationPValueSummary: every p-value must be in [0, 1]");
   }
 
-  double PermutationPValueSummary::getExpectedSurvivorsUnderNull() const
+  double PermutationPValueSummary::expectedAtOrBelowUnderNull(double x) const
   {
-    return mThreshold * static_cast<double>(mPValues.size());
+    double expected = 0.0;
+    for (const auto& t : mPValues)
+      expected += t.getNull().probabilityAtOrBelow(x);
+    return expected;
   }
 
   std::size_t PermutationPValueSummary::countAtOrBelow(double x) const
   {
-    return static_cast<std::size_t>(
-      std::count_if(mPValues.begin(), mPValues.end(), [x](double p) { return p <= x + kEdgeTolerance; }));
+    return static_cast<std::size_t>(std::count_if(mPValues.begin(), mPValues.end(), [x](const TestedPValue& t) {
+      return t.getPValue() <= x + kEdgeTolerance;
+    }));
   }
 
   double PermutationPValueSummary::getPi0() const
   {
-    if (mPValues.empty())
+    const double expectedAbove = static_cast<double>(mPValues.size()) - expectedAtOrBelowUnderNull(kStoreyLambda);
+    if (mPValues.empty() || expectedAbove <= 0.0)
       return 1.0;
-    const double above = static_cast<double>(mPValues.size() - countAtOrBelow(kStoreyLambda));
-    return above / (static_cast<double>(mPValues.size()) * (1.0 - kStoreyLambda));
+    return static_cast<double>(mPValues.size() - countAtOrBelow(kStoreyLambda)) / expectedAbove;
   }
 
   std::vector<PValueBin> PermutationPValueSummary::getHistogram() const
   {
     std::vector<PValueBin> bins;
-    const double n = static_cast<double>(mPValues.size());
     for (std::size_t i = 1; i < kBinEdges.size(); ++i)
       {
         const double lower = kBinEdges[i - 1], upper = kBinEdges[i];
         const std::size_t below = i == 1 ? 0 : countAtOrBelow(lower);
-        bins.emplace_back(lower, upper, countAtOrBelow(upper) - below, (upper - lower) * n);
+        const double expectedBelow = i == 1 ? 0.0 : expectedAtOrBelowUnderNull(lower);
+        bins.emplace_back(lower, upper, countAtOrBelow(upper) - below,
+                          expectedAtOrBelowUnderNull(upper) - expectedBelow);
       }
     return bins;
   }
@@ -78,11 +83,11 @@ namespace palvalidator::diagnostics
        << "): " << getSurvivorCount() << " (" << std::setprecision(2)
        << 100.0 * static_cast<double>(getSurvivorCount()) / n << "%); expected with no edge: " << std::setprecision(1)
        << getExpectedSurvivorsUnderNull() << "\n";
-    os << "p <= 0.001: " << countAtOrBelow(0.001) << "; expected with no edge: " << std::setprecision(1) << 0.001 * n
-       << "\n";
+    os << "p <= 0.001: " << countAtOrBelow(0.001) << "; expected with no edge: " << std::setprecision(1)
+       << expectedAtOrBelowUnderNull(0.001) << "\n";
     os << "pi0 (Storey, lambda 0.5): " << std::setprecision(3) << getPi0()
        << " (about 1 or above: no sign of patterns with an edge)\n";
-    os << "Histogram (observed / expected with no edge):\n";
+    os << "Histogram (observed / expected with no edge; expectations exact for the sequential test):\n";
     for (const auto& bin : getHistogram())
       {
         os << "  " << (bin.getLower() == 0.0 ? "[" : "(") << std::setprecision(3) << bin.getLower() << ", "
