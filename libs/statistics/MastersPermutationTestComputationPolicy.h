@@ -24,7 +24,6 @@
 #include <atomic>
 #include <thread>
 #include <future>
-#include <fstream>
 // --- Assumed necessary includes from your project ---
 #include "BackTester.h"
 #include "PalStrategy.h"
@@ -315,20 +314,15 @@ namespace mkc_timeseries
 	  atomic_counts[strategyID].store(1);
         }
 
-      std::vector<std::stringstream> threadLogs(numPermutations);
       Executor executor{};  // default or platform-specific executor
 
       // Define work lambda: processes one permutation index 'p'
-      auto work = [=, &atomic_counts, &threadLogs, this] (uint32_t p)
+      auto work = [=, &atomic_counts, this] (uint32_t)
       {
-	auto& log = threadLogs[p];
-	
 	// --- PHASE 1: BACKTESTING ---
 	// For this single permutation, run a backtest for every strategy on the same shuffled data
 	// to get their permuted performance statistics.
 
-	log << "\n[Permutation " << p << "]\n";
-	
 	// 1a) Create synthetic portfolio for this permutation
 	auto syntheticPortfolio = createSyntheticPortfolio<Decimal>
 	  (
@@ -364,8 +358,6 @@ namespace mkc_timeseries
 	      }
 
 	    permuted_stats.push_back(stat);
-	    log << "  Backtest: " << strategy->getStrategyName()
-		<< " | Perm Stat: " << stat << " | Trades: " << trades << "\n";
 	  }
 
 	// --- PHASE 2: CORRECTED COUNTING LOGIC ---
@@ -373,7 +365,6 @@ namespace mkc_timeseries
 	// that every strategy contributes to the running max `max_f_so_far`,
 	// while only performing the count comparison once per unique strategy hash.
 
-	log << "  Counting (Worst-to-Best):\n";
 	Decimal max_f_so_far = std::numeric_limits<Decimal>::lowest();
 	std::set<unsigned long long> counted_hashes; // Tracks hashes counted in this perm.
 
@@ -393,9 +384,6 @@ namespace mkc_timeseries
 		if (max_f_so_far >= ctx.baselineStat)
 		  {
 		    atomic_counts.at(strategyID).fetch_add(1, std::memory_order_relaxed);
-		    log << "    [EXCEEDED] " << ctx.strategy->getStrategyName()
-			<< " | Baseline: " << ctx.baselineStat
-			<< " <= Max-so-far: " << max_f_so_far << "\n";
 		  }
 		counted_hashes.insert(strategyID);
 	      }
@@ -405,44 +393,7 @@ namespace mkc_timeseries
       // Run work in parallel across all permutation indices
       concurrency::parallel_for(numPermutations, executor, work);
       
-      // The rest of this function is for logging and converting the atomic map
-      // to a regular map for the return value. This part is correct.
-      
-      std::ofstream debugFile("/home/collison/sandbox/fast_masters_debug_log.txt");
-      if(debugFile.is_open())
-      {
-        debugFile << "=== DEBUG LOG FOR FastMastersPermutationPolicy ===\n";
-        debugFile << "Number of permutations: " << numPermutations << "\n\n";
-        
-        for (const auto& ctx : sorted_strategy_data)
-          debugFile << "Strategy: " << ctx.strategy->getStrategyName()
-                    << " (Hash: " << ctx.strategy->getPatternHash() << ")"
-                    << " | Baseline Stat: " << ctx.baselineStat << "\n";
-        
-        for (const auto& log : threadLogs)
-          debugFile << log.str();
-      
-        std::map<unsigned long long, unsigned int> final_counts;
-        debugFile << "\n=== FINAL EXCEEDANCE COUNTS ===\n";
-        for (auto const& pair : atomic_counts)
-          {
-            final_counts[pair.first] = pair.second.load();
-            Decimal rate = Decimal(final_counts[pair.first]) /
-              Decimal(numPermutations + 1) * Decimal(100.0);
-
-            for (const auto& ctx : sorted_strategy_data) {
-              if (ctx.strategy->getPatternHash() == pair.first) {
-                debugFile << "Strategy: " << ctx.strategy->getStrategyName()
-                          << " | Exceed Count: " << final_counts[pair.first]
-                          << " | Rate: " << rate << "%\n";
-                break;
-              }
-            }
-          }
-        debugFile.close();
-      }
-
-      // Final conversion from atomic map to standard map to return
+      // Convert the atomic counts to a regular map for the return value.
       std::map<unsigned long long, unsigned int> final_counts;
       for (auto const& pair : atomic_counts)
       {
