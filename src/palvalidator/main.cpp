@@ -70,6 +70,9 @@
 #include "filtering/PerformanceFilter.h"
 #include "filtering/MetaStrategyAnalyzer.h"
 #include "filtering/TradingHurdleCalculator.h"
+#include "diagnostics/DetectableEdge.h"
+#include "diagnostics/PermutationPValueSummary.h"
+#include "diagnostics/PermutationPowerSummary.h"
 #include "filtering/BootstrapRobustnessAnalyzer.h"
 
 // Reporting modules
@@ -457,6 +460,74 @@ void generateReports(const std::vector<std::shared_ptr<PalStrategy<Num>>>& strat
     // The function is kept for potential future reporting functionality
 }
 
+// The power the permutation diagnostics' detectable edge is computed at.
+constexpr double kDetectionPower = 0.80;
+
+/**
+ * @brief The permutation stage's diagnostics (pal-validation-pipeline-assessment.md, sections 3.6
+ *        and 3.7): the tested patterns' p-values against what data with no edge gives, and the
+ *        test's power by trade count.
+ *
+ * Each tested pattern is backtested again over the out-of-sample range, as the bootstrap stage
+ * does, for its closed trades' gross log returns (the spread for the detectable edge) and its
+ * trades per year; the detectable edge is compared with the pattern's profit target. Reporting
+ * only: nothing is selected.
+ * @param outcomes Every pattern's permutation-test outcome.
+ * @param config The run's configuration (security, date ranges).
+ * @param pValueThreshold The selection threshold, also the detectable edge's alpha.
+ * @param os The stream the reports are written to.
+ */
+void writePermutationDiagnostics(
+    const std::vector<std::pair<std::shared_ptr<PalStrategy<Num>>, mkc_timeseries::PermutationTestOutcome<Num>>>&
+        outcomes,
+    std::shared_ptr<ValidatorConfiguration<Num>> config, double pValueThreshold, std::ostream& os)
+{
+    using palvalidator::diagnostics::DetectableEdge;
+    using palvalidator::diagnostics::PatternPower;
+
+    const auto timeFrame = config->getSecurity()->getTimeSeries()->getTimeFrame();
+
+    std::vector<double> pValues;
+    std::vector<PatternPower> powers;
+    std::size_t untested = 0;
+    for (const auto& [strategy, outcome] : outcomes)
+    {
+        if (!outcome.isTested())
+        {
+            ++untested;
+            continue;
+        }
+        pValues.push_back(num::to_double(outcome.getPValue()));
+
+        auto portfolio = std::make_shared<Portfolio<Num>>(strategy->getStrategyName() + " Portfolio");
+        portfolio->addSecurity(config->getSecurity());
+        auto clone = strategy->clone2(portfolio);
+        auto backtester =
+            mkc_timeseries::BackTesterFactory<Num>::backTestStrategy(clone, timeFrame, config->getOosDateRange());
+
+        std::vector<double> tradeLogReturns;
+        for (const auto& trade : backtester->getClosedTradeLevelReturns(clone.get()))
+        {
+            double logReturn = 0.0;
+            for (const auto& r : trade.getDailyReturns())
+                logReturn += std::log1p(num::to_double(r));
+            tradeLogReturns.push_back(logReturn);
+        }
+        const double tradesPerYear = tradeLogReturns.empty() ? 0.0 : backtester->getEstimatedAnnualizedTrades();
+        const DetectableEdge edge(tradeLogReturns, tradesPerYear, pValueThreshold, kDetectionPower);
+        const double profitTarget = strategy->getPalPattern()->getProfitTargetAsDecimal().getAsDouble() / 100.0;
+        powers.emplace_back(tradeLogReturns.size(),
+                            edge.isDefined() ? std::optional<double>(edge.getPerTradeEdge()) : std::nullopt,
+                            edge.isDefined() ? std::optional<double>(edge.getAnnualizedEdge()) : std::nullopt,
+                            profitTarget);
+    }
+
+    palvalidator::diagnostics::PermutationPValueSummary(std::move(pValues), pValueThreshold).write(os);
+    os << "\n";
+    palvalidator::diagnostics::PermutationPowerSummary(std::move(powers), untested, pValueThreshold, kDetectionPower)
+        .write(os);
+}
+
 // This is the common worker function that runs the validation and prints results.
 // It is called by the higher-level functions AFTER the validation object has been created.
 void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
@@ -515,6 +586,15 @@ void runValidationWorker(std::unique_ptr<ValidationInterface> validation,
                 config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
             writePermutationPValues(outcomes, pValueFileName);
             std::cout << "Per-pattern permutation p-values written to: " << pValueFileName << std::endl;
+
+            const std::string diagnosticsFileName = createPermutationDiagnosticsFileName(
+                config->getSecurity()->getSymbol(), validationMethod, sameDayExits, params.nullModel);
+            std::ofstream diagnosticsFile(diagnosticsFileName);
+            TeeStream diagnosticsLog(std::cout, diagnosticsFile);
+            diagnosticsLog << std::endl;
+            writePermutationDiagnostics(outcomes, config, num::to_double(params.pValueThreshold), diagnosticsLog);
+            diagnosticsLog << std::flush;
+            std::cout << "Permutation diagnostics written to: " << diagnosticsFileName << std::endl;
         }
 
         std::cout << "Number of surviving strategies = " << validation->getNumSurvivingStrategies() << std::endl;
