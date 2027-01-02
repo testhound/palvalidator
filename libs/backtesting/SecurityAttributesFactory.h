@@ -690,6 +690,11 @@ namespace mkc_timeseries
 			 createDecimal("0.35"),
 			 boost::gregorian::from_undelimited_string("20060206"));
 
+      addUnLeveragedETF (std::string("VTI"),
+			 std::string("Vanguard Total Stock Market ETF"),
+			 createDecimal("0.03"),
+			 boost::gregorian::from_undelimited_string("20010524"));
+
       addUnLeveragedETF (std::string("VNQ"),
 			 std::string("Vanguard Real Estate Index Fund"),
 			 createDecimal("0.12"),
