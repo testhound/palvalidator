@@ -25,12 +25,17 @@ Two arms, each searched and validated on its own:
 
 | Arm | `--holding-period` (ROC period of the target and stop) | Max hold (bars, both sides) |
 |---|---|---|
-| H5 (one week) | 5 | 10 |
-| H10 (two weeks) | 10 | 20 |
+| H5 (one week) | 5 | 20 |
+| H10 (two weeks) | 10 | 40 |
 
 - The target and stop come from palsetup's bootstrap of the N-day rate of change, so they scale with the horizon
-  (about √N × the 1-day values). The maximum hold is twice the horizon, so that most trades end at the target or the
-  stop and the time exit is a backstop.
+  (about √N × the 1-day values). The maximum hold is four times the horizon, so that most trades end at the target
+  or the stop and the time exit is a backstop.
+- **Amended before any validation result was read.** The plan first set the maximum hold to twice the horizon (10 and
+  20 bars). The first discovery searches showed that 36% (H5) and 31% (H10) of their trades then ended on the time
+  exit, against 5% in the 1-day study, so the time exit was deciding a third of the trades. The run was stopped
+  during its first family test, its output deleted unread, and discovery rerun at four times the horizon: time exits
+  14% (H5) and 12% (H10). The families and exits committed with the first setting were replaced.
 - **Same-day exits on** in search and validation, as in the cross-market study; the simulation counts a bar that
   touches both the target and the stop as a loss (DESIGN.md 3.6).
 - Before the family is built, one search per arm is checked for the intended effect: targets and stops larger than
@@ -55,7 +60,7 @@ The cross-market study's, unchanged:
 As in the cross-market study:
 
 - **Discovery:** one palsearch run per market and arm, `--setup --is-end 20161230 --oos-end 20231229
-  --same-day-exits yes --holding-period N --max-hold 2N`.
+  --same-day-exits yes --holding-period N --max-hold 4N`.
 - **A hypothesis** is a pattern's side and conditions as a canonical string (the bar offsets carry the delay).
 - **Recurrence:** the number of markets whose discovery found it. **The family** of an arm: hypotheses with
   recurrence ≥ k, k the smallest integer ≥ 3 that leaves at most 1,000. Each arm's family and each market's targets
