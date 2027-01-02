@@ -156,3 +156,27 @@ What the study does show:
 **If the line is pursued**, the next test should be stated in advance and run on the markets not used here (EWW,
 KRE, MDY, XLP, XLU): S1 only, one-sided, with the windows' p-values combined. The searches take seconds and the tool
 about 10 minutes per window.
+
+## 11. Rerun of the XLI window with the series cut (branch validation/joint-matrix-range-cut)
+
+The cross-market study (section 13 there) found that `JointPermutationMatrix` permuted the security's whole loaded
+history (2000–2026), while palvalidator's production test first cuts the series to the validation range. So this
+study's nulls were built from returns outside 2017–2023. The matrix now cuts the series to its range before
+permuting. The XLI window was rerun with the same tool, M and seed:
+
+| | Original (whole history) | Rerun (cut to 2017–2023) |
+|---|---|---|
+| Patterns tested in validation | 3,848 | 3,881 |
+| G2, D | 0.002 (p = 0.46) | 0.004 (p = 0.44) |
+| G2, S1 | 0.095 (p = 0.009) | 0.076 (p = 0.013) |
+| G2, S2 | 0.132 (p = 0.035) | 0.084 (p = 0.070) |
+| G3 rejections, all 14 families | 0 | 0 |
+| G3 FWER of the null columns | 0.045–0.062 | 0.043–0.056 |
+| G3 power, k = 1, top 100 by S1 | 0.73 | 0.69 |
+
+**The conclusion does not change.** S1 still predicts in XLI at p < 0.05 and D still does not. S2 drops to p = 0.070,
+so XLI now supports only one fresh score instead of two. Either way a fresh score predicts in one window of three,
+and rule 1 needs two. No family rejects anything, and calibration is unchanged, as expected: the null columns were
+always exchangeable with each other. XLB, EFA and the five-market confirmation were not rerun. The confirmation's
+conclusion (Simes p = 0.245) was a negative one, and the change seen here is small compared with the gap between
+0.245 and 0.05.

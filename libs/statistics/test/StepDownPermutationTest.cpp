@@ -326,3 +326,31 @@ TEST_CASE("JointPermutationMatrix: cells match the permutation policies and are 
       }
   }
 }
+
+TEST_CASE("JointPermutationMatrix: the null is built from the range's bars only", "[StepDown]")
+{
+  // A matrix over the second half of the series must not depend on the bars before the range: the
+  // full security and one holding only the range's bars give the same matrix, column for column.
+  auto full = std::make_shared<EquitySecurity<DecimalType>>("QQQ", "Test QQQ", getRandomPriceSeries());
+  const auto& ts = full->getTimeSeries();
+  auto middle = ts->beginSortedAccess();
+  std::advance(middle, ts->getNumEntries() / 2);
+  const DateRange range(middle->getDateTime().date(), ts->getLastDate());
+  const auto cut = std::make_shared<OHLCTimeSeries<DecimalType>>(FilterTimeSeries<DecimalType>(*ts, range));
+  auto rangeOnly = std::make_shared<EquitySecurity<DecimalType>>("QQQ", "Test QQQ", cut);
+  REQUIRE(cut->getNumEntries() < ts->getNumEntries());
+
+  const auto fromFull = JointPermutationMatrix<DecimalType>(firstStrategies(6, full), full, range, 4, 4242, true);
+  const auto fromCut = JointPermutationMatrix<DecimalType>(firstStrategies(6, rangeOnly), rangeOnly, range, 4, 4242, true);
+  bool anyTrades = false;
+  for (std::size_t i = 0; i < 6; ++i)
+    for (std::size_t j = 0; j < 5; ++j)
+      {
+        INFO("pattern " << i << ", column " << j);
+        REQUIRE(fromFull.getTrades(i, j) == fromCut.getTrades(i, j));
+        REQUIRE(fromFull.getStatistic(i, j, JointStatistic::kTotalLogReturn) ==
+                fromCut.getStatistic(i, j, JointStatistic::kTotalLogReturn));
+        anyTrades = anyTrades || fromFull.getTrades(i, j) > 0;
+      }
+  REQUIRE(anyTrades);
+}

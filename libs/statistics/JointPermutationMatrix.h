@@ -22,6 +22,7 @@
 #include "StatUtils.h"
 #include "SyntheticCache.h"
 #include "SyntheticNullModel.h"
+#include "TimeSeries.h"
 
 namespace mkc_timeseries
 {
@@ -227,10 +228,14 @@ namespace mkc_timeseries
    * @brief Every pattern scored on every one of the same synthetic markets: the matrix a
    *        family-wise (step-down) permutation test reads (romano-wolf-design-study.md).
    *
-   * Column j > 0 (or every column, without the real one) is one synthetic market, an N1 (by
-   * default) permutation of the security drawn from (master seed, kJointPermutationDomain, j).
-   * Every pattern is backtested on it over the same date range, so the columns carry the
-   * dependence between patterns. With includeRealColumn, column 0 is the security itself.
+   * The security's series is first cut to the backtest range, as palvalidator's permutation test
+   * does (FilterTimeSeries), so the null is built from the range's own bars. Column j > 0 (or
+   * every column, without the real one) is one synthetic market, an N1 (by default) permutation
+   * of the cut series drawn from (master seed, kJointPermutationDomain, j). Every pattern is
+   * backtested on it over the range, so the columns carry the dependence between patterns. With
+   * includeRealColumn, column 0 is the cut series itself. N1's draws depend only on the number of
+   * bars, so securities cut to ranges with the same bars, given the same master seed, get the same
+   * reordering in every column (a synchronized permutation across markets).
    *
    * Each cell records the backtest's trade count and its four statistics. For the first
    * detailColumns columns the bar returns and closed trades are also kept (for planted edges).
@@ -264,8 +269,8 @@ namespace mkc_timeseries
      * @param masterSeed The master seed.
      * @param includeRealColumn Whether column 0 is the real security.
      * @param detailColumns The leading columns that keep their detail.
-     * @throws std::invalid_argument without strategies, without columns, or with a trade count
-     *         above 65,535.
+     * @throws std::invalid_argument without strategies, without columns, with fewer than two bars
+     *         in the range, or with a trade count above 65,535.
      */
     JointPermutationMatrix(const std::vector<StrategyPtr>& strategies, std::shared_ptr<Security<Decimal>> security,
                            const DateRange& range, std::uint32_t numPermutations, std::uint64_t masterSeed,
@@ -279,6 +284,11 @@ namespace mkc_timeseries
         throw std::invalid_argument("JointPermutationMatrix: no strategies");
       if (mColumns == 0)
         throw std::invalid_argument("JointPermutationMatrix: no columns");
+      const auto cut = FilterTimeSeries<Decimal>(*security->getTimeSeries(), range);
+      if (cut.getNumEntries() < 2)
+        throw std::invalid_argument("JointPermutationMatrix: fewer than two bars in the range");
+      const std::shared_ptr<Security<Decimal>> rangeSecurity =
+          security->clone(std::make_shared<OHLCTimeSeries<Decimal>>(cut));
       const std::size_t cells = mPatterns * mColumns;
       mTrades.assign(cells, 0);
       for (auto& values : mStatistics)
@@ -293,15 +303,15 @@ namespace mkc_timeseries
       concurrency::parallel_for(workers, executor, [&](std::uint32_t worker) {
         try
           {
-            SyntheticCache<Decimal, LogNLookupPolicy<Decimal>, NoRounding, NullModel> cache(security);
+            SyntheticCache<Decimal, LogNLookupPolicy<Decimal>, NoRounding, NullModel> cache(rangeSecurity);
             auto portfolio = std::make_shared<Portfolio<Decimal>>("Joint permutation portfolio");
-            portfolio->addSecurity(security);
-            auto bt = BackTesterFactory<Decimal>::getBackTester(security->getTimeSeries()->getTimeFrame(), range);
+            portfolio->addSecurity(rangeSecurity);
+            auto bt = BackTesterFactory<Decimal>::getBackTester(rangeSecurity->getTimeSeries()->getTimeFrame(), range);
             RandomMersenne rng;
             for (std::uint32_t column = worker; column < mColumns; column += workers)
               {
                 if (mIncludesReal && column == 0)
-                  portfolio->replaceSecurity(security);
+                  portfolio->replaceSecurity(rangeSecurity);
                 else
                   {
                     const std::uint32_t permutation = mIncludesReal ? column - 1 : column;
