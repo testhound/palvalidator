@@ -36,3 +36,36 @@ This test checks it on markets the study did not use.
 - **If not:** the XLI result is taken as chance, and the line of work on choosing the family ends.
 
 No other score, market, window or parameter will be substituted after the results are seen.
+
+## 4. Results
+
+Run as stated: the searches found EWW 10,051, KRE 6,182, MDY 14,102, XLP 10,107 and XLU 10,871 patterns; `ss_study`
+ran unchanged on each.
+
+| Market | Tested in validation | S1 Spearman | One-sided p |
+|---|---|---|---|
+| EWW | 3,215 | −0.011 | 0.620 |
+| KRE | 4,134 | −0.004 | 0.538 |
+| MDY | 3,804 | −0.026 | 0.801 |
+| XLP | 3,853 | 0.013 | 0.398 |
+| XLU | 3,636 | 0.085 | 0.049 |
+
+- **Simes: p = 0.245. H1 is not confirmed.**
+- Fisher's combination: p = 0.40. Positive correlations: 2 of 5.
+
+Reported, not deciding:
+- **G1:** the discovery score again has no correlation with the scoring-period score (Spearman −0.037 to 0.057).
+- **D (discovery score) against validation:** p = 0.066 / 0.018 / 0.23 / 0.42 / 0.75. KRE's 0.018 is the only value
+  below 0.05 among the eight markets of the two studies.
+- **G3:** every family stays calibrated (FWER 0.035–0.063). One family rejects one pattern: KRE's top 100 expected
+  testable by D (adjusted p = 0.045). The two studies ran 17 overlapping families in each of eight markets, each at a
+  5% family-wise error, so one rejection is what chance would give.
+
+## 5. Conclusion
+
+By the rule of section 3, the XLI result of the split in-sample study is taken as chance, and the line of work on
+choosing the family ends. Across the three studies (family reduction, split in-sample, this confirmation), no score
+available before the validation window (the IR's win rate, the discovery t statistic, or a t statistic from in-sample
+years the search never saw) ranks these patterns by their validation results in a way that holds up on new markets.
+The family test rejects nothing in these markets with or without a reduction, which is the correct answer if, as
+these results indicate, the pattern families have no detectable edge.
