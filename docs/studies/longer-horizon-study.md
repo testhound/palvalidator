@@ -121,3 +121,57 @@ so both arms are tested whatever L3 shows.
   fixed 8 bars and 0.05; otherwise unchanged.
 - This document with the results and the decision, and the family and exit files committed before validation.
 - No change to palvalidator's or palsearch's behavior.
+
+## 10. How the study ran
+
+- **Discovery** (max hold 4 × the horizon, section 2): 44 searches in 24 seconds. Targets relative to the 1-day
+  study's, median over the 22 markets: 2.14 (H5) and 2.81 (H10), a little under √5 and √10, in every market. Trades
+  ending on the time exit: 14% (H5) and 12% (H10).
+- **Families** (committed before validation, `longer-horizon-family-H5.tsv`, `-H10.tsv`, `longer-horizon-exits.tsv`):
+  - H5: 187,674 distinct patterns; k = 5; **880** hypotheses, 727 long;
+  - H10: 172,329 distinct patterns; k = 5; **637** hypotheses, 557 long.
+- **Tool:** `lh_study.cpp` (outside the repo): `cm_study` with the maximum hold and α as arguments. M = 1,000; seeds
+  `0x4c4f4e4735` (H5) and `0x4c4f4e4731` (H10); α = 0.025 per arm. Its output prints α as "0.03"; the value used is
+  0.025 (the bar is the 97.5% quantile of the null maxima). About 35 minutes per arm.
+- **L3** used the cross-market study's 21 cut data sets (real and 20 synchronized N1, 2007-04-18 to 2016-12-30),
+  searched with each arm's exits.
+
+## 11. Results
+
+**L1 — Calibration.** Family-wise error at 0.025 against synchronized nulls: **0.025** in both arms (limit 0.045).
+Independent per-market nulls would give 0.283 (H5) and 0.201 (H10).
+
+**L2 — Power** at 1.5 × the detectable edge, at 0.025:
+
+| Edge | H5, k = 1 / 5 | H10, k = 1 / 5 |
+|---|---|---|
+| In one market | 0.000 / 0.004 | 0.000 / 0.004 |
+| In all 22 markets (pooled detectable edge) | 0.34 / 0.39 | 0.46 / 0.44 |
+
+**L3 — Recurrence is what chance gives**, as at the 1-day horizon. Patterns found in at least k markets, real against
+20 synchronized N1 sets, mean (range):
+
+| k | H5 real | H5 synthetic | H10 real | H10 synthetic |
+|---|---|---|---|---|
+| 4 | 2,505 | 2,299 (1,740–3,401) | 1,778 | 1,780 (1,181–3,064) |
+| 5 | 565 | 515 (337–893) | 380 | 374 (205–799) |
+| 6 | 129 | 109 (57–217) | 78 | 74 (32–177) |
+| 7 | 39 | 22 (7–55) | 18 | 16 (4–38) |
+
+**L4 — Validation, 2017–2023: no hypothesis is rejected in either arm.**
+
+- H5: 806 of 880 tested, bar 3.87. Best: a long pattern with z = 3.24, adjusted p = 0.264, positive in 20 of 22
+  markets; the next adjusted p-values are 0.74 and 0.87.
+- H10: 585 of 637 tested, bar 3.74. Best: a short pattern with z = 3.08, adjusted p = 0.332; next 0.70 and 0.84.
+  Seven of H10's ten best are short, in a family that is 87% long.
+
+## 12. Decision (by section 7)
+
+1. L1 passes in both arms.
+2. L4 rejects nothing, so there is no holdout test.
+3. **By rule 3: patterns show no detectable edge at one- and two-week horizons either.** L2 states what could have
+   been missed: an edge shared by all 22 markets at 1.5 × the pooled detectable edge would be found 34–46% of the
+   time; an edge in one market would not be found.
+
+With the cross-market study, the same patterns have now been tested pooled over 22 markets at 1-, 5- and 10-day
+horizons, and recurrence across markets was no better than chance at any of them.
